@@ -1,4 +1,5 @@
 import { SavedCreatorTab, UserProfile } from "../src/types";
+import { DEFAULT_BUSINESS_ID, projectBusinessProfileToLegacyUserPatch, type BusinessProfileRecord } from "../src/types/businessProfile";
 import { updateGenerationIntelligenceSnapshot } from "./generationIntelligenceService";
 
 export class SavedTabError extends Error {
@@ -228,13 +229,10 @@ export async function getSingleSavedTab(
     let result = { ...data, id: docSnap.id };
     if (cleanTabId === "default") {
       // Read the canonical persisted business profile across Cloud Run instances.
-      // The legacy projection is written by saveBusinessProfile; only use it when
-      // a matching canonical profile exists and is newer than the saved tab.
-      const profileDoc = await serverDb.collection("business_profiles").doc(`${userId}__default`).get().catch(() => null);
+      const profileDoc = await serverDb.collection("business_profiles").doc(`${userId}__${DEFAULT_BUSINESS_ID}`).get().catch(() => null);
       const profile = profileDoc?.exists ? profileDoc.data() : null;
       if (profile?.userId === userId && typeof profile.updatedAt === "string") {
-        const userDoc = await serverDb.collection("users").doc(userId).get().catch(() => null);
-        if (userDoc?.exists) result = applyNewerBusinessProfileToDefaultTab(result, { ...userDoc.data(), updatedAt: profile.updatedAt });
+        result = applyNewerBusinessProfileToDefaultTab(result, projectBusinessProfileToLegacyUserPatch(profile as BusinessProfileRecord));
       }
     }
     savedTabsCache.set(cacheKey, { tab: result, expiresAt: now + SAVED_TAB_CACHE_TTL_MS });
