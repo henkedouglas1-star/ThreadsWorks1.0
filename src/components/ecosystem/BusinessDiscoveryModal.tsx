@@ -371,7 +371,16 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       setActiveJob(res.job);
       setState(res.state);
       onStateUpdated(res.state);
-      setMode("progress");
+      if (["ready_for_review", "partially_completed", "completed"].includes(res.job.status)) {
+        setMode("review");
+      } else if (res.job.status === "failed") {
+        setError(res.job.errorMessage || "Analysis could not complete. Please retry.");
+        setMode("input");
+      } else if (res.job.status === "cancelled") {
+        setMode("input");
+      } else {
+        setMode("progress");
+      }
     } catch (err: any) {
       setError(err?.message || "Could not start AI Business Discovery.");
     } finally {
@@ -1449,7 +1458,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50"
               >
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                <span>{submitting ? "Starting Discovery..." : "Analyze My Business"}</span>
+                <span>{submitting ? "Analyzing your business…" : "Analyze My Business"}</span>
                 {!submitting && <ArrowRight className="w-3.5 h-3.5" />}
               </button>
             </>
