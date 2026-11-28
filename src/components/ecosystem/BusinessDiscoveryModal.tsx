@@ -830,6 +830,12 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
                 </div>
               </div>
 
+              {Boolean(activeJob?.warnings?.length) && (
+                <div role="alert" className="rounded-xl border border-amber-300 dark:border-amber-800 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                  <p className="font-bold">Analysis warnings</p>
+                  {activeJob?.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
+                </div>
+              )}
               {/* Honest Platform Limitation / Warning Notice */}
               {(socIntel?.accessLimitation || (state?.websiteSource?.warnings?.length ?? 0) > 0) && (
                 <div className="rounded-xl border border-amber-300 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
