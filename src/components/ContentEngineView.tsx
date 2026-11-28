@@ -1,5 +1,6 @@
 import CopyableResult from "./CopyableResult";
 import PostResponder from "./PostResponder";
+import Messenger from "./Messenger";
 import { PostArt } from "./PostArt";
 import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../contentBatchConfig";
 import React, { useState, useRef, useEffect } from "react";
@@ -2488,6 +2489,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       </div>
 
       <details className="group"><summary className="cursor-pointer rounded-xl border border-border-primary bg-bg-card p-4 font-semibold text-text-primary">Post Responder — generate a quick comment</summary><div className="mt-3"><PostResponder /></div></details>
+      <details className="group"><summary className="cursor-pointer rounded-xl border border-border-primary bg-bg-card p-4 font-semibold text-text-primary">The Messenger — analyze and respond to conversations</summary><div className="mt-3"><Messenger /></div></details>
 
       {/* Main Post Generator Workspace */}
       <div className="space-y-8 animate-fade-in" id="post-generator-subworkspace">
