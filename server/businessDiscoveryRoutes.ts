@@ -154,7 +154,9 @@ export function createBusinessDiscoveryRouter(db: Firestore, auth: Auth) {
         useConnectedThreads: Boolean(body.useConnectedThreads),
         manualSocialBio: typeof body.manualSocialBio === "string" ? body.manualSocialBio : undefined,
         manualSocialPosts,
-        forceRescan: Boolean(body.forceRescan)
+        forceRescan: Boolean(body.forceRescan),
+        // Keep Cloud Run request CPU allocated until the discovery pipeline settles.
+        runSynchronously: true
       });
 
       return res.status(202).json({
