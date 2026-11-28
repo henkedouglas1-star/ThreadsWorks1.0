@@ -130,6 +130,22 @@ export function invalidateSavedTabCache(userId: string, tabId?: string): void {
   }
 }
 
+/** Keep the default brand aligned with a newer, explicitly saved business profile.
+ * Custom tabs remain isolated. Preserve tab-specific preferences and links.
+ */
+export function applyNewerBusinessProfileToDefaultTab(tab: SavedCreatorTab, profile: Partial<UserProfile> & { updatedAt?: string }): SavedCreatorTab {
+  if (tab.id !== "default" || !Number.isFinite(Date.parse(profile.updatedAt || "")) ||
+      Date.parse(profile.updatedAt || "") <= Date.parse(tab.updatedAt || "")) return tab;
+  const fresh = buildDefaultSavedTab(tab.userId, profile);
+  return {
+    ...tab,
+    myBusiness: { ...tab.myBusiness, ...fresh.myBusiness },
+    myVoice: { ...tab.myVoice, ...fresh.myVoice },
+    contentInstructions: fresh.contentInstructions,
+    ctaConfig: { ...tab.ctaConfig, ctaPreferences: fresh.ctaConfig.ctaPreferences }
+  };
+}
+
 /**
  * Retrieves a single saved tab strictly scoped by authenticated userId and tabId.
  * If the tab does not exist or does not belong to the user, strictly errors without falling back.
@@ -150,7 +166,7 @@ export async function getSingleSavedTab(
   const cacheKey = `${userId}_${cleanTabId}`;
   const now = Date.now();
   const cached = savedTabsCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
+  if (cleanTabId !== "default" && cached && cached.expiresAt > now) {
     return cached.tab;
   }
 
@@ -209,7 +225,18 @@ export async function getSingleSavedTab(
       );
     }
 
-    const result = { ...data, id: docSnap.id };
+    let result = { ...data, id: docSnap.id };
+    if (cleanTabId === "default") {
+      // Read the canonical persisted business profile across Cloud Run instances.
+      // The legacy projection is written by saveBusinessProfile; only use it when
+      // a matching canonical profile exists and is newer than the saved tab.
+      const profileDoc = await serverDb.collection("business_profiles").doc(`${userId}__default`).get().catch(() => null);
+      const profile = profileDoc?.exists ? profileDoc.data() : null;
+      if (profile?.userId === userId && typeof profile.updatedAt === "string") {
+        const userDoc = await serverDb.collection("users").doc(userId).get().catch(() => null);
+        if (userDoc?.exists) result = applyNewerBusinessProfileToDefaultTab(result, { ...userDoc.data(), updatedAt: profile.updatedAt });
+      }
+    }
     savedTabsCache.set(cacheKey, { tab: result, expiresAt: now + SAVED_TAB_CACHE_TTL_MS });
     return result;
   } catch (err: any) {
