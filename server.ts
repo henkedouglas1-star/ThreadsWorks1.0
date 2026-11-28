@@ -1,3 +1,5 @@
+import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
+import { readMembershipAccess } from "./server/membershipAccessService";
 import { createPostArtRouter } from "./server/postArtRouter";
 import { MAX_CONTENT_BATCH_SIZE, DEFAULT_CONTENT_BATCH_SIZE, CONTENT_BATCH_TARGET_MS } from "./contentBatchConfig";
 import { computeAdaptiveChunkSize, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo } from "./server/contentBatchContract";
@@ -554,6 +556,61 @@ app.post("/api/post-responder", async (req, res) => {
   } catch {
     if (reservationId) await releaseReservation(serverDb, user.uid, reservationId).catch(() => {});
     return res.status(503).json({ error: "Unable to generate a response. Please try again." });
+  }
+});
+
+// The Messenger: independent authenticated commercial communication workflow.
+app.post("/api/messenger", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  let user: { uid: string; email?: string };
+  try {
+    const verified = await verifyAuthUser(req, undefined, { requiredToken: true });
+    if (!verified) return res.status(401).json({ error: "Sign in to continue." });
+    user = verified;
+  } catch {
+    return res.status(401).json({ error: "Sign in to continue." });
+  }
+  const started = Date.now();
+  try {
+    const result = await executeMessenger(user.uid, req.body, {
+      hasAccess: async (uid) => {
+        const membership = await readMembershipAccess(serverDb, uid);
+        return membership.planIds.includes("contentpaysbundle");
+      },
+      getContext: async (uid) => {
+        const context = await retrieveSharedIntelligenceContext({
+          userId: uid, appId: "threadsworks", taskType: "messenger",
+          domains: ["identity", "business", "audience"], maxContextChars: 6000
+        }, serverDb);
+        return {
+          context: { identity: context.creatorIdentity, audience: context.audienceProfile, business: context.businessContext },
+          bannedWords: (context.creatorIdentity?.wordsToAvoid || "").split(/[\n,]+/).map(word => word.trim()).filter(Boolean)
+        };
+      },
+      generate: async ({ systemInstruction, contents }) => {
+        // Use the canonical client and existing approved model, without the retry
+        // wrapper: one provider invocation, no automatic fallback or simulation.
+        const response = await getAI().models.generateContent({
+          model: THREADSWORKS_MODELS.FLASH_LITE_35,
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: "application/json",
+            maxOutputTokens: 2500,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            httpOptions: { timeout: 20000 }
+          }
+        });
+        if (!response.text) throw new Error("Empty Messenger response.");
+        return response.text;
+      }
+    });
+    console.info("[MESSENGER] Generation completed", { durationMs: Date.now() - started });
+    return res.json({ result });
+  } catch (err) {
+    if (err instanceof MessengerInputError) return res.status(400).json({ error: err.message });
+    if (err instanceof MessengerAccessError) return res.status(403).json({ error: err.message, code: "MESSENGER_ACCESS_REQUIRED" });
+    return res.status(503).json({ error: "Unable to generate a message. Please try again." });
   }
 });
 
