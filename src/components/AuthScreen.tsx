@@ -19,7 +19,7 @@ import {
   GoogleAuthProvider 
 } from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
-import { Send, LogIn, UserPlus, CheckCircle, KeyRound, ArrowLeft, Copy, Check } from "lucide-react";
+import { LogIn, UserPlus, CheckCircle, KeyRound, ArrowLeft, Copy, Check } from "lucide-react";
 import {
   AuthStatus,
   AuthUserLike,
@@ -98,10 +98,8 @@ export default function AuthScreen({
   const [resetSuccess, setResetSuccess] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Default parameters for new signups
-  const [offer, setOffer] = useState("");
-  const [audience, setAudience] = useState("");
-  const [desiredResult, setDesiredResult] = useState("");
+  // Business context is optional and configured after account creation.
+  const offer = "", audience = "", desiredResult = "";
   const [diagCopyState, setDiagCopyState] = useState<"idle" | "copied" | "fallback">("idle");
   const [diagReportText, setDiagReportText] = useState("");
   const [diagPanelOpen, setDiagPanelOpen] = useState(false);
@@ -180,11 +178,6 @@ export default function AuthScreen({
 
     if (!email.trim() || !password) {
       setError("Please fill in email and password.");
-      return;
-    }
-
-    if (isSignUp && (!offer.trim() || !audience.trim() || !desiredResult.trim())) {
-      setError("Please complete the basic profile fields below to personalize your Content Engine.");
       return;
     }
 
@@ -952,60 +945,6 @@ export default function AuthScreen({
               />
             </div>
 
-            {/* Extra user profile setup fields for Sign Up */}
-            {isSignUp && (
-              <div className="pt-3 border-t border-zinc-800/80 space-y-4">
-                <div className="text-xs font-bold text-purple-400 uppercase tracking-widest mb-1 flex items-center gap-1.5">
-                  <Send className="h-3.5 w-3.5" /> Core Content Profile
-                </div>
-                
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                    What Do You Sell? <span className="text-purple-400">*</span>
-                  </label>
-                  <input
-                    id="signup-offer-input"
-                    type="text"
-                    required
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950/90 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/30 hover:border-zinc-700"
-                    placeholder="e.g. Content Strategy Consulting, $200 Dev Audits"
-                    value={offer}
-                    onChange={(e) => setOffer(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                    Who Do You Help? <span className="text-purple-400">*</span>
-                  </label>
-                  <input
-                    id="signup-audience-input"
-                    type="text"
-                    required
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950/90 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/30 hover:border-zinc-700"
-                    placeholder="e.g. Creators Under 1,000 Followers"
-                    value={audience}
-                    onChange={(e) => setAudience(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                    Desired Result? <span className="text-purple-400">*</span>
-                  </label>
-                  <input
-                    id="signup-result-input"
-                    type="text"
-                    required
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950/90 px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/30 hover:border-zinc-700"
-                    placeholder="e.g. Get More High-Paying Clients"
-                    value={desiredResult}
-                    onChange={(e) => setDesiredResult(e.target.value)}
-                  />
-                </div>
-              </div>
-            )}
-
             <button
               id="auth-submit-button"
               type="submit"
@@ -1016,7 +955,7 @@ export default function AuthScreen({
                 <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
               ) : isSignUp ? (
                 <>
-                  <UserPlus className="h-4 w-4" /> Sign Up & Initialize
+                  <UserPlus className="h-4 w-4" /> Create Account
                 </>
               ) : (
                 <>
