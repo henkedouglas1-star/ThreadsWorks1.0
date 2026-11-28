@@ -3,12 +3,13 @@ import { Copy, Check, Pencil } from "lucide-react";
 
 interface Props {
   title?: string;
+  children?: React.ReactNode;
   text: string;
   onEdit?: (text: string) => void;
   maxLength?: number;
   disabled?: boolean;
 }
-export default function CopyableResult({ title = "Result", text, onEdit, maxLength, disabled }: Props) {
+export default function CopyableResult({ title = "Result", text, onEdit, maxLength, disabled, children }: Props) {
   const [editing, setEditing] = useState(false);
   const [copiedText, setCopiedText] = useState("");
   const [error, setError] = useState("");
@@ -25,7 +26,7 @@ export default function CopyableResult({ title = "Result", text, onEdit, maxLeng
       </div>
     </div>
     <div className="p-4 sm:p-5">
-      {editing && onEdit ? <textarea aria-label={title} disabled={disabled} maxLength={maxLength} value={text} onChange={e => onEdit(e.target.value)} rows={5} className="w-full rounded-xl border border-border-primary bg-bg-input p-3 text-base font-semibold text-text-primary" /> : <div className="select-text whitespace-pre-wrap break-words text-base sm:text-lg font-semibold leading-relaxed text-text-primary">{text}</div>}
+      {editing && onEdit ? <textarea aria-label={title} disabled={disabled} maxLength={maxLength} value={text} onChange={e => onEdit(e.target.value)} rows={5} className="w-full rounded-xl border border-border-primary bg-bg-input p-3 text-base font-semibold text-text-primary" /> : <div className="select-text whitespace-pre-wrap break-words text-base sm:text-lg font-semibold leading-relaxed text-text-primary">{children ?? text}</div>}
       {maxLength !== undefined && <p className="mt-3 text-xs text-text-muted">{text.length}/{maxLength}</p>}
       {error && <p role="alert" className="mt-2 text-xs text-text-muted">{error}</p>}
     </div>
