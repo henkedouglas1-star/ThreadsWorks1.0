@@ -135,13 +135,15 @@ export function invalidateSavedTabCache(userId: string, tabId?: string): void {
  * Custom tabs remain isolated. Preserve tab-specific preferences and links.
  */
 export function applyNewerBusinessProfileToDefaultTab(tab: SavedCreatorTab, profile: Partial<UserProfile> & { updatedAt?: string }): SavedCreatorTab {
-  if (tab.id !== "default" || !Number.isFinite(Date.parse(profile.updatedAt || "")) ||
-      Date.parse(profile.updatedAt || "") <= Date.parse(tab.updatedAt || "")) return tab;
+  const profileUpdated = Date.parse(profile.updatedAt || "");
+  const tabUpdated = Date.parse(tab.updatedAt || "");
+  if (tab.id !== "default" || !Number.isFinite(profileUpdated) ||
+      !Number.isFinite(tabUpdated) || profileUpdated <= tabUpdated) return tab;
   const fresh = buildDefaultSavedTab(tab.userId, profile);
   return {
     ...tab,
     myBusiness: { ...tab.myBusiness, ...fresh.myBusiness },
-    myVoice: { ...tab.myVoice, ...fresh.myVoice },
+    myVoice: { ...tab.myVoice, ...fresh.myVoice, tone: tab.myVoice?.tone || fresh.myVoice.tone },
     contentInstructions: fresh.contentInstructions,
     ctaConfig: { ...tab.ctaConfig, ctaPreferences: fresh.ctaConfig.ctaPreferences }
   };
@@ -232,7 +234,11 @@ export async function getSingleSavedTab(
       const profileDoc = await serverDb.collection("business_profiles").doc(`${userId}__${DEFAULT_BUSINESS_ID}`).get().catch(() => null);
       const profile = profileDoc?.exists ? profileDoc.data() : null;
       if (profile?.userId === userId && typeof profile.updatedAt === "string") {
-        result = applyNewerBusinessProfileToDefaultTab(result, projectBusinessProfileToLegacyUserPatch(profile as BusinessProfileRecord));
+        try {
+          result = applyNewerBusinessProfileToDefaultTab(result, projectBusinessProfileToLegacyUserPatch(profile as BusinessProfileRecord));
+        } catch (err) {
+          console.warn("[SAVED_TABS] Could not project primary business profile; retaining saved default tab.", err);
+        }
       }
     }
     savedTabsCache.set(cacheKey, { tab: result, expiresAt: now + SAVED_TAB_CACHE_TTL_MS });
