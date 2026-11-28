@@ -1,3 +1,4 @@
+import CopyableResult from "./CopyableResult";
 import React, { useState, useEffect, useRef } from "react";
 import { UserProfile } from "../types";
 import ThreadsWorksLogo from "./ThreadsWorksLogo";
@@ -410,27 +411,9 @@ export default function DashboardView({
                 <div className="space-y-3 pt-4 border-t border-border-primary">
                   <h4 className="font-bold text-text-primary text-sm uppercase tracking-wider">3. Social Companion Posts (Threads, X, LinkedIn)</h4>
                   <div className="grid gap-4 md:grid-cols-3">
-                    <label className="text-xs font-medium text-text-secondary">Threads Post
-                      <textarea rows={4} value={generatedFunnel.companionPosts?.threads || ""} onChange={e => {
-                        const updated = { ...generatedFunnel };
-                        updated.companionPosts.threads = e.target.value;
-                        setGeneratedFunnel({ ...updated });
-                      }} className="w-full mt-1 rounded-xl border border-border-primary bg-bg-main p-3 text-text-primary text-xs" />
-                    </label>
-                    <label className="text-xs font-medium text-text-secondary">X (Twitter) Post
-                      <textarea rows={4} value={generatedFunnel.companionPosts?.x || ""} onChange={e => {
-                        const updated = { ...generatedFunnel };
-                        updated.companionPosts.x = e.target.value;
-                        setGeneratedFunnel({ ...updated });
-                      }} className="w-full mt-1 rounded-xl border border-border-primary bg-bg-main p-3 text-text-primary text-xs" />
-                    </label>
-                    <label className="text-xs font-medium text-text-secondary">LinkedIn Post
-                      <textarea rows={4} value={generatedFunnel.companionPosts?.linkedin || ""} onChange={e => {
-                        const updated = { ...generatedFunnel };
-                        updated.companionPosts.linkedin = e.target.value;
-                        setGeneratedFunnel({ ...updated });
-                      }} className="w-full mt-1 rounded-xl border border-border-primary bg-bg-main p-3 text-text-primary text-xs" />
-                    </label>
+                    <CopyableResult title="Threads Post" text={generatedFunnel.companionPosts?.threads || ""} onEdit={value => setGeneratedFunnel({ ...generatedFunnel, companionPosts: { ...generatedFunnel.companionPosts, threads: value } })} />
+                    <CopyableResult title="X (Twitter) Post" text={generatedFunnel.companionPosts?.x || ""} onEdit={value => setGeneratedFunnel({ ...generatedFunnel, companionPosts: { ...generatedFunnel.companionPosts, x: value } })} />
+                    <CopyableResult title="LinkedIn Post" text={generatedFunnel.companionPosts?.linkedin || ""} onEdit={value => setGeneratedFunnel({ ...generatedFunnel, companionPosts: { ...generatedFunnel.companionPosts, linkedin: value } })} />
                   </div>
                 </div>
 
