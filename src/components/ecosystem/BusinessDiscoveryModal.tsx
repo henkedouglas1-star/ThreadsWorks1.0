@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   ArrowRight,
@@ -176,9 +177,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     const job = discoveryData?.activeJob || discoveryData?.latestJob || null;
     setActiveJob(job);
 
-    if (initialMode) {
-      setMode(initialMode);
-    } else if (
+    if (
       job &&
       ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(
         job.status
@@ -188,7 +187,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     } else if (discoveryData?.state?.latestExtraction && discoveryData.state.onboardingStatus === "ready_for_review") {
       setMode("review");
     } else {
-      setMode("input");
+      setMode(initialMode || "input");
     }
 
     if (isFirstTimeOnboarding) {
@@ -274,6 +273,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     const poll = async () => {
       try {
         const res = await pollDiscoveryJobApi(activeJob.id);
+        setError(null);
         setActiveJob(res.job);
         if (res.state) {
           setState(res.state);
@@ -294,7 +294,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         }
         pollTimerRef.current = window.setTimeout(poll, 1600);
       } catch {
-        // Network hiccup: keep polling resiliently without losing job
+        setError("Unable to retrieve live analysis status. Retrying connection…");
         pollTimerRef.current = window.setTimeout(poll, 2600);
       }
     };
@@ -332,8 +332,9 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     Boolean(useConnectedThreads && threadsConn?.connected) ||
     Boolean(socialPlatform && (manualSocialBio.trim() || manualSocialPostsRaw.trim()));
 
-  const handleStartDiscovery = async (e: React.FormEvent) => {
+  const handleStartDiscovery = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
     if (websiteUrl.trim() && !websiteValidation?.valid) {
@@ -460,14 +461,14 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
   const currentStepIdx = PIPELINE_STEPS.findIndex((s) => s.key === activeJob?.status);
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm overflow-y-auto"
+      className="fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="business-discovery-title"
     >
-      <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden">
         {/* Modal Header */}
         <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 shrink-0">
           <div className="space-y-1">
@@ -1436,8 +1437,8 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
                 {skipping ? "Skipping..." : "Skip for now"}
               </button>
               <button
-                type="submit"
-                form="business-discovery-form"
+                type="button"
+                onClick={handleStartDiscovery}
                 disabled={submitting || !canStartDiscovery}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50"
               >
@@ -1495,6 +1496,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
