@@ -1,3 +1,4 @@
+import CopyableResult from "./CopyableResult";
 import React, { useRef, useState } from "react";
 import {
   Sparkles,
@@ -671,9 +672,7 @@ export default function CreateBestPostView({
                           Part {idx + 1}
                         </div>
                       )}
-                      <p className="text-xs sm:text-sm text-text-primary whitespace-pre-wrap leading-relaxed font-sans">
-                        {partText}
-                      </p>
+                      <CopyableResult title={`Part ${idx + 1}`} text={partText} />
                       <div className="flex items-center justify-between pt-2 border-t border-border-primary text-[10px] text-text-muted">
                         <span>{partText.length} characters</span>
                         <span>Optimized for mobile reading</span>
