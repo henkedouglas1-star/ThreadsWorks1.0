@@ -3316,7 +3316,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                                           title="Click text to edit inline"
                                         >
                                           <div onClick={e => e.stopPropagation()}>
-                                            <CopyableResult title={`Part ${pIdx + 1}`} text={pText} />
+                                            <CopyableResult title={`Part ${pIdx + 1}`} text={pText} onEdit={value => handlePartTextChange(index, pIdx, value)} />
                                           </div>
                                           <div className="absolute right-3.5 bottom-3.5 opacity-0 group-hover/bubble:opacity-100 transition-opacity pointer-events-none text-[9px] font-mono text-brand-text-strong bg-bg-card border border-brand-border px-1.5 py-0.5 rounded flex items-center gap-1 select-none shadow">
                                             <Edit3 className="h-3 w-3" /> Edit
