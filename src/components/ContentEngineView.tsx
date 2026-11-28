@@ -1,5 +1,6 @@
 import CopyableResult from "./CopyableResult";
 import PostResponder from "./PostResponder";
+import Messenger from "./Messenger";
 import { PostArt } from "./PostArt";
 import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../contentBatchConfig";
 import React, { useState, useRef, useEffect } from "react";
@@ -277,6 +278,7 @@ interface ContentEngineViewProps {
 }
 
 export default function ContentEngineView({ profile, onNavigateToTab, onRefreshProfile, subscriptionStatus, initialSubView }: ContentEngineViewProps) {
+  const [contentMode, setContentMode] = useState<"create" | "respond" | "messenger">("create");
   const [subWorkspace, setSubWorkspace] = useState<ContentSubWorkspace>(initialSubView || "generator");
 
   useEffect(() => {
@@ -2422,10 +2424,10 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-border-primary">
         <div>
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-text-primary font-sans" id="studio-main-heading">
-            Create Content
+            Content
           </h1>
           <p className="text-xs md:text-sm text-text-muted mt-1 font-sans">
-            Turn an idea into ready-to-publish Threads content.
+            Create posts, respond to creators, or navigate conversations.
           </p>
         </div>
 
@@ -2487,8 +2489,18 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
       </div>
 
-      <details className="group"><summary className="cursor-pointer rounded-xl border border-border-primary bg-bg-card p-4 font-semibold text-text-primary">Post Responder — generate a quick comment</summary><div className="mt-3"><PostResponder /></div></details>
-
+      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border-primary bg-bg-card p-1" role="group" aria-label="Content tools">
+        {([{ id: "create", label: "Create Post" }, { id: "respond", label: "Post Responder" }, { id: "messenger", label: "Messenger" }] as const).map(tool => (
+          <button key={tool.id} type="button" aria-pressed={contentMode === tool.id} onClick={() => setContentMode(tool.id)}
+            className={`min-w-0 rounded-lg px-1 py-3 text-xs sm:text-sm font-semibold ${contentMode === tool.id ? "bg-purple-600 text-white" : "text-text-secondary hover:bg-bg-app"}`}>
+            {tool.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-text-muted">Uses saved business and creator context when available.</p>
+      <div hidden={contentMode !== "respond"}><PostResponder /></div>
+      <div hidden={contentMode !== "messenger"}><Messenger /></div>
+      <div hidden={contentMode !== "create"} className={contentMode === "create" ? "space-y-8" : "hidden"}>
       {/* Main Post Generator Workspace */}
       <div className="space-y-8 animate-fade-in" id="post-generator-subworkspace">
         {/* Creation Mode Switcher: AI Mode vs Manual Mode */}
@@ -3654,6 +3666,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
       )}
 
+      </div>
     </div>
   );
 }

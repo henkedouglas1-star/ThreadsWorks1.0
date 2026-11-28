@@ -1495,25 +1495,26 @@ test("21. Email registration, signup validation recovery, password reset, and do
       firebase.emitUser(null);
     });
 
-    // Starts in signup mode from ?auth=signup
-    const offerInput = app.container.querySelector("#signup-offer-input") as HTMLInputElement;
-    assert.ok(offerInput, "?auth=signup must open AuthScreen directly in Sign Up mode");
+    // Starts in signup mode without requiring business information.
+    const submit = app.container.querySelector("#auth-submit-button") as HTMLButtonElement;
+    assert.match(submit.textContent || "", /Create Account/i);
+    for (const id of ["signup-offer-input", "signup-audience-input", "signup-result-input"]) {
+      assert.equal(app.container.querySelector("#" + id), null, "Business profile fields must not block registration");
+    }
 
-    // Incomplete signup validation must show error AND NOT strand buttons in disabled authenticating state
+    // Missing password must show an error without entering the authentication flow.
     const emailInput = app.container.querySelector("#auth-email-input") as HTMLInputElement;
-    const passwordInput = app.container.querySelector("#auth-password-input") as HTMLInputElement;
     const form = app.container.querySelector("form") as HTMLFormElement;
     await act(async () => {
       setReactInputValue(emailInput, "newcreator@threadsworks.com");
-      setReactInputValue(passwordInput, "StrongPass123!");
     });
     await act(async () => {
       const DomEvent = (globalThis as any).window.Event;
       form.dispatchEvent(new DomEvent("submit", { bubbles: true, cancelable: true }));
     });
     await flushMicrotasks();
-
-    assert.match(app.container.querySelector("#auth-error-banner")?.textContent || "", /complete the basic profile fields/i);
+    assert.match(app.container.querySelector("#auth-error-banner")?.textContent || "", /fill in email and password/i);
+    assert.equal(signUpCalls, 0);
     const submitBtnAfterValidation = app.container.querySelector("#auth-submit-button") as HTMLButtonElement;
     assert.equal(submitBtnAfterValidation.disabled, false, "Validation failure must never leave submit button permanently disabled");
 
@@ -1535,7 +1536,7 @@ test("21. Email registration, signup validation recovery, password reset, and do
     await flushMicrotasks();
     assert.equal(resetEmailSentTo, "newcreator@threadsworks.com", "Password reset must invoke sendPasswordReset with trimmed email");
 
-    // Return to Sign In -> switch back to Sign Up, fill all fields, double-submit rapidly
+    // Return to Sign In -> switch back to Sign Up, fill credentials only, double-submit rapidly
     const backBtn = app.container.querySelector("#forgot-password-back-button") as HTMLButtonElement;
     await act(async () => {
       backBtn.click();
@@ -1546,9 +1547,8 @@ test("21. Email registration, signup validation recovery, password reset, and do
     });
 
     await act(async () => {
-      setReactInputValue(app.container.querySelector("#signup-offer-input") as HTMLInputElement, "Coaching");
-      setReactInputValue(app.container.querySelector("#signup-audience-input") as HTMLInputElement, "Founders");
-      setReactInputValue(app.container.querySelector("#signup-result-input") as HTMLInputElement, "Consistent leads");
+      setReactInputValue(app.container.querySelector("#auth-email-input") as HTMLInputElement, "newcreator@threadsworks.com");
+      setReactInputValue(app.container.querySelector("#auth-password-input") as HTMLInputElement, "StrongPass123!");
     });
 
     const signupForm = app.container.querySelector("form") as HTMLFormElement;
