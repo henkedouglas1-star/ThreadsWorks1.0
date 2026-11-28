@@ -1452,13 +1452,12 @@ async function executeDiscoveryJobPipeline(
       socialSnapshot &&
         (socialSnapshot.biography ||
           socialSnapshot.posts.length > 0 ||
-          socialSnapshot.displayName ||
-          socialSnapshot.retrievalMode === "limited")
+          socialSnapshot.displayName)
     );
 
     if (!hasUsableWebsite && !hasUsableSocial) {
       job.status = "failed";
-      job.errorMessage = websiteError || socialError || "Could not retrieve information from the provided sources.";
+      job.errorMessage = websiteError || socialError || socialSnapshot?.accessLimitation || "Could not retrieve information from the provided sources.";
       job.completedAt = new Date().toISOString();
       await persistDiscoveryJob(db, job);
 
@@ -1469,7 +1468,7 @@ async function executeDiscoveryJobPipeline(
         state.websiteSource.warnings = job.warnings.slice(0, 6);
       }
       if (hasSocial) {
-        state.socialSource.status = "failed";
+        state.socialSource.status = job.socialStatus === "limited" ? "limited" : "failed";
         state.socialSource.warnings = job.warnings.slice(0, 6);
       }
       if (state.onboardingStatus === "in_progress") state.onboardingStatus = "not_started";
