@@ -9,6 +9,8 @@ import {
   type BusinessProfileRecord
 } from "../src/types/businessProfile";
 
+import { invalidateGenerationIntelligenceCache } from "./generationIntelligenceService";
+
 export class BusinessProfileValidationError extends Error {
   errors: string[];
   constructor(errors: string[]) {
@@ -208,6 +210,9 @@ export async function saveBusinessProfile(
   } catch (err) {
     console.warn("[BUSINESS_PROFILE] Legacy user projection sync skipped:", err);
   }
+
+  // Preserve persisted generation history; discard only cached snapshots for this creator.
+  invalidateGenerationIntelligenceCache(userId);
 
   return {
     profile: record,
