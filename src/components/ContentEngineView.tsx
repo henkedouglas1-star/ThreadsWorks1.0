@@ -1,3 +1,5 @@
+import CopyableResult from "./CopyableResult";
+import PostResponder from "./PostResponder";
 import { PostArt } from "./PostArt";
 import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../contentBatchConfig";
 import React, { useState, useRef, useEffect } from "react";
@@ -2485,6 +2487,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
       </div>
 
+      <details className="group"><summary className="cursor-pointer rounded-xl border border-border-primary bg-bg-card p-4 font-semibold text-text-primary">Post Responder — generate a quick comment</summary><div className="mt-3"><PostResponder /></div></details>
+
       {/* Main Post Generator Workspace */}
       <div className="space-y-8 animate-fade-in" id="post-generator-subworkspace">
         {/* Creation Mode Switcher: AI Mode vs Manual Mode */}
@@ -3311,7 +3315,9 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                                           onClick={() => setEditingPartIdx({ postId: post.id, partIdx: pIdx })}
                                           title="Click text to edit inline"
                                         >
-                                          <FormattedText content={pText} />
+                                          <div onClick={e => e.stopPropagation()}>
+                                            <CopyableResult title={`Part ${pIdx + 1}`} text={pText} onEdit={value => handlePartTextChange(index, pIdx, value)} />
+                                          </div>
                                           <div className="absolute right-3.5 bottom-3.5 opacity-0 group-hover/bubble:opacity-100 transition-opacity pointer-events-none text-[9px] font-mono text-brand-text-strong bg-bg-card border border-brand-border px-1.5 py-0.5 rounded flex items-center gap-1 select-none shadow">
                                             <Edit3 className="h-3 w-3" /> Edit
                                           </div>
