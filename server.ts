@@ -514,7 +514,6 @@ app.post("/api/post-responder", async (req, res) => {
   try {
     const usage = await checkAndReserveGeneration(serverDb, user.uid, user.email);
     if (!usage.allowed) return res.status(403).json({ error: CANONICAL_LIMIT_REACHED_MESSAGE, code: "GENERATION_LIMIT_REACHED" });
-    if (usage.reservationId?.startsWith("res_fallback_")) throw new Error("Usage verification unavailable");
     if (usage.reservationId?.startsWith("res_fallback_")) return res.status(503).json({ error: "Usage verification unavailable. Please try again." });
     reservationId = usage.reservationId;
     const context = await retrieveSharedIntelligenceContext({
