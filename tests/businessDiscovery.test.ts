@@ -24,6 +24,8 @@ import {
   applyBusinessDiscoveryReview,
   clearDiscoveryDerivedIntelligence,
   getDiscoveryJob,
+  isStaleDiscoveryJob,
+  DISCOVERY_STALE_JOB_MS,
   loadApprovedDiscoveryContextSummary,
   loadBusinessDiscoveryState,
   skipDiscoveryOnboarding,
@@ -668,4 +670,13 @@ test("Scenario 7: Partial analysis success + cross-user job access isolation", a
     () => getDiscoveryJob(db, "different_attacker_uid", res.job.id),
     DiscoveryAccessError
   );
+});
+
+
+test("Interrupted discovery jobs expire only while running, not after completion", () => {
+  const now = Date.now();
+  const stale = { status: "analyzing_business", updatedAt: new Date(now - DISCOVERY_STALE_JOB_MS).toISOString() } as Parameters<typeof isStaleDiscoveryJob>[0];
+  assert.equal(isStaleDiscoveryJob(stale, now), true);
+  assert.equal(isStaleDiscoveryJob({ ...stale, status: "ready_for_review" }, now), false);
+  assert.equal(isStaleDiscoveryJob({ ...stale, updatedAt: new Date(now - 1000).toISOString() }, now), false);
 });

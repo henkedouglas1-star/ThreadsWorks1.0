@@ -52,6 +52,12 @@ const DISCOVERY_EVENTS_COLLECTION = "business_discovery_events";
 const DISCOVERY_MODEL = "gemini-4-hydrogen";
 
 const MAX_JOBS_PER_HOUR_PER_USER = 6;
+export const DISCOVERY_STALE_JOB_MS = 15 * 60 * 1000;
+const RUNNING_DISCOVERY_STATUSES = new Set(["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"]);
+export function isStaleDiscoveryJob(job: DiscoveryJobRecord, now = Date.now()): boolean {
+  const updated = Date.parse(job.updatedAt);
+  return RUNNING_DISCOVERY_STATUSES.has(job.status) && Number.isFinite(updated) && now - updated >= DISCOVERY_STALE_JOB_MS;
+}
 const FREE_MONTHLY_RESCAN_LIMIT = 5;
 const PAID_MONTHLY_RESCAN_LIMIT = 30;
 
@@ -883,7 +889,7 @@ export async function loadBusinessDiscoveryState(
   } catch (err) {
     if (err instanceof DiscoveryAccessError) throw err;
     console.warn("[BUSINESS_DISCOVERY] Failed to read state:", err);
-    return empty;
+    throw err;
   }
 }
 
@@ -896,13 +902,8 @@ async function persistDiscoveryState(db: any, state: BusinessDiscoveryState): Pr
 
 async function persistDiscoveryJob(db: any, job: DiscoveryJobRecord): Promise<void> {
   job.updatedAt = new Date().toISOString();
+  if (db) await db.collection(DISCOVERY_JOBS_COLLECTION).doc(job.id).set(stripUndefinedDeep(job), { merge: false });
   inMemoryJobs.set(job.id, { ...job });
-  if (!db) return;
-  try {
-    await db.collection(DISCOVERY_JOBS_COLLECTION).doc(job.id).set(stripUndefinedDeep(job), { merge: false });
-  } catch (err) {
-    console.warn("[BUSINESS_DISCOVERY] Failed persisting job snapshot:", err);
-  }
 }
 
 export async function getDiscoveryJob(
@@ -911,17 +912,32 @@ export async function getDiscoveryJob(
   jobId: string
 ): Promise<DiscoveryJobRecord | null> {
   if (!jobId || !/^disc_[a-zA-Z0-9_-]{8,80}$/.test(jobId)) return null;
-  const cached = inMemoryJobs.get(jobId);
-  if (cached) {
-    if (cached.userId !== userId) throw new DiscoveryAccessError();
-    return cached;
+  if (!db) {
+    const cached = inMemoryJobs.get(jobId);
+    if (cached && cached.userId !== userId) throw new DiscoveryAccessError();
+    return cached || null;
   }
-  if (!db) return null;
-  const snap = await db.collection(DISCOVERY_JOBS_COLLECTION).doc(jobId).get().catch(() => ({ exists: false }));
+  const jobRef = db.collection(DISCOVERY_JOBS_COLLECTION).doc(jobId);
+  const snap = await jobRef.get();
   if (!snap?.exists) return null;
   const data = snap.data() as DiscoveryJobRecord;
   if (data.userId !== userId) throw new DiscoveryAccessError();
-  return data;
+  if (!isStaleDiscoveryJob(data) || activeAbortControllers.has(jobId) || typeof db.runTransaction !== "function") return data;
+  return db.runTransaction(async (tx: any) => {
+    const current = (await tx.get(jobRef)).data() as DiscoveryJobRecord | undefined;
+    if (!current) return null;
+    if (current.userId !== userId) throw new DiscoveryAccessError();
+    if (!isStaleDiscoveryJob(current) || activeAbortControllers.has(jobId)) return current;
+    const profileRef = db.collection(DISCOVERY_PROFILES_COLLECTION).doc(getDiscoveryDocId(userId, current.businessId));
+    const profile = (await tx.get(profileRef)).data();
+    const now = new Date().toISOString();
+    const failed = { ...current, status: "failed" as const, errorMessage: "Analysis was interrupted or stopped reporting progress. Please retry.", completedAt: now, updatedAt: now };
+    tx.set(jobRef, stripUndefinedDeep(failed), { merge: false });
+    if (profile?.userId === userId && profile.activeJobId === jobId) {
+      tx.set(profileRef, { activeJobId: null, updatedAt: now, onboardingStatus: profile.onboardingStatus === "in_progress" ? "not_started" : profile.onboardingStatus, websiteSource: { ...profile.websiteSource, status: profile.websiteSource?.status === "analyzing" ? "failed" : profile.websiteSource?.status }, socialSource: { ...profile.socialSource, status: profile.socialSource?.status === "analyzing" ? "failed" : profile.socialSource?.status } }, { merge: true });
+    }
+    return failed;
+  });
 }
 
 export async function recordDiscoveryAnalyticsEvent(
@@ -1617,6 +1633,7 @@ async function executeDiscoveryJobPipeline(
 
     await persistDiscoveryState(db, state);
 
+    let sharedSyncFailed = false;
     // Contribute verified non-voice website highlights into Shared Intelligence Hub
     if (websiteIntelligence && hasUsableWebsite) {
       const summaryData = {
@@ -1640,10 +1657,14 @@ async function executeDiscoveryJobPipeline(
           confidence: "high"
         },
         db
-      ).catch(() => {});
+      ).then((result) => { if (!result.success) throw new Error(result.error || "Shared Intelligence synchronization failed."); }).catch((err) => {
+        console.error("[BUSINESS_DISCOVERY] Shared Intelligence sync failed:", err);
+        job.warnings.push("Website analysis saved, but Shared Intelligence synchronization failed. Review and save to retry.");
+        sharedSyncFailed = true;
+      });
     }
 
-    const isPartial =
+    const isPartial = sharedSyncFailed ||
       job.websiteStatus === "partial" ||
       job.websiteStatus === "failed" ||
       job.socialStatus === "partial" ||
@@ -1829,7 +1850,7 @@ export async function applyBusinessDiscoveryReview(
   state.manualOverrideFields = Array.from(manualSet);
   state.approvedDiscoveryFields = Array.from(approvedSet);
   state.discoveryDerivedFields = Array.from(derivedSet);
-  state.onboardingStatus = "completed";
+  state.onboardingStatus = "ready_for_review";
 
   await persistDiscoveryState(db, state);
 
@@ -1855,7 +1876,14 @@ export async function applyBusinessDiscoveryReview(
       confidence: "high"
     },
     db
-  ).catch(() => {});
+  ).then((result) => {
+    if (!result.success) throw new Error(result.error || "Shared Intelligence synchronization failed. Retry saving your review.");
+  }).catch((err) => {
+    console.error("[BUSINESS_DISCOVERY] Review synchronization failed:", err);
+    throw new Error("Your profile changes were saved, but Shared Intelligence synchronization failed. Retry saving your review.");
+  });
+  state.onboardingStatus = "completed";
+  await persistDiscoveryState(db, state);
 
   await recordDiscoveryAnalyticsEvent(db, input.userId, "intelligence_approved", {
     businessId,
