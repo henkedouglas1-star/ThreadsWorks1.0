@@ -1,4 +1,5 @@
 import { SavedCreatorTab, UserProfile } from "../src/types";
+import { DEFAULT_BUSINESS_ID, projectBusinessProfileToLegacyUserPatch, type BusinessProfileRecord } from "../src/types/businessProfile";
 import { updateGenerationIntelligenceSnapshot } from "./generationIntelligenceService";
 
 export class SavedTabError extends Error {
@@ -130,6 +131,24 @@ export function invalidateSavedTabCache(userId: string, tabId?: string): void {
   }
 }
 
+/** Keep the default brand aligned with a newer, explicitly saved business profile.
+ * Custom tabs remain isolated. Preserve tab-specific preferences and links.
+ */
+export function applyNewerBusinessProfileToDefaultTab(tab: SavedCreatorTab, profile: Partial<UserProfile> & { updatedAt?: string }): SavedCreatorTab {
+  const profileUpdated = Date.parse(profile.updatedAt || "");
+  const tabUpdated = Date.parse(tab.updatedAt || "");
+  if (tab.id !== "default" || !Number.isFinite(profileUpdated) ||
+      !Number.isFinite(tabUpdated) || profileUpdated <= tabUpdated) return tab;
+  const fresh = buildDefaultSavedTab(tab.userId, profile);
+  return {
+    ...tab,
+    myBusiness: { ...tab.myBusiness, ...fresh.myBusiness },
+    myVoice: { ...tab.myVoice, ...fresh.myVoice, tone: tab.myVoice?.tone || fresh.myVoice.tone },
+    contentInstructions: fresh.contentInstructions,
+    ctaConfig: { ...tab.ctaConfig, ctaPreferences: fresh.ctaConfig.ctaPreferences }
+  };
+}
+
 /**
  * Retrieves a single saved tab strictly scoped by authenticated userId and tabId.
  * If the tab does not exist or does not belong to the user, strictly errors without falling back.
@@ -150,7 +169,7 @@ export async function getSingleSavedTab(
   const cacheKey = `${userId}_${cleanTabId}`;
   const now = Date.now();
   const cached = savedTabsCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
+  if (cleanTabId !== "default" && cached && cached.expiresAt > now) {
     return cached.tab;
   }
 
@@ -209,7 +228,19 @@ export async function getSingleSavedTab(
       );
     }
 
-    const result = { ...data, id: docSnap.id };
+    let result = { ...data, id: docSnap.id };
+    if (cleanTabId === "default") {
+      // Read the canonical persisted business profile across Cloud Run instances.
+      const profileDoc = await serverDb.collection("business_profiles").doc(`${userId}__${DEFAULT_BUSINESS_ID}`).get().catch(() => null);
+      const profile = profileDoc?.exists ? profileDoc.data() : null;
+      if (profile?.userId === userId && typeof profile.updatedAt === "string") {
+        try {
+          result = applyNewerBusinessProfileToDefaultTab(result, projectBusinessProfileToLegacyUserPatch(profile as BusinessProfileRecord));
+        } catch (err) {
+          console.warn("[SAVED_TABS] Could not project primary business profile; retaining saved default tab.", err);
+        }
+      }
+    }
     savedTabsCache.set(cacheKey, { tab: result, expiresAt: now + SAVED_TAB_CACHE_TTL_MS });
     return result;
   } catch (err: any) {
