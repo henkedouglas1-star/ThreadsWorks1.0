@@ -1,3 +1,4 @@
+import CopyableResult from "../CopyableResult";
 import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
@@ -703,24 +704,19 @@ export function ProductWorksEnhancedPanel({
 
                       <div className="space-y-2">
                         {draft.parts.map((part, pIdx) => (
-                          <textarea
+                          <CopyableResult
                             key={pIdx}
-                            rows={Math.max(2, Math.ceil(part.length / 90))}
-                            value={part}
-                            onChange={(e) => {
-                              const nextText = e.target.value;
+                            title={`Part ${pIdx + 1}`}
+                            text={part}
+                            onEdit={(nextText) => {
                               setPromoDrafts((prev) =>
                                 prev.map((item, idx) =>
                                   idx === dIdx
-                                    ? {
-                                        ...item,
-                                        parts: item.parts.map((p, i) => (i === pIdx ? nextText : p))
-                                      }
+                                    ? { ...item, parts: item.parts.map((p, i) => (i === pIdx ? nextText : p)) }
                                     : item
                                 )
                               );
                             }}
-                            className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-2.5 text-xs leading-relaxed text-slate-900 dark:text-zinc-100"
                           />
                         ))}
                       </div>
