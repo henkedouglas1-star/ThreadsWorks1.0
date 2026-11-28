@@ -1,4 +1,5 @@
 import React from "react";
+import CopyableResult from "../CopyableResult";
 import { parseInline, parseReport } from "../../utils/responsePresentation";
 
 function Inline({ text }: { text: string }) {
@@ -13,7 +14,7 @@ function Inline({ text }: { text: string }) {
 export function FormattedResponse({ value }: { value: string }) {
   const blocks = parseReport(value);
   if (!blocks.length) return <p className="text-sm text-slate-500 dark:text-zinc-400">No content in this section.</p>;
-  return <div className="space-y-3 text-sm leading-relaxed text-slate-800 dark:text-zinc-200 break-words">
+  return <CopyableResult title="Generated result" text={value}><div className="space-y-3 text-base font-semibold leading-relaxed text-slate-800 dark:text-zinc-200 break-words">
     {blocks.map((block, i) => {
       switch (block.kind) {
         case "heading": return <h4 key={i} className="text-base font-bold text-slate-950 dark:text-white pt-2"><Inline text={block.text}/></h4>;
@@ -26,5 +27,5 @@ export function FormattedResponse({ value }: { value: string }) {
         case "table": return <div key={i} className="overflow-x-auto"><table className="w-full text-sm border-collapse"><thead><tr>{block.headers.map((h, j) => <th key={j} scope="col" className="border border-slate-200 dark:border-zinc-700 p-2 text-left bg-slate-100 dark:bg-zinc-800"><Inline text={h}/></th>)}</tr></thead><tbody>{block.rows.map((row, j) => <tr key={j}>{row.map((cell,k) => <td key={k} className="border border-slate-200 dark:border-zinc-700 p-2 align-top"><Inline text={cell}/></td>)}</tr>)}</tbody></table></div>;
       }
     })}
-  </div>;
+  </div></CopyableResult>;
 }
