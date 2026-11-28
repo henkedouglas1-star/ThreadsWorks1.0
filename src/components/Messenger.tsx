@@ -56,7 +56,7 @@ export default function Messenger() {
     ["Objective", result.primaryObjective], ["Relationship state", result.relationshipState],
     ["Buying readiness", result.buyingReadiness], ["Trust", result.trustAssessment],
     ["Constraint", result.primaryConstraint], ["Opportunity", result.primaryOpportunity],
-    ["Risk", result.commercialRisk], ["Recommended action", result.recommendedAction],
+    ["Risk", result.commercialRisk], ["Recommended action", result.recommendedNextAction],
     ["Why this approach", result.strategicRationale], ["Future direction", result.futureDirection]
   ] : [];
   const evidenceFields: Array<[string, string[]]> = result ? [

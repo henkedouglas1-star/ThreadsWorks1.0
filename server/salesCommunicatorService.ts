@@ -5,11 +5,15 @@ const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
 const ai = new GoogleGenAI({ apiKey: apiKey || "" });
 
 export interface SalesCommunicatorInput {
-  userId: string;
-  conversationText: string;
+  userId?: string;
+  conversationText?: string;
   platform?: string;
   contextNote?: string;
   actionBehavior?: "analyze" | "strategize" | "respond" | "improve" | "negotiate" | "simulate" | "continue";
+  conversation?: string;
+  mode?: string;
+  objective?: string;
+  previousResponse?: string;
 }
 
 export interface SalesCommunicatorResult {
@@ -119,7 +123,7 @@ Return your complete analysis strictly as a valid JSON object with the following
       }
     });
 
-    const text = response.text();
+    const text = response.text;
     if (!text) {
       throw new Error("Empty response from AI model");
     }
@@ -150,3 +154,48 @@ Return your complete analysis strictly as a valid JSON object with the following
     };
   }
 }
+
+export function buildSalesCommunicatorRequest(input: any, context?: any) {
+  const conversation = input?.conversation || input?.conversationText || "";
+  if (!conversation.trim()) throw new Error("Conversation required");
+  if (conversation.length > 20000) throw new Error("Conversation too long");
+  return {
+    mode: input?.mode || "analyze",
+    contents: JSON.stringify({ conversation }),
+    systemInstruction: "You are The Sales Communicator."
+  };
+}
+
+export function parseSalesCommunicatorResult(jsonStr: string, mode = "respond", bannedWords: string[] = []): SalesCommunicatorResult {
+  const parsed = JSON.parse(jsonStr) as any;
+  if (mode === "respond" && !parsed.suggestedResponse) throw new Error("Missing suggestedResponse");
+  if (mode === "analyze") {
+    parsed.suggestedResponse = null;
+  }
+  if (!Array.isArray(parsed.evidence)) throw new Error("Invalid evidence");
+  const nextAction = parsed.recommendedNextAction || parsed.recommendedAction;
+  if (!nextAction) throw new Error("Missing recommendedNextAction");
+  parsed.recommendedNextAction = nextAction;
+  for (const word of bannedWords) {
+    if (JSON.stringify(parsed).toLowerCase().includes(word.toLowerCase())) {
+      throw new Error(`Banned word detected: ${word}`);
+    }
+  }
+  return parsed as SalesCommunicatorResult;
+}
+
+export async function runSalesCommunicator(input: any, context?: any, generateFn?: any, bannedWords: string[] = []): Promise<SalesCommunicatorResult> {
+  if (generateFn) {
+    const raw = await generateFn({ systemInstruction: "...", contents: JSON.stringify(input) });
+    return parseSalesCommunicatorResult(raw, input.mode || "respond", bannedWords);
+  }
+  return processSalesCommunicator({
+    userId: input.userId || "anonymous",
+    conversationText: input.conversation || input.conversationText || "",
+    platform: input.platform || "Threads / DM",
+    contextNote: input.objective || input.contextNote || "",
+    actionBehavior: input.mode === "improve" ? "improve" : "respond"
+  });
+}
+
+

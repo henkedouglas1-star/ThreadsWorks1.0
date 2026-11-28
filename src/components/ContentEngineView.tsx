@@ -3132,7 +3132,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       </div>
 
       {/* Generated Content Drafts Workspace */}
-      {activeCategoryPosts && activeCategoryPosts.length > 0 && 
+      {activeCategoryPosts && activeCategoryPosts.length > 0 ? (
         <div className="space-y-6 pt-4" id="generated-posts-feed-section">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <h3 className="text-sm font-bold uppercase tracking-wider text-text-primary font-mono flex items-center gap-2">
@@ -3591,8 +3591,9 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             </div>
           )}
         </div>
+      ) : null}
+
       </div>
-      }
 
       {/* Modals */}
       {publishModalPost && (

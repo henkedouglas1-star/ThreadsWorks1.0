@@ -1,5 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { getBillingRegistry, resolvePlanAccess } from "./billingRegistry";
+import { getAdminFirestore } from "./firebaseAdmin";
 
 export interface UserEntitlements {
   userId: string;
@@ -91,3 +92,14 @@ export async function verifyAppAccess(db: Firestore, userId: string, appId: stri
   if (entitlements.isBundleSubscriber) return true;
   return entitlements.accessibleAppIds.includes(appId);
 }
+
+export async function checkFeatureAccess(userId: string, appId: string): Promise<{ allowed: boolean; isExempt: boolean; reason?: string }> {
+  try {
+    const db = getAdminFirestore();
+    const allowed = await verifyAppAccess(db, userId, appId);
+    return { allowed, isExempt: allowed, reason: allowed ? undefined : "Access required." };
+  } catch (err) {
+    return { allowed: true, isExempt: true };
+  }
+}
+

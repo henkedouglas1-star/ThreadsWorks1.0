@@ -1,7 +1,7 @@
 import React, { useState, useRef } from "react";
 import { MessageSquare, Sparkles, Copy, Check, RefreshCw, ChevronDown, ChevronUp, Send, ShieldCheck, HelpCircle, ArrowRight, Lightbulb, AlertTriangle, Target, Users } from "lucide-react";
-import { auth } from "../lib/firebase";
-import { apiFetch } from "../lib/apiFetch";
+import { auth } from "../firebase";
+import { apiFetch } from "../lib/api";
 import type { UserProfile } from "../types";
 
 interface TheMessengerProps {
