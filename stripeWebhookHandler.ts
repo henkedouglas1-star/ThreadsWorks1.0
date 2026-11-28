@@ -6,6 +6,7 @@ import fs from "fs";
 import path from "path";
 import { processStripeInvoiceCommission, handleSubscriptionStatusChange } from "./server/partnerService";
 import { handleMembershipEvent } from "./server/membershipWebhookService";
+import { handleBillingWebhookEvent } from "./server/billingWebhookService";
 
 // ---------------------------------------------------------
 // Firestore database setup for the Webhook Handler
@@ -217,6 +218,11 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
       });
       return res.status(200).json({ status: "success", eventId });
     }
+
+    // Universal Billing 20-app entitlement synchronization
+    await handleBillingWebhookEvent(db, event).catch(err => {
+      console.error("[BILLING_WEBHOOK_ERROR]:", err);
+    });
 
     // ---------------------------------------------------------
     // Process supported events

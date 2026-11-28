@@ -20,9 +20,12 @@ import {
 } from "./server/scheduledDispatchGuard";
 import { CONTENT_GENERATOR_RULEBOOK, MULTI_POST_HOOK_OPTIMIZATION_SYSTEM, CONTENT_PILLARS_DEFINITIONS, calculateRecommendedPillar } from "./rulebook";
 import { buildRobotsTxt, buildSitemapXml, getPublicMarketingRoute } from "./src/marketing/marketingRoutes";
-import { renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
+import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
+import { renderAcademyRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
+import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
+import { createBillingRouter } from "./server/billingRoutes";
 import {
   createPreviewAuthHandoffRouter,
   isPreviewAuthHandoffEnvironment,
@@ -338,6 +341,8 @@ const serverAuth = getAuth(adminApp);
 app.use("/api/funnelworks", createFunnelworksRouter(serverDb, serverAuth));
 app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth));
+app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
+app.use("/api/billing", createBillingRouter(serverDb));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }
@@ -12808,8 +12813,11 @@ async function main() {
           let template = fs.readFileSync(indexPath, "utf-8");
           template = await vite.transformIndexHtml(req.originalUrl, template);
           const publicRoute = getPublicMarketingRoute(requestPath);
+          const academyRoute = publicRoute ? null : getAcademyPublicRoute(requestPath);
           const html = publicRoute
             ? renderPublicRouteHtml(template, publicRoute)
+            : academyRoute
+            ? renderAcademyRouteHtml(template, academyRoute)
             : renderNoIndexAppShellHtml(template);
           res
             .status(200)
@@ -12870,6 +12878,17 @@ async function main() {
           res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
           res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
           return res.sendFile(prerenderedPath);
+        }
+      }
+
+      const academyRoute = getAcademyPublicRoute(req.path);
+      if (academyRoute) {
+        const prerenderedAcademyPath = path.join(distPath, academyRoute.outputFile);
+        if (fs.existsSync(prerenderedAcademyPath)) {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+          res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+          return res.sendFile(prerenderedAcademyPath);
         }
       }
 

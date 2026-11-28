@@ -12,6 +12,7 @@ import type {
   SharedIntelligenceHubSummary
 } from "../src/types/sharedIntelligence";
 import { loadBusinessProfile } from "./businessProfileService";
+import { loadApprovedDiscoveryContextSummary } from "./businessDiscoveryService";
 
 /**
  * Shared Intelligence Infrastructure (Commercial Foundation 1)
@@ -150,6 +151,16 @@ export interface SharedIntelligenceResponse {
     topPerformingTopics: string[];
   };
   savedContributions: ProvenanceTaggedFact[];
+  discoveryIntelligence?: {
+    provenance: "user_provided_fact";
+    summaryText: string;
+    brandColors: string[];
+    brandFonts: string[];
+    contentPillars: string[];
+    usps: string[];
+    socialStorytellingPatterns: string[];
+    socialContentThemes: string[];
+  };
   missingInformation?: string[];
   provenanceSummary: {
     verifiedPlatformDataCount: number;
@@ -470,6 +481,22 @@ export async function retrieveSharedIntelligenceContext(
       };
       if (hasBusinessData) response.provenanceSummary.userProvidedFactCount += 1;
       response.metadata.domainsLoaded.push("business");
+    }
+
+    // Attach compact approved Business Discovery intelligence (brand colors/fonts, USPs, content pillars, social storytelling)
+    const discoverySummary = await loadApprovedDiscoveryContextSummary(db, userId, businessId).catch(() => null);
+    if (discoverySummary?.hasDiscoveryIntelligence) {
+      response.discoveryIntelligence = {
+        provenance: "user_provided_fact",
+        summaryText: discoverySummary.summaryText,
+        brandColors: discoverySummary.brandColors,
+        brandFonts: discoverySummary.brandFonts,
+        contentPillars: discoverySummary.contentPillars,
+        usps: discoverySummary.usps,
+        socialStorytellingPatterns: discoverySummary.socialStorytellingPatterns,
+        socialContentThemes: discoverySummary.socialContentThemes
+      };
+      response.provenanceSummary.userProvidedFactCount += 1;
     }
   }
 

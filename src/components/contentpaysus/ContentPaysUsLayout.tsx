@@ -23,9 +23,10 @@ export function ContentPaysUsLayout({
 
   const navLinks = [
     { name: "Home", path: "/" },
+    { name: "How To Start", path: "/how-to-start" },
     { name: "Applications", path: "/applications" },
     { name: "Learn", path: "/learn" },
-    { name: "About", path: "/about" }
+    { name: "AboutWork", path: "/about" }
   ];
 
   const handleLinkClick = (
@@ -77,11 +78,15 @@ export function ContentPaysUsLayout({
           </a>
 
           {/* Center: Clean Text Navigation Links */}
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6 lg:gap-7">
             {navLinks.map((link) => {
               const isActive =
                 link.path === "/"
                   ? currentRoute === "/" || currentRoute === "/home"
+                  : link.path === "/learn"
+                  ? currentRoute === "/learn" ||
+                    currentRoute === "/academy" ||
+                    currentRoute.startsWith("/academy/")
                   : currentRoute === link.path || currentRoute.startsWith(`${link.path}/`);
               return (
                 <a
@@ -89,7 +94,7 @@ export function ContentPaysUsLayout({
                   href={link.path}
                   onClick={(e) => handleLinkClick(e, link.path)}
                   aria-current={isActive ? "page" : undefined}
-                  className={`relative py-1 text-sm font-medium transition-colors ${
+                  className={`relative py-1 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                     isActive
                       ? "text-slate-950 dark:text-white font-semibold after:absolute after:left-0 after:right-0 after:-bottom-[19px] after:h-[2px] after:bg-indigo-600 dark:after:bg-indigo-400"
                       : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
@@ -176,6 +181,10 @@ export function ContentPaysUsLayout({
                 const isActive =
                   link.path === "/"
                     ? currentRoute === "/" || currentRoute === "/home"
+                    : link.path === "/learn"
+                    ? currentRoute === "/learn" ||
+                      currentRoute === "/academy" ||
+                      currentRoute.startsWith("/academy/")
                     : currentRoute === link.path || currentRoute.startsWith(`${link.path}/`);
                 return (
                   <a
@@ -267,6 +276,11 @@ export function ContentPaysUsLayout({
                   </a>
                 </li>
                 <li>
+                  <a href="/how-to-start" onClick={(e) => handleLinkClick(e, "/how-to-start")} className="hover:text-slate-950 dark:hover:text-white transition-colors">
+                    How To Start
+                  </a>
+                </li>
+                <li>
                   <a href="/applications" onClick={(e) => handleLinkClick(e, "/applications")} className="hover:text-slate-950 dark:hover:text-white transition-colors">
                     Applications (20-App Roadmap)
                   </a>
@@ -278,7 +292,7 @@ export function ContentPaysUsLayout({
                 </li>
                 <li>
                   <a href="/about" onClick={(e) => handleLinkClick(e, "/about")} className="hover:text-slate-950 dark:hover:text-white transition-colors">
-                    About &amp; Mission
+                    AboutWork
                   </a>
                 </li>
                 <li>

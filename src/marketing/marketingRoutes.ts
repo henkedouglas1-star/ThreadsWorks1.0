@@ -340,6 +340,116 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     ]
   },
   {
+    path: "/how-to-start",
+    outputFile: "how-to-start.html",
+    navLabel: "How To Start",
+    kind: "ecosystem",
+    title: "How To Start | ContentPaysUs & ThreadsWorks Platform Guide",
+    description:
+      "Everything you need to know about building, growing, and monetizing your creator business with ContentPaysUs and ThreadsWorks on ThreadsWorks.com.",
+    priority: "0.9",
+    changefreq: "weekly",
+    platformNote: "ContentPaysUs · Complete Platform Tutorial on ThreadsWorks.com.",
+    h1: "How To Start",
+    lead:
+      "Everything you need to know about building, growing, and monetizing your creator business with ContentPaysUs.",
+    primaryCtaLabel: "GET STARTED FREE",
+    workflowHeading: "Create Your First Meta Threads Post in ThreadsWorks",
+    workflowIntro:
+      "Follow the exact step-by-step workflow inside ThreadsWorks to configure Creator Context, generate 1, 4, or 7 drafts, edit inline, save to your Smart Content Library, schedule via official Meta OAuth, and track real synced Analytics.",
+    workflowSteps: [
+      {
+        step: "01",
+        title: "Open ThreadsWorks & Set Creator Context",
+        description:
+          "Sign in, configure your Creator Context & Intelligence Hub in Profile, and open Content (/create) in AI MODE — CREATE WITH ME or MANUAL MODE — LET ME WRITE."
+      },
+      {
+        step: "02",
+        title: "Enter Content Request & Choose Post Quantity",
+        description:
+          "Type or speak your topic in Content Request, select 1, 4, or 7 posts under How Many Posts with All AI Recommendations Active, and click Create Content."
+      },
+      {
+        step: "03",
+        title: "Edit Inline & Save to Smart Content Library",
+        description:
+          "Edit titles and PART bubbles inline, check each draft Score, add AI or empty parts, and click Save Draft, Mark Ready, or Add All To Calendar."
+      },
+      {
+        step: "04",
+        title: "Schedule, Publish & Review Synced Analytics",
+        description:
+          "Connect your Meta Threads account via official Meta OAuth, click Schedule or Publish to Threads, and review verified insights in Analytics (/analytics)."
+      }
+    ],
+    sectionsHeading: "Complete Platform Tutorial & 20-Application Directory",
+    sectionsIntro:
+      "Learn how Getting Started, ThreadsWorks, the First Sale Engine, Shared Intelligence, ContentPaysUs Academy, and all 20 specialized applications fit together across Create & Sell, Connect & Grow, and Automate & Scale.",
+    features: [
+      {
+        heading: "Getting Started & Shared Intelligence",
+        body: "Create a free account, configure your Creator Context and approved links once, connect Meta Threads via official OAuth, and understand Free (150 AI generations/month, 5 scheduled posts/day) vs. ThreadsWorks Pro ($7/month or $59/year) and expanding memberships."
+      },
+      {
+        heading: "First Sale Engine & 8-Stage Creator Journey",
+        body: "Move step by step through Learn → Identify → Build → Attract → Connect → Sell → Deliver → Grow using 12 dynamic First Sale Engine milestones, Shared Creator Projects, and approval-safe cross-app transfers."
+      },
+      {
+        heading: "Complete 20-Application Directory",
+        body: "Inspect every application across Create & Sell (10), Connect & Grow (6), and Automate & Scale (4)—with honest Available, In Development, and Planned status indicators synchronized directly with the platform registry."
+      },
+      {
+        heading: "ContentPaysUs Academy",
+        body: "Study practical, free creator business education at /learn with interactive lessons, exercises, and downloadable worksheets paired with your workspace tools."
+      }
+    ],
+    faqs: [
+      {
+        question: "Can I read How To Start without signing in?",
+        answer:
+          "Yes. How To Start (/how-to-start), Applications (/applications), ContentPaysUs Academy (/learn), and About (/about) are publicly accessible without signing in."
+      },
+      {
+        question: "How many posts can I create at once in ThreadsWorks?",
+        answer:
+          "ThreadsWorks supports generating 1 post, 4 posts (default), or 7 posts per run. Drafts are never published automatically until you explicitly click Schedule or Publish to Threads."
+      },
+      {
+        question: "What is included on the Free plan compared to ThreadsWorks Pro?",
+        answer:
+          "The Free plan includes 150 AI generations per month (room for 60+ posts plus revisions) and up to 5 scheduled Meta Threads posts per day with no credit card required. ThreadsWorks Pro ($7/month or $59/year) unlocks unlimited AI generations and unlimited daily scheduling."
+      },
+      {
+        question: "What do Available, In Development, and Planned status labels mean?",
+        answer:
+          "Available tools are live in your workspace today. In Development indicates workflows or external integrations still being built and honestly gated rather than simulated. Planned indicates roadmap capabilities not yet launched."
+      }
+    ],
+    relatedLinks: [
+      {
+        path: "/",
+        label: "ContentPaysUs Home",
+        description: "Return to the main ThreadsWorks.com and ContentPaysUs overview."
+      },
+      {
+        path: "/applications",
+        label: "20-App Roadmap",
+        description: "Browse all 20 specialized ContentPaysUs applications by category."
+      },
+      {
+        path: "/learn",
+        label: "ContentPaysUs Academy",
+        description: "Study free creator business courses including How to Get Your First Sale."
+      },
+      {
+        path: "/pricing",
+        label: "ThreadsWorks Pricing",
+        description: "Compare Free and ThreadsWorks Pro allowances."
+      }
+    ]
+  },
+  {
     path: "/applications",
     outputFile: "applications.html",
     navLabel: "Applications",
@@ -452,29 +562,41 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
   {
     path: "/about",
     outputFile: "about.html",
-    navLabel: "About",
+    navLabel: "AboutWork",
     kind: "ecosystem",
-    title: "About ContentPaysUs & ThreadsWorks | Our Story & Mission",
+    title: "AboutWork | The Story Behind ContentPaysUs & ThreadsWorks",
     description:
-      "It started with a thread. Learn how ThreadsWorks is evolving into ContentPaysUs with one mission: helping 1,000 creators achieve their first verified sale.",
+      "Meet the creator and AI developer behind ContentPaysUs and ThreadsWorks. Discover our story, philosophy, and mission to help 1,000 creators earn their first sale.",
     priority: "0.8",
     changefreq: "monthly",
-    platformNote: "ThreadsWorks.com · Official Home of ThreadsWorks & ContentPaysUs.",
-    h1: "It started with a thread.",
+    platformNote: "AboutWork · Founder Doug Key (@contentpaysyou) · ThreadsWorks.com",
+    h1: "It Started With a Thread.",
     lead:
-      "ThreadsWorks began with a simple purpose: helping creators turn their ideas into content. ThreadsWorks is where it started. ContentPaysUs is what we’re building together.",
-    primaryCtaLabel: "GET STARTED FREE",
-    sectionsHeading: "Our Story, Mission, and Transparent Roadmap",
+      "Before ContentPaysUs existed, there were thousands of posts, late nights, experiments, failed ideas, small breakthroughs, and a single goal: turn what you know into something that pays you.",
+    primaryCtaLabel: "EXPLORE CONTENTPAYSUS",
+    sectionsHeading: "The Founder, Story, Philosophy & Future of ContentPaysUs",
     sectionsIntro:
-      "One website at ThreadsWorks.com, one creator identity, and honest classification of every live and planned application.",
+      "Built by Doug Key (@contentpaysyou) — working at a job, building my own future, and developing AI software designed to help everyday creators earn their first sale.",
     features: [
       {
-        heading: "From ThreadsWorks to ContentPaysUs",
-        body: "Creating content is only part of building a successful creator business. Creators also need to understand their audience, discover demand, build valuable products, find customers and make sales."
+        heading: "Before the Software & My First Sale",
+        body: "ContentPaysUs did not start as a software company. It started with writing thousands of posts, studying why some threads drove conversations while others sat silent, and learning the direct path from Attention to Conversations to Clarity to Sales."
       },
       {
-        heading: "Mission: 1,000 creators. 1,000 first sales.",
-        body: "Our goal is to help 1,000 creators achieve their first verified sale through ContentPaysUs. This is our guiding mission—not a claim of achieved results or guarantee of income."
+        heading: "Why ThreadsWorks & ContentPaysUs Exist",
+        body: "ThreadsWorks was built first to turn ideas into voice-consistent posts, strategic angles, hooks, and scheduled threads. ContentPaysUs connects that foundation into an AI operating system with Shared Intelligence so creators can build, grow, and sell inside one workspace."
+      },
+      {
+        heading: "Philosophy: Build Knowledge People Can Understand, Remember, & Buy",
+        body: "Content is built on structured frameworks including Recognition to Revelation to Result, the Future Chain, Attention to Conversations to Clarity to Sales, Specificity Lock, and the 5-Block Framework—combining Human Intelligence with Artificial Intelligence."
+      },
+      {
+        heading: "ContentPaysUs Academy & The First Sale Engine",
+        body: "Free structured creator education pairs How to Get Your First 1,000 Followers and Advanced: How to Make Your First Sale with an eight-stage First Sale Engine: Learn, Identify, Build, Attract, Connect, Sell, Deliver, and Grow. Educational training and tools do not guarantee income or financial outcomes."
+      },
+      {
+        heading: "Mission: 1,000 Creators. 1,000 First Sales.",
+        body: "Our guiding mission is to help 1,000 everyday creators earn their first real sale online through education, clarity, and practical software—with honest separation between live tools available today and applications currently in development."
       }
     ],
     relatedLinks: [
@@ -484,14 +606,19 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
         description: "Return to the main ThreadsWorks.com overview."
       },
       {
+        path: "/how-to-start",
+        label: "How To Start",
+        description: "Follow the complete platform tutorial from setup to publishing."
+      },
+      {
         path: "/applications",
-        label: "20-App Roadmap",
-        description: "Inspect every application and its current availability."
+        label: "20-App Ecosystem",
+        description: "Inspect every application and its current availability status."
       },
       {
         path: "/learn",
         label: "ContentPaysUs Academy",
-        description: "Explore our planned free creator education destination."
+        description: "Start free structured creator courses inside the Academy."
       },
       {
         path: "/pricing",
@@ -1207,6 +1334,64 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
     }
   };
 
+  if (route.path === "/how-to-start") {
+    const schemas: Record<string, any>[] = [webPage];
+
+    if (route.workflowSteps && route.workflowSteps.length > 0) {
+      schemas.push({
+        "@context": "https://schema.org",
+        "@type": "HowTo",
+        "@id": `${canonicalUrl}#howto`,
+        name: "How To Start With ContentPaysUs and ThreadsWorks",
+        description: route.description,
+        step: route.workflowSteps.map((step, index) => ({
+          "@type": "HowToStep",
+          position: index + 1,
+          name: step.title,
+          text: step.description
+        }))
+      });
+    }
+
+    if (route.faqs && route.faqs.length > 0) {
+      schemas.push({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "@id": `${canonicalUrl}#faq`,
+        mainEntity: route.faqs.map((faq) => ({
+          "@type": "Question",
+          name: faq.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: faq.answer
+          }
+        }))
+      });
+    }
+
+    schemas.push(organization);
+    return schemas;
+  }
+
+  if (route.path === "/about") {
+    const founderPerson = {
+      "@context": "https://schema.org",
+      "@type": "Person",
+      "@id": `${SITE_ORIGIN}/about#founder`,
+      name: "Doug Key",
+      alternateName: "ContentPaysYou",
+      jobTitle: "Founder of ContentPaysUs & AI Software Developer",
+      description:
+        "Working at a job. Building my own future. AI Developer. Creator, entrepreneur, author, product builder, and founder of ContentPaysUs and ThreadsWorks.",
+      url: canonicalUrl,
+      sameAs: ["https://www.threads.com/@contentpaysyou"],
+      worksFor: {
+        "@id": `${SITE_ORIGIN}/#organization`
+      }
+    };
+    return [webPage, founderPerson, organization];
+  }
+
   if (route.kind === "feature" || route.kind === "pricing") {
     return [webPage, softwareApplication, organization];
   }
@@ -1216,14 +1401,27 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
 
 export function buildSitemapXml(lastModDate?: string): string {
   const dateStr = lastModDate || new Date().toISOString().split("T")[0];
-  const entries = PUBLIC_MARKETING_ROUTES.map(
+  const marketingEntries = PUBLIC_MARKETING_ROUTES.map(
     (route) => `  <url>
     <loc>${getCanonicalUrl(route.path)}</loc>
     <lastmod>${dateStr}</lastmod>
     <changefreq>${route.changefreq}</changefreq>
     <priority>${route.priority}</priority>
   </url>`
-  ).join("\n");
+  );
+  const academyEntries = [
+    { path: "/academy", priority: "0.9" },
+    { path: "/academy/first-1000-followers", priority: "0.9" },
+    { path: "/academy/first-sale", priority: "0.9" }
+  ].map(
+    (entry) => `  <url>
+    <loc>${getCanonicalUrl(entry.path)}</loc>
+    <lastmod>${dateStr}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`
+  );
+  const entries = [...marketingEntries, ...academyEntries].join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">

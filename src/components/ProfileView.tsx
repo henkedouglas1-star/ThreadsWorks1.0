@@ -35,6 +35,7 @@ import { auth, db, handleFirestoreError, OperationType, sanitizeForFirestore, wi
 import { doc, setDoc } from "firebase/firestore";
 import { useVoiceToText } from "../hooks/useVoiceToText";
 import { VoiceInputStatusPanel, VoiceToTextButton } from "./VoiceToTextButton";
+import { BusinessDiscoveryCard } from "./ecosystem/BusinessDiscoveryCard";
 
 interface ProfileViewProps {
   profile: UserProfile | null;
@@ -637,6 +638,13 @@ export default function ProfileView({
       {/* MAIN TAB 1: CREATOR CONTEXT & INTELLIGENCE */}
       {activeProfileTab === "context" && (
         <div className="space-y-8 animate-fade-in">
+          {/* AI BUSINESS DISCOVERY (WEBSITE & SOCIAL INTELLIGENCE) */}
+          <BusinessDiscoveryCard
+            onProfileSynced={() => {
+              if (onRefreshProfile) onRefreshProfile();
+            }}
+          />
+
           {/* SECTION 1: CREATOR CONTEXT NATURAL LANGUAGE INPUT */}
           <div className="rounded-3xl border border-border-primary bg-bg-card p-6 md:p-8 space-y-4 shadow-sm">
             <div className="flex items-start justify-between flex-wrap gap-3">

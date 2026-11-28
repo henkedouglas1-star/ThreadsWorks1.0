@@ -67,6 +67,12 @@ import {
   StoreWorksModule,
   TeamWorksModule
 } from "../ecosystem/OperationalAppModules";
+import { BusinessDiscoveryCard } from "../ecosystem/BusinessDiscoveryCard";
+import { BusinessDiscoveryModal } from "../ecosystem/BusinessDiscoveryModal";
+import {
+  fetchBusinessDiscoveryState,
+  type BusinessDiscoveryStateResponse
+} from "../../services/businessDiscoveryClient";
 
 interface ContentPaysUsUnifiedWorkspaceProps {
   user: any;
@@ -126,6 +132,13 @@ export function ContentPaysUsUnifiedWorkspace({
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>(["threadsworks"]);
   const [submittingProject, setSubmittingProject] = useState(false);
 
+  // AI Business Discovery onboarding & status state (strictly non-blocking)
+  const [discoveryData, setDiscoveryData] = useState<BusinessDiscoveryStateResponse | null>(null);
+  const [discoveryModalOpen, setDiscoveryModalOpen] = useState(false);
+  const [discoveryModalMode, setDiscoveryModalMode] = useState<"input" | "progress" | "review">("input");
+  const [isFirstTimeDiscoveryPrompt, setIsFirstTimeDiscoveryPrompt] = useState(false);
+  const promptedOnboardingUidRef = useRef<string | null>(null);
+
   const activeUidRef = useRef<string | null>(user?.uid || null);
   activeUidRef.current = user?.uid || null;
   const projectFetchSeqRef = useRef(0);
@@ -149,25 +162,8 @@ export function ContentPaysUsUnifiedWorkspace({
     }
   };
 
-  // Support deep link ?app=<id> when coming from public /applications/:id
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const requestedApp = params.get("app");
-    if (!requestedApp) return;
-    if (requestedApp === "threadsworks") {
-      onNavigateToTab("engine");
-      return;
-    }
-    const found = getEcosystemAppById(requestedApp);
-    if (found) {
-      setActiveCategory(found.category);
-      setActiveSubTab("applications");
-      setActiveEcosystemAppId(found.id);
-    }
-  }, []);
-
-  // Reset ALL workspace, project, draft cache, and transfer state immediately on UID change
+  // Reset ALL workspace, project, draft cache, and transfer state immediately on UID change,
+  // while preserving an explicit ?app=<id> deep-link from public pages like /how-to-start or /applications/:id.
   useEffect(() => {
     const requestUid = user?.uid || null;
     projectFetchSeqRef.current += 1;
@@ -193,7 +189,40 @@ export function ContentPaysUsUnifiedWorkspace({
       return;
     }
 
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const requestedApp = params.get("app");
+      if (requestedApp === "threadsworks") {
+        onNavigateToTab("engine");
+      } else if (requestedApp) {
+        const found = getEcosystemAppById(requestedApp);
+        if (found) {
+          setActiveCategory(found.category);
+          setActiveSubTab("applications");
+          setActiveEcosystemAppId(found.id);
+        }
+      }
+    }
+
     loadProjectsForUid(requestUid);
+
+    // Load AI Business Discovery state non-blockingly for first-time onboarding & pending review indicator
+    setDiscoveryData(null);
+    setDiscoveryModalOpen(false);
+    fetchBusinessDiscoveryState()
+      .then((res) => {
+        if (activeUidRef.current !== requestUid) return;
+        setDiscoveryData(res);
+        if (res.shouldPromptOnboarding && promptedOnboardingUidRef.current !== requestUid) {
+          promptedOnboardingUidRef.current = requestUid;
+          setIsFirstTimeDiscoveryPrompt(true);
+          setDiscoveryModalMode("input");
+          setDiscoveryModalOpen(true);
+        }
+      })
+      .catch(() => {
+        // Never block workspace loading if discovery state is unavailable
+      });
   }, [user?.uid, projectsAdapter]);
 
   const handleLaunchApp = (appId: string) => {
@@ -518,6 +547,51 @@ export function ContentPaysUsUnifiedWorkspace({
         </div>
       )}
 
+      {/* Non-blocking AI Business Discovery Banner (for pending review or new onboarding) */}
+      {discoveryData &&
+        (discoveryData.state.onboardingStatus === "ready_for_review" ||
+          (discoveryData.state.pendingUpdates?.length ?? 0) > 0 ||
+          discoveryData.shouldPromptOnboarding) && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>
+                  {discoveryData.state.onboardingStatus === "ready_for_review" ||
+                  (discoveryData.state.pendingUpdates?.length ?? 0) > 0
+                    ? "AI Business Discovery is ready for your review"
+                    : "Let AI get to know your business."}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-zinc-400">
+                {discoveryData.state.onboardingStatus === "ready_for_review" ||
+                (discoveryData.state.pendingUpdates?.length ?? 0) > 0
+                  ? "Approve or refine your discovered business profile, brand identity, and voice recommendations."
+                  : "Enter your website or social profile once so every ContentPaysUs application understands your business."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const hasReview =
+                    discoveryData.state.onboardingStatus === "ready_for_review" ||
+                    Boolean(discoveryData.state.latestExtraction);
+                  setIsFirstTimeDiscoveryPrompt(!hasReview);
+                  setDiscoveryModalMode(hasReview ? "review" : "input");
+                  setDiscoveryModalOpen(true);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+              >
+                {discoveryData.state.onboardingStatus === "ready_for_review" ||
+                (discoveryData.state.pendingUpdates?.length ?? 0) > 0
+                  ? "Review Intelligence"
+                  : "Start Discovery"}
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* TAB: APPLICATIONS (Grid OR Active Launched App) */}
       {activeSubTab === "applications" && (
         <div className="space-y-6">
@@ -688,15 +762,29 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* TAB: CONTENTPAYSUS ACADEMY */}
       {activeSubTab === "academy" && (
         <ContentPaysUsAcademyView
+          embeddedInWorkspace
           isAuthenticated={Boolean(user?.uid)}
+          learnerDisplayName={user?.displayName || user?.email || ""}
           onLaunchApp={handleLaunchApp}
+          onNavigateWorkspaceTab={(tab) => {
+            if (tab === "projects") {
+              setActiveSubTab("projects");
+              return;
+            }
+            onNavigateToTab(tab);
+          }}
         />
       )}
 
       {activeSubTab === "memberships" && <MembershipPanel key={user?.uid} onOpenThreadsWorksPricing={() => onNavigateToTab("pricing")} />}
 
       {/* TAB: SHARED INTELLIGENCE MEMORY */}
-      {activeSubTab === "memory" && <SharedIntelligenceMemoryPanel />}
+      {activeSubTab === "memory" && (
+        <div className="space-y-6">
+          <BusinessDiscoveryCard compact onProfileSynced={() => onRefreshProfile()} />
+          <SharedIntelligenceMemoryPanel />
+        </div>
+      )}
 
       {/* TAB: SHARED PROJECTS */}
       {activeSubTab === "projects" && (
@@ -1046,6 +1134,31 @@ export function ContentPaysUsUnifiedWorkspace({
           </div>
         </div>
       )}
+      <BusinessDiscoveryModal
+        isOpen={discoveryModalOpen}
+        initialMode={discoveryModalMode}
+        discoveryData={discoveryData}
+        isFirstTimeOnboarding={isFirstTimeDiscoveryPrompt}
+        onClose={() => setDiscoveryModalOpen(false)}
+        onStateUpdated={(nextState, nextProfile) => {
+          setDiscoveryData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  state: nextState,
+                  shouldPromptOnboarding: false
+                }
+              : prev
+          );
+          if (nextProfile) {
+            onRefreshProfile();
+            setProjectSuccessMessage("AI Business Discovery saved to your Creator Context & Intelligence Hub.");
+            setTimeout(() => {
+              if (activeUidRef.current === user?.uid) setProjectSuccessMessage(null);
+            }, 4500);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -42,6 +42,7 @@ import { getToolDefinition } from "../src/data/ecosystemToolRegistry";
 import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
+import { findAcceleratorPrompt } from "../src/data/academy";
 
 interface AuthedCaller {
   uid: string;
@@ -1497,34 +1498,281 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
   });
 
   // =========================================================================
-  // 14. ACADEMY PERSISTENT PROGRESS
+  // 14. ACADEMY PERSISTENT PROGRESS & INTELLIGENCE ACCELERATORS
   // =========================================================================
   router.get("/academy/progress", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
     const snap = await db.collection("academy_progress").doc(caller.uid).get();
     const data = snap.exists ? snap.data() || {} : {};
     return res.json({
+      enrolledCourses:
+        data.enrolledCourses && typeof data.enrolledCourses === "object" ? data.enrolledCourses : {},
       completedLessonIds: Array.isArray(data.completedLessonIds) ? data.completedLessonIds : [],
-      assignmentNotes: data.assignmentNotes && typeof data.assignmentNotes === "object" ? data.assignmentNotes : {},
+      workbookAnswers:
+        data.workbookAnswers && typeof data.workbookAnswers === "object" ? data.workbookAnswers : {},
+      checkedActionSteps:
+        data.checkedActionSteps && typeof data.checkedActionSteps === "object"
+          ? data.checkedActionSteps
+          : {},
+      savedAcceleratorOutputs:
+        data.savedAcceleratorOutputs && typeof data.savedAcceleratorOutputs === "object"
+          ? data.savedAcceleratorOutputs
+          : {},
+      assignmentNotes:
+        data.assignmentNotes && typeof data.assignmentNotes === "object" ? data.assignmentNotes : {},
       updatedAt: data.updatedAt || null
     });
   });
 
   router.put("/academy/progress", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
+
     const completedLessonIds = Array.isArray(req.body?.completedLessonIds)
-      ? req.body.completedLessonIds.map((id: unknown) => cleanString(id, 80)).filter(Boolean).slice(0, 50)
+      ? Array.from(
+          new Set(
+            req.body.completedLessonIds
+              .map((id: unknown) => cleanString(id, 80))
+              .filter(Boolean)
+          )
+        ).slice(0, 150)
       : [];
-    const assignmentNotes =
-      req.body?.assignmentNotes && typeof req.body.assignmentNotes === "object"
-        ? req.body.assignmentNotes
-        : {};
+
+    const enrolledCourses: Record<string, any> = {};
+    if (req.body?.enrolledCourses && typeof req.body.enrolledCourses === "object") {
+      for (const [courseId, entry] of Object.entries(req.body.enrolledCourses).slice(0, 20)) {
+        const cleanCourseId = cleanString(courseId, 60);
+        if (!cleanCourseId || !entry || typeof entry !== "object") continue;
+        const e = entry as Record<string, unknown>;
+        enrolledCourses[cleanCourseId] = {
+          enrolledAt: cleanString(e.enrolledAt, 40) || new Date().toISOString(),
+          courseVersion: cleanString(e.courseVersion, 20) || "1.0.0",
+          lastVisitedLessonId: cleanString(e.lastVisitedLessonId, 80) || null,
+          completedAt: cleanString(e.completedAt, 40) || null,
+          certificateId: cleanString(e.certificateId, 60) || null,
+          learnerName: cleanString(e.learnerName, 120) || undefined
+        };
+      }
+    }
+
+    const workbookAnswers: Record<string, Record<string, string | boolean>> = {};
+    if (req.body?.workbookAnswers && typeof req.body.workbookAnswers === "object") {
+      for (const [lessonId, fields] of Object.entries(req.body.workbookAnswers).slice(0, 100)) {
+        const cleanLessonId = cleanString(lessonId, 80);
+        if (!cleanLessonId || !fields || typeof fields !== "object") continue;
+        const safeFields: Record<string, string | boolean> = {};
+        for (const [fieldId, val] of Object.entries(fields as Record<string, unknown>).slice(0, 40)) {
+          const cleanFieldId = cleanString(fieldId, 80);
+          if (!cleanFieldId) continue;
+          if (typeof val === "boolean") {
+            safeFields[cleanFieldId] = val;
+          } else if (typeof val === "string") {
+            safeFields[cleanFieldId] = val.slice(0, 4000);
+          }
+        }
+        workbookAnswers[cleanLessonId] = safeFields;
+      }
+    }
+
+    const checkedActionSteps: Record<string, string[]> = {};
+    if (req.body?.checkedActionSteps && typeof req.body.checkedActionSteps === "object") {
+      for (const [lessonId, steps] of Object.entries(req.body.checkedActionSteps).slice(0, 100)) {
+        const cleanLessonId = cleanString(lessonId, 80);
+        if (!cleanLessonId || !Array.isArray(steps)) continue;
+        checkedActionSteps[cleanLessonId] = Array.from(
+          new Set(steps.map((s: unknown) => cleanString(s, 80)).filter(Boolean))
+        ).slice(0, 40);
+      }
+    }
+
+    const savedAcceleratorOutputs: Record<string, any[]> = {};
+    if (req.body?.savedAcceleratorOutputs && typeof req.body.savedAcceleratorOutputs === "object") {
+      for (const [lessonId, outputs] of Object.entries(req.body.savedAcceleratorOutputs).slice(0, 60)) {
+        const cleanLessonId = cleanString(lessonId, 80);
+        if (!cleanLessonId || !Array.isArray(outputs)) continue;
+        savedAcceleratorOutputs[cleanLessonId] = outputs
+          .slice(0, 12)
+          .filter((item) => item && typeof item === "object")
+          .map((item: any) => ({
+            id: cleanString(item.id, 80) || `acc_${Date.now()}`,
+            courseId: cleanString(item.courseId, 60),
+            lessonId: cleanLessonId,
+            promptId: cleanString(item.promptId, 60),
+            title: cleanString(item.title, 180),
+            content: typeof item.content === "string" ? item.content.slice(0, 12000) : "",
+            createdAt: cleanString(item.createdAt, 40) || new Date().toISOString(),
+            updatedAt: cleanString(item.updatedAt, 40) || new Date().toISOString()
+          }));
+      }
+    }
+
+    const assignmentNotes: Record<string, string> = {};
+    if (req.body?.assignmentNotes && typeof req.body.assignmentNotes === "object") {
+      for (const [key, val] of Object.entries(req.body.assignmentNotes).slice(0, 100)) {
+        const cleanKey = cleanString(key, 80);
+        if (cleanKey && typeof val === "string") {
+          assignmentNotes[cleanKey] = val.slice(0, 6000);
+        }
+      }
+    }
+
     const now = new Date().toISOString();
     await db
       .collection("academy_progress")
       .doc(caller.uid)
-      .set({ userId: caller.uid, completedLessonIds, assignmentNotes, updatedAt: now }, { merge: true });
-    return res.json({ success: true, completedLessonIds, assignmentNotes, updatedAt: now });
+      .set(
+        {
+          userId: caller.uid,
+          enrolledCourses,
+          completedLessonIds,
+          workbookAnswers,
+          checkedActionSteps,
+          savedAcceleratorOutputs,
+          assignmentNotes,
+          updatedAt: now
+        },
+        { merge: true }
+      );
+    return res.json({
+      success: true,
+      enrolledCourses,
+      completedLessonIds,
+      workbookAnswers,
+      checkedActionSteps,
+      savedAcceleratorOutputs,
+      assignmentNotes,
+      updatedAt: now
+    });
+  });
+
+  router.post("/academy/accelerator", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
+
+    const courseId = cleanString(req.body?.courseId, 80);
+    const lessonId = cleanString(req.body?.lessonId, 80);
+    const promptId = cleanString(req.body?.promptId, 80);
+
+    const found = findAcceleratorPrompt(courseId, lessonId, promptId);
+    if (!found) {
+      return res.status(404).json({ error: "Intelligence Accelerator prompt not found for this lesson." });
+    }
+
+    if (!checkAiRateLimit(caller.uid)) {
+      return res.status(429).json({ error: "Rate limit exceeded. Please wait a minute before running another Accelerator." });
+    }
+
+    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email);
+    if (!quota.allowed) {
+      return res.status(403).json({
+        error: quota.error || "Monthly AI generation allowance reached.",
+        usage: quota
+      });
+    }
+
+    try {
+      const intelligence = await retrieveSharedIntelligenceContext(
+        {
+          userId: caller.uid,
+          appId: "academy",
+          taskType: promptId,
+          domains: ["identity", "business", "audience", "offers"]
+        },
+        db
+      );
+
+      // Sanitize user-supplied workbook answers (never trust arbitrary oversized payloads)
+      const safeWorkbookContext: Record<string, Record<string, string | boolean>> = {};
+      if (req.body?.workbookAnswers && typeof req.body.workbookAnswers === "object") {
+        for (const [lId, fields] of Object.entries(req.body.workbookAnswers).slice(0, 30)) {
+          if (!fields || typeof fields !== "object") continue;
+          const cleanLesson = cleanString(lId, 80);
+          if (!cleanLesson) continue;
+          const safeFields: Record<string, string | boolean> = {};
+          for (const [fId, val] of Object.entries(fields as Record<string, unknown>).slice(0, 25)) {
+            const cleanField = cleanString(fId, 80);
+            if (!cleanField) continue;
+            if (typeof val === "boolean") safeFields[cleanField] = val;
+            else if (typeof val === "string" && val.trim()) {
+              safeFields[cleanField] = val.trim().slice(0, 1200);
+            }
+          }
+          if (Object.keys(safeFields).length > 0) {
+            safeWorkbookContext[cleanLesson] = safeFields;
+          }
+        }
+      }
+
+      const fullPrompt = [
+        `You are executing an official ContentPaysUs Academy Human Intelligence Accelerator from "${found.course.title}" (${found.lesson.code}: ${found.lesson.title}).`,
+        `Assigned Role: ${found.prompt.roleTitle}`,
+        `Official Operating Manual Prompt: ${found.prompt.promptText}`,
+        "",
+        "STRICT INTEGRITY & PRESENTATION RULES:",
+        "- Write clearly in plain, practical, encouraging peer-to-peer language with clear structure and headings.",
+        "- Ground every recommendation ONLY in the creator's real Creator Context and workbook answers below.",
+        "- NEVER invent revenue, customer counts, testimonials, fake metrics, or guaranteed income promises.",
+        "- If key workbook inputs are blank, point out what is still blank and provide a crisp fill-in structure rather than fabricating facts.",
+        "- Return clean Markdown text ready for the creator to review, edit, and save to their Academy workbook.",
+        "",
+        "CREATOR CONTEXT & BUSINESS PROFILE (Read-only reference — do not claim these were altered):",
+        JSON.stringify(
+          {
+            identity: intelligence.creatorIdentity,
+            audience: intelligence.audienceProfile,
+            business: intelligence.businessContext
+          },
+          null,
+          2
+        ),
+        "",
+        "SAVED ACADEMY WORKBOOK ANSWERS:",
+        Object.keys(safeWorkbookContext).length > 0
+          ? JSON.stringify(safeWorkbookContext, null, 2)
+          : "No workbook fields filled yet — tailor cleanly to the Creator Context above and note helpful fields to complete."
+      ].join("\n");
+
+      const model = process.env.ECOSYSTEM_AI_MODEL || "gemini-4-hydrogen";
+      const aiResponse = await callGenerateContentWithRetry(
+        getAI(),
+        {
+          model,
+          contents: fullPrompt,
+          strictContentGeneration: true
+        },
+        2
+      );
+
+      const output = typeof aiResponse?.text === "string" ? aiResponse.text.trim() : "";
+      if (!output) {
+        throw new Error("The AI engine returned an empty response. Please try again.");
+      }
+
+      if (!quota.isPro) {
+        await commitGeneration(db, caller.uid, quota.reservationId);
+      }
+
+      return res.json({
+        success: true,
+        courseId: found.course.id,
+        lessonId: found.lesson.id,
+        promptId: found.prompt.id,
+        promptTitle: found.prompt.title,
+        output,
+        usage: {
+          isPro: quota.isPro,
+          displayRemaining: quota.displayRemaining
+        }
+      });
+    } catch (err: any) {
+      if (!quota.isPro) {
+        await releaseReservation(db, caller.uid, quota.reservationId);
+      }
+      return res.status(502).json({
+        error: err?.message || "Intelligence Accelerator could not complete. Your generation allowance was released."
+      });
+    }
   });
 
   // =========================================================================

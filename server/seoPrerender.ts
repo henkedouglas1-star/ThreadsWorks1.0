@@ -16,6 +16,11 @@ import {
   buildStructuredDataForRoute,
   getCanonicalUrl
 } from "../src/marketing/marketingRoutes";
+import {
+  AcademyPublicRouteMeta,
+  buildAcademyStructuredData
+} from "../src/marketing/academyRoutes";
+import { ACADEMY_COURSES, getCourseLessonsFlat } from "../src/data/academy";
 
 function escapeHtmlAttr(value: string): string {
   return value
@@ -98,6 +103,84 @@ ${jsonLdTags}`;
   const renderedMarkup = renderToString(React.createElement(PublicMarketingPage, { route }));
   const withHead = injectHeadTags(templateHtml, seoHeadBlock);
   return injectRootContent(withHead, renderedMarkup);
+}
+
+/**
+ * Renders crawlable public HTML for /academy and individual course landing pages
+ * (/academy/first-1000-followers, /academy/first-sale). Contains strictly public
+ * curriculum metadata and NEVER private learner progress or workbook answers.
+ */
+export function renderAcademyRouteHtml(
+  templateHtml: string,
+  meta: AcademyPublicRouteMeta
+): string {
+  const structuredDataList = buildAcademyStructuredData(meta);
+  const jsonLdTags = structuredDataList
+    .map(
+      (obj, idx) =>
+        `    <script type="application/ld+json" id="threadsworks-ld-${idx}">${serializeJsonLd(obj)}</script>`
+    )
+    .join("\n");
+
+  const seoHeadBlock = `    <title>${escapeHtmlText(meta.title)}</title>
+    <meta name="description" content="${escapeHtmlAttr(meta.description)}" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="${escapeHtmlAttr(meta.canonicalUrl)}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="${escapeHtmlAttr(SITE_NAME)}" />
+    <meta property="og:title" content="${escapeHtmlAttr(meta.title)}" />
+    <meta property="og:description" content="${escapeHtmlAttr(meta.description)}" />
+    <meta property="og:url" content="${escapeHtmlAttr(meta.canonicalUrl)}" />
+    <meta property="og:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtmlAttr(meta.title)}" />
+    <meta name="twitter:description" content="${escapeHtmlAttr(meta.description)}" />
+    <meta name="twitter:url" content="${escapeHtmlAttr(meta.canonicalUrl)}" />
+    <meta name="twitter:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
+${jsonLdTags}`;
+
+  let bodyHtml = "";
+  if (meta.course) {
+    const c = meta.course;
+    const flat = getCourseLessonsFlat(c);
+    const modulesList = c.modules
+      .map(
+        (m) =>
+          `<li><strong>${escapeHtmlText(m.code)}: ${escapeHtmlText(m.title)}</strong> (${m.lessons.length} lessons)</li>`
+      )
+      .join("");
+    const objectivesList = c.learningObjectives
+      .map((o) => `<li>${escapeHtmlText(o)}</li>`)
+      .join("");
+    bodyHtml = `<main style="max-width:960px;margin:0 auto;padding:48px 24px;font-family:system-ui,sans-serif;">
+      <p><a href="/academy">ContentPaysUs Academy</a></p>
+      <h1>${escapeHtmlText(c.title)}</h1>
+      <p>${escapeHtmlText(c.subtitle)}</p>
+      <p>${escapeHtmlText(c.description)}</p>
+      <p>Difficulty: ${escapeHtmlText(c.difficulty)} · ${c.modules.length} Modules · ${flat.length} Lessons · ${c.totalSourcePages} Source Pages · Author: ${escapeHtmlText(c.author)}</p>
+      <h2>Learning Objectives</h2>
+      <ul>${objectivesList}</ul>
+      <h2>Course Curriculum</h2>
+      <ol>${modulesList}</ol>
+      <p><a href="${escapeHtmlAttr(c.sourcePdfUrl)}">Download ${escapeHtmlText(c.sourcePdfTitle)}</a></p>
+      <p><small>${escapeHtmlText(c.educationalDisclaimer)}</small></p>
+    </main>`;
+  } else {
+    const courseCards = ACADEMY_COURSES.map(
+      (c) =>
+        `<article><h2><a href="${escapeHtmlAttr(c.publicPath)}">${escapeHtmlText(c.title)}</a></h2><p>${escapeHtmlText(c.subtitle)}</p><p>${escapeHtmlText(c.description)}</p><p>Difficulty: ${escapeHtmlText(c.difficulty)} · ${c.modules.length} Modules · ${c.totalSourcePages} Source Pages</p></article>`
+    ).join("");
+    bodyHtml = `<main style="max-width:960px;margin:0 auto;padding:48px 24px;font-family:system-ui,sans-serif;">
+      <h1>ContentPaysUs Academy</h1>
+      <p>${escapeHtmlText(meta.description)}</p>
+      ${courseCards}
+    </main>`;
+  }
+
+  const withHead = injectHeadTags(templateHtml, seoHeadBlock);
+  return injectRootContent(withHead, bodyHtml);
 }
 
 /**

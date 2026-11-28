@@ -651,7 +651,10 @@ function normalizeRoutePath(pathname: string): string {
 export function isContentPaysUsInfoPath(pathname: string): boolean {
   const path = normalizeRoutePath(pathname);
   return (
+    path === "/how-to-start" ||
     path === "/learn" ||
+    path === "/academy" ||
+    path.startsWith("/academy/") ||
     path === "/applications" ||
     path.startsWith("/applications/") ||
     path === "/about"

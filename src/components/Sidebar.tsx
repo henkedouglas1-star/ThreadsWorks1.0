@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import ThreadsWorksLogo from "./ThreadsWorksLogo";
-import { Zap, LogOut, Menu, X, Sparkles, Sun, Moon, Calendar, User, Briefcase, Handshake, BarChart3, Target, HardDrive, LayoutGrid } from "lucide-react";
+import { Zap, LogOut, Menu, X, Sparkles, Sun, Moon, Calendar, User, Briefcase, Handshake, BarChart3, Target, HardDrive, LayoutGrid, BookOpen } from "lucide-react";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
 import { useTheme } from "../context/ThemeContext";
@@ -72,6 +72,7 @@ export default function Sidebar({ activeTab, setActiveTab, email, subscriptionSt
   ];
 
   const secondaryNavItems: { id: string; label: string; icon: any; badge?: string }[] = [
+    { id: "how-to-start", label: "How To Start", icon: BookOpen },
     { id: "pricing", label: "Upgrade", icon: Sparkles },
   ];
 

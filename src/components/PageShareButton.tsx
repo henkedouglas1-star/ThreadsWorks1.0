@@ -37,20 +37,38 @@ async function copyPageUrl(url: string): Promise<void> {
 
 interface PageShareButtonProps {
   className?: string;
+  url?: string;
+  title?: string;
+  description?: string;
+  label?: string;
+  ariaLabel?: string;
 }
 
-export default function PageShareButton({ className = "" }: PageShareButtonProps) {
+export default function PageShareButton({
+  className = "",
+  url: customUrl,
+  title: customTitle,
+  description: customDescription,
+  label,
+  ariaLabel
+}: PageShareButtonProps) {
   const [status, setStatus] = useState("");
 
   const sharePage = async () => {
-    const url = getPageUrl();
-    const title = document.title || "ThreadsWorks & ContentPaysUs";
+    const resolvedUrl = customUrl
+      ? customUrl.startsWith("http")
+        ? customUrl
+        : `${window.location.origin}${customUrl.startsWith("/") ? customUrl : `/${customUrl}`}`
+      : getPageUrl();
+    const title = customTitle || document.title || "ThreadsWorks & ContentPaysUs";
     const description =
-      document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content || title;
+      customDescription ||
+      document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content ||
+      title;
 
     if (typeof navigator.share === "function") {
       try {
-        await navigator.share({ title, text: description, url });
+        await navigator.share({ title, text: description, url: resolvedUrl });
         setStatus("Shared");
         window.setTimeout(() => setStatus(""), 1800);
         return;
@@ -60,7 +78,7 @@ export default function PageShareButton({ className = "" }: PageShareButtonProps
     }
 
     try {
-      await copyPageUrl(url);
+      await copyPageUrl(resolvedUrl);
       setStatus("Link copied");
     } catch {
       setStatus("Could not copy link");
@@ -68,19 +86,24 @@ export default function PageShareButton({ className = "" }: PageShareButtonProps
     window.setTimeout(() => setStatus(""), 1800);
   };
 
+  const buttonLabel = ariaLabel || (customTitle ? `Share ${customTitle}` : "Share this page");
+
   return (
     <span className="relative inline-flex shrink-0">
       <button
         type="button"
         onClick={sharePage}
-        aria-label="Share this page"
-        title="Share this page"
+        aria-label={buttonLabel}
+        title={buttonLabel}
         className={
           className ||
-          "h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          (label
+            ? "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            : "h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500")
         }
       >
         <Share2 className="h-4 w-4" aria-hidden="true" />
+        {label ? <span>{label}</span> : null}
       </button>
       {status && (
         <span

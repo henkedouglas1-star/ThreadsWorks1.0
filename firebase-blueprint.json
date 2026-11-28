@@ -537,12 +537,70 @@
       }
     },
     "academy_progress": {
-      "description": "Per-user ContentPaysUs Academy lesson completion and worksheet notes.",
+      "description": "Per-user private ContentPaysUs Academy enrollments, lesson completion, interactive workbook answers, action step checklists, saved Intelligence Accelerator outputs, and completion certificates.",
       "schema": {
         "userId": "string",
+        "enrolledCourses": "object",
         "completedLessonIds": "array",
+        "workbookAnswers": "object",
+        "checkedActionSteps": "object",
+        "savedAcceleratorOutputs": "object",
         "assignmentNotes": "object",
         "updatedAt": "string"
+      }
+    },
+    "business_discovery_profiles": {
+      "description": "Server-managed Website & Social AI Business Discovery state, approved brand/content/social highlights, pending suggested updates, and manual override tracking per user business.",
+      "schema": {
+        "id": "string",
+        "userId": "string",
+        "businessId": "string",
+        "schemaVersion": "number",
+        "onboardingStatus": "string",
+        "websiteSource": "object",
+        "socialSource": "object",
+        "activeJobId": "string",
+        "lastJobId": "string",
+        "manualOverrideFields": "array",
+        "approvedDiscoveryFields": "array",
+        "discoveryDerivedFields": "array",
+        "approvedIntelligence": "object",
+        "latestExtraction": "object",
+        "pendingUpdates": "array",
+        "usageStats": "object",
+        "createdAt": "string",
+        "updatedAt": "string"
+      }
+    },
+    "business_discovery_jobs": {
+      "description": "Server-managed asynchronous Website & Social AI Business Discovery job records with staged progress, idempotency keys, and cancellation tracking.",
+      "schema": {
+        "id": "string",
+        "userId": "string",
+        "businessId": "string",
+        "status": "string",
+        "sourcesRequested": "array",
+        "websiteUrl": "string",
+        "socialProfileUrl": "string",
+        "socialPlatform": "string",
+        "idempotencyKey": "string",
+        "stagesCompleted": "array",
+        "pagesDiscovered": "number",
+        "pagesAnalyzed": "number",
+        "fieldsDiscovered": "number",
+        "warnings": "array",
+        "createdAt": "string",
+        "updatedAt": "string"
+      }
+    },
+    "business_discovery_events": {
+      "description": "Server-only AI Business Discovery funnel analytics events.",
+      "schema": {
+        "id": "string",
+        "userId": "string",
+        "eventName": "string",
+        "metadata": "object",
+        "createdAt": "string"
       }
     }
   }

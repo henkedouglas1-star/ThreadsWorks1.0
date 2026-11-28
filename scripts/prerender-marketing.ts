@@ -16,7 +16,9 @@ import {
   buildRobotsTxt,
   buildSitemapXml
 } from "../src/marketing/marketingRoutes";
+import { ACADEMY_PUBLIC_ROUTES } from "../src/marketing/academyRoutes";
 import {
+  renderAcademyRouteHtml,
   renderNoIndexAppShellHtml,
   renderPublicRouteHtml
 } from "../server/seoPrerender";
@@ -46,6 +48,15 @@ function main() {
     console.log(`[PRERENDER] ${route.path.padEnd(28)} -> dist/${route.outputFile} (${Buffer.byteLength(html, "utf8")} bytes)`);
   }
 
+  // 2b. Statically pre-render ContentPaysUs Academy hub & public course landing pages
+  for (const academyRoute of ACADEMY_PUBLIC_ROUTES) {
+    const html = renderAcademyRouteHtml(baseTemplate, academyRoute);
+    const outPath = path.join(distDir, academyRoute.outputFile);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, html, "utf8");
+    console.log(`[PRERENDER] ${academyRoute.path.padEnd(28)} -> dist/${academyRoute.outputFile} (${Buffer.byteLength(html, "utf8")} bytes)`);
+  }
+
   // 3. Synchronize sitemap.xml and robots.txt in both dist/ and public/
   const sitemapXml = buildSitemapXml();
   const robotsTxt = buildRobotsTxt();
@@ -58,7 +69,9 @@ function main() {
     fs.writeFileSync(path.join(publicDir, "robots.txt"), robotsTxt, "utf8");
   }
 
-  console.log(`[PRERENDER] Generated ${PUBLIC_MARKETING_ROUTES.length} static public pages + dist/app.html + sitemap.xml + robots.txt`);
+  console.log(
+    `[PRERENDER] Generated ${PUBLIC_MARKETING_ROUTES.length + ACADEMY_PUBLIC_ROUTES.length} static public pages + dist/app.html + sitemap.xml + robots.txt`
+  );
 }
 
 main();

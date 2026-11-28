@@ -92,6 +92,7 @@ import { ContentPaysUsLearn } from "./components/contentpaysus/ContentPaysUsLear
 import { ContentPaysUsApplications } from "./components/contentpaysus/ContentPaysUsApplications";
 import { ContentPaysUsAppDetail } from "./components/contentpaysus/ContentPaysUsAppDetail";
 import { ContentPaysUsAbout } from "./components/contentpaysus/ContentPaysUsAbout";
+import { ContentPaysUsHowToStart } from "./components/contentpaysus/ContentPaysUsHowToStart";
 import { CONTENT_PAYS_US_APPS } from "./data/contentPaysUsRegistry";
 import { trackReferralClick, attributeUserToReferral } from "./services/partnerService";
 import {
@@ -102,6 +103,10 @@ import {
   getPublicMarketingRoute,
   normalizeMarketingPath
 } from "./marketing/marketingRoutes";
+import {
+  buildAcademyStructuredData,
+  getAcademyPublicRoute
+} from "./marketing/academyRoutes";
 
 const urlToTab: Record<string, string> = {
   "/": "engine",
@@ -264,6 +269,43 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
 
     clearDynamicStructuredData();
     const schemas = buildStructuredDataForRoute(publicRoute);
+    schemas.forEach((schema, idx) => {
+      const script = document.createElement("script");
+      script.setAttribute("type", "application/ld+json");
+      script.setAttribute("id", `threadsworks-ld-${idx}`);
+      script.textContent = JSON.stringify(schema);
+      document.head.appendChild(script);
+    });
+    return;
+  }
+
+  // Dynamic public ContentPaysUs Academy hub & course landing pages (/academy, /academy/:slug)
+  const academyRoute = getAcademyPublicRoute(normalizedPath);
+  if (academyRoute) {
+    const canonical = academyRoute.canonicalUrl;
+    document.title = academyRoute.title;
+    upsertMetaTag("name", "description", academyRoute.description);
+    upsertMetaTag("name", "robots", "index, follow");
+    let canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement("link");
+      canonicalLink.setAttribute("rel", "canonical");
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute("href", canonical);
+    upsertMetaTag("property", "og:site_name", SITE_NAME);
+    upsertMetaTag("property", "og:type", "website");
+    upsertMetaTag("property", "og:title", academyRoute.title);
+    upsertMetaTag("property", "og:description", academyRoute.description);
+    upsertMetaTag("property", "og:url", canonical);
+    upsertMetaTag("property", "og:image", DEFAULT_OG_IMAGE);
+    upsertMetaTag("name", "twitter:card", "summary_large_image");
+    upsertMetaTag("name", "twitter:title", academyRoute.title);
+    upsertMetaTag("name", "twitter:description", academyRoute.description);
+    upsertMetaTag("name", "twitter:url", canonical);
+    upsertMetaTag("name", "twitter:image", DEFAULT_OG_IMAGE);
+    clearDynamicStructuredData();
+    const schemas = buildAcademyStructuredData(academyRoute);
     schemas.forEach((schema, idx) => {
       const script = document.createElement("script");
       script.setAttribute("type", "application/ld+json");
@@ -456,6 +498,10 @@ function MainApp() {
   }, [currentPath]);
 
   const setActiveTab = (tab: string) => {
+    if (tab === "how-to-start") {
+      handlePublicNavigate("/how-to-start");
+      return;
+    }
     if (tab === "apps" || tab === "dashboard") {
       setWorkspaceResetKey((prev) => prev + 1);
       if (typeof window !== "undefined") {
@@ -1099,12 +1145,25 @@ function MainApp() {
         isAuthenticated={Boolean(user)}
       />
     );
-    if (currentPath === "/learn") {
+    if (currentPath === "/learn" || currentPath === "/academy") {
       content = (
         <ContentPaysUsLearn
+          courseSlug={null}
           onNavigate={handlePublicNavigate}
           onOpenAuth={(mode) => openAuthPortal(mode)}
           isAuthenticated={Boolean(user)}
+          learnerDisplayName={user?.displayName || user?.email || ""}
+        />
+      );
+    } else if (currentPath.startsWith("/academy/")) {
+      const courseSlug = currentPath.replace("/academy/", "").trim();
+      content = (
+        <ContentPaysUsLearn
+          courseSlug={courseSlug}
+          onNavigate={handlePublicNavigate}
+          onOpenAuth={(mode) => openAuthPortal(mode)}
+          isAuthenticated={Boolean(user)}
+          learnerDisplayName={user?.displayName || user?.email || ""}
         />
       );
     } else if (currentPath === "/applications") {
@@ -1112,11 +1171,19 @@ function MainApp() {
     } else if (currentPath.startsWith("/applications/")) {
       const appId = currentPath.replace("/applications/", "").trim();
       content = <ContentPaysUsAppDetail appId={appId} onNavigate={handlePublicNavigate} />;
+    } else if (currentPath === "/how-to-start") {
+      content = (
+        <ContentPaysUsHowToStart
+          onNavigate={handlePublicNavigate}
+          onOpenAuth={(mode, targetNext) => openAuthPortal(mode, targetNext)}
+          isAuthenticated={Boolean(user)}
+        />
+      );
     } else if (currentPath === "/about") {
       content = (
         <ContentPaysUsAbout
           onNavigate={handlePublicNavigate}
-          onOpenAuth={(mode) => openAuthPortal(mode)}
+          onOpenAuth={(mode, targetNext) => openAuthPortal(mode, targetNext)}
           isAuthenticated={Boolean(user)}
         />
       );

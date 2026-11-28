@@ -49,10 +49,10 @@ test("all public marketing routes have unique SEO titles, descriptions, and cano
   const descriptions = new Set<string>();
   const paths = new Set<string>();
 
-  // 12 intended public indexable routes:
-  // /, /applications, /learn, /about, /productworks, /ai-threads-post-generator,
+  // 13 intended public indexable routes:
+  // /, /how-to-start, /applications, /learn, /about, /productworks, /ai-threads-post-generator,
   // /threads-hook-generator, /threads-scheduler, /content-ideas, /pricing, /privacy, /terms
-  assert.equal(PUBLIC_MARKETING_ROUTES.length, 12);
+  assert.equal(PUBLIC_MARKETING_ROUTES.length, 13);
 
   for (const route of PUBLIC_MARKETING_ROUTES) {
     assert.ok(!paths.has(route.path), `Duplicate route path: ${route.path}`);
@@ -134,11 +134,19 @@ test("homepage renders customer-outcome hero, connected journey, ThreadsWorks fr
   assert.match(html, /Up to 5 scheduled Meta Threads posts per day/);
 });
 
-test("ContentPaysUs public ecosystem routes (/applications, /learn, /about) prerender with exact positioning", () => {
+test("ContentPaysUs public ecosystem routes (/how-to-start, /applications, /learn, /about) prerender with exact positioning", () => {
+  const howToStart = getPublicMarketingRoute("/how-to-start");
   const applications = getPublicMarketingRoute("/applications");
   const learn = getPublicMarketingRoute("/learn");
   const about = getPublicMarketingRoute("/about");
-  assert.ok(applications && learn && about, "All three ContentPaysUs public routes must exist");
+  assert.ok(howToStart && applications && learn && about, "All four ContentPaysUs public routes must exist");
+
+  const howToStartHtml = renderPublicRouteHtml(BASE_TEMPLATE, howToStart);
+  assert.match(howToStartHtml, /<h1[^>]*>How To Start<\/h1>/);
+  assert.match(
+    howToStartHtml,
+    /Everything you need to know about building, growing, and monetizing your creator business with ContentPaysUs\./
+  );
 
   const appsHtml = renderPublicRouteHtml(BASE_TEMPLATE, applications);
   assert.match(appsHtml, /Three Permanent Categories, 20 Specialized Applications/);
@@ -153,8 +161,11 @@ test("ContentPaysUs public ecosystem routes (/applications, /learn, /about) prer
   assert.match(learnHtml, /How to Get Your First Sale/);
 
   const aboutHtml = renderPublicRouteHtml(BASE_TEMPLATE, about);
-  assert.match(aboutHtml, /It started with a thread\./);
-  assert.match(aboutHtml, /1,000 creators\. 1,000 first sales\./);
+  assert.match(aboutHtml, /<title>AboutWork \| The Story Behind ContentPaysUs &amp; ThreadsWorks<\/title>/);
+  assert.match(aboutHtml, /<h1[^>]*>It Started With a Thread\.<\/h1>/);
+  assert.match(aboutHtml, /1,000 Creators\. 1,000 First Sales\./);
+  assert.match(aboutHtml, /"@type":\s*"Person"/);
+  assert.match(aboutHtml, /https:\/\/www\.threads\.com\/@contentpaysyou/);
 });
 
 test("no public marketing route uses banned vague phrases, unimplemented frameworks, or unsupported platforms", () => {

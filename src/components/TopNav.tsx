@@ -19,7 +19,8 @@ import {
   X,
   ChevronRight,
   Settings,
-  LayoutGrid
+  LayoutGrid,
+  BookOpen
 } from "lucide-react";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
@@ -156,7 +157,7 @@ export default function TopNav({
                 <button
                   id="topnav-profile-btn"
                   onClick={() => setActiveTab("profile")}
-                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border ${
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isProfileActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
@@ -166,9 +167,29 @@ export default function TopNav({
                   <User className={`h-3.5 w-3.5 ${isProfileActive ? "text-brand-text" : "text-text-muted"}`} />
                   <span>Profile</span>
                 </button>
+
+                <button
+                  id="topnav-how-to-start-btn"
+                  onClick={() => setActiveTab("how-to-start")}
+                  className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border whitespace-nowrap text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
+                  title="How To Start — Platform Tutorial"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-text-muted" />
+                  <span>How To Start</span>
+                </button>
               </nav>
 
               <div className="hidden md:block h-4 w-px bg-border-primary dark:bg-zinc-800 mx-0.5" />
+
+              <button
+                id="topnav-mobile-how-to-start-btn"
+                onClick={() => setActiveTab("how-to-start")}
+                title="How To Start — Platform Tutorial"
+                aria-label="How To Start"
+                className="flex md:hidden h-8 w-8 items-center justify-center rounded-lg border border-border-primary dark:border-zinc-800 bg-bg-card dark:bg-zinc-900 text-text-secondary hover:text-text-primary hover:bg-bg-card-hover transition cursor-pointer"
+              >
+                <BookOpen className="h-4 w-4" />
+              </button>
 
               <PageShareButton />
 
