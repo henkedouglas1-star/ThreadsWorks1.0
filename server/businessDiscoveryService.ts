@@ -1513,7 +1513,7 @@ async function executeDiscoveryJobPipeline(
     const websiteIntelligence = hasUsableWebsite
       ? hydrateWebsiteIntelligence(websiteCrawl!, aiRaw)
       : null;
-    const socialIntelligence = socialSnapshot
+    const socialIntelligence = socialSnapshot && hasUsableSocial
       ? hydrateSocialIntelligence(socialSnapshot, aiRaw)
       : null;
 
@@ -1610,7 +1610,7 @@ async function executeDiscoveryJobPipeline(
               : job.socialStatus === "limited"
                 ? "limited"
                 : "failed",
-        lastAnalyzedAt: completedAt,
+        lastAnalyzedAt: hasUsableSocial ? completedAt : state.socialSource.lastAnalyzedAt,
         postsAnalyzedCount: socialSnapshot.posts.length,
         fieldsDiscovered: socialFieldCount,
         accessLimitation: socialSnapshot.accessLimitation,
