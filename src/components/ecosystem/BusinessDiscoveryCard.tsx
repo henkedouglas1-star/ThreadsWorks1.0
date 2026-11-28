@@ -44,8 +44,8 @@ export const BusinessDiscoveryCard: React.FC<BusinessDiscoveryCardProps> = ({
     try {
       const res = await fetchBusinessDiscoveryState();
       setData(res);
-    } catch {
-      // Unauthenticated or transient load issue: remain silent and non-blocking
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Could not load discovery status. Please retry.");
     } finally {
       setLoading(false);
     }
@@ -63,12 +63,14 @@ export const BusinessDiscoveryCard: React.FC<BusinessDiscoveryCardProps> = ({
         activeJob.status
       )
   );
+  const latestJob = data?.latestJob;
   const pendingCount = state?.pendingUpdates?.length || 0;
   const hasExtraction = Boolean(state?.latestExtraction);
   const brandColors = state?.approvedIntelligence?.brandIdentity?.colors || [];
 
   const handleStateUpdated = (nextState: BusinessDiscoveryState, nextProfile?: BusinessProfileRecord) => {
     setData((prev) => (prev ? { ...prev, state: nextState } : prev));
+    if (nextProfile) void loadState();
     if (nextProfile) {
       setStatusMessage("Approved business intelligence saved to your Creator Context & Intelligence Hub.");
       setTimeout(() => setStatusMessage(null), 5000);
@@ -187,6 +189,16 @@ export const BusinessDiscoveryCard: React.FC<BusinessDiscoveryCardProps> = ({
           </div>
         )}
 
+        {loading && <p role="status" className="text-xs text-slate-500">Loading analysis status…</p>}
+        {!loading && (
+          <div className="rounded-xl border border-slate-200 dark:border-zinc-800 p-3 space-y-1 text-xs" role="status">
+            <p className="font-bold">{isJobRunning ? "Analysis in progress" : latestJob?.status === "failed" ? "Analysis failed" : pendingCount > 0 ? "Intelligence awaiting review" : state?.onboardingStatus === "completed" && state.lastSuccessfulAnalysisAt ? "Intelligence approved" : hasExtraction ? "Analysis available for review" : "No completed analysis yet"}</p>
+            {latestJob && <p>{latestJob.pagesAnalyzed} pages analyzed · {latestJob.fieldsDiscovered} fields discovered</p>}
+            {latestJob?.status === "failed" && <p className="text-rose-600">{latestJob.errorMessage || "Please retry analysis."}</p>}
+            {state?.lastSuccessfulAnalysisAt && <p>Last successful analysis: {new Date(state.lastSuccessfulAnalysisAt).toLocaleString()}</p>}
+            <button type="button" onClick={() => void loadState()} className="font-semibold text-indigo-600 dark:text-indigo-400">Refresh analysis status</button>
+          </div>
+        )}
         {/* Configured Source Cards */}
         {!loading && state && (state.websiteSource.url || state.socialSource.url) && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -283,7 +295,7 @@ export const BusinessDiscoveryCard: React.FC<BusinessDiscoveryCardProps> = ({
         isOpen={modalOpen}
         initialMode={modalMode}
         discoveryData={data}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { setModalOpen(false); void loadState(); }}
         onStateUpdated={handleStateUpdated}
       />
     </>
