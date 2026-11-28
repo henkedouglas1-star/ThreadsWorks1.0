@@ -28,6 +28,7 @@ import { createFunnelworksRouter } from "./server/funnelworksRoutes";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
 import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
 import { createBillingRouter } from "./server/billingRoutes";
+import messengerRouter from "./server/messengerRoutes";
 import {
   createPreviewAuthHandoffRouter,
   isPreviewAuthHandoffEnvironment,
@@ -345,6 +346,7 @@ app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfi
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
+app.use("/api/messenger", messengerRouter);
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }

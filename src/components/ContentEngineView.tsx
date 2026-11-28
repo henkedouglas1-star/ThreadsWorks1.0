@@ -1,6 +1,6 @@
 import CopyableResult from "./CopyableResult";
 import PostResponder from "./PostResponder";
-import Messenger from "./Messenger";
+import TheMessenger from "./TheMessenger";
 import { PostArt } from "./PostArt";
 import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../contentBatchConfig";
 import React, { useState, useRef, useEffect } from "react";
@@ -278,8 +278,8 @@ interface ContentEngineViewProps {
 }
 
 export default function ContentEngineView({ profile, onNavigateToTab, onRefreshProfile, subscriptionStatus, initialSubView }: ContentEngineViewProps) {
-  const [contentMode, setContentMode] = useState<"create" | "respond" | "messenger">("create");
   const [subWorkspace, setSubWorkspace] = useState<ContentSubWorkspace>(initialSubView || "generator");
+  const [contentEngineMode, setContentEngineMode] = useState<"create" | "responder" | "messenger">("create");
 
   useEffect(() => {
     if (initialSubView === "cta") {
@@ -1188,7 +1188,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     const hook = hookLength > 10 && hookLength <= 140 ? 96 : (hookLength > 140 ? 91 : 85);
     const readability = hasLongPart ? 82 : 96;
     const curiosity = partsCount > 1 ? 94 : 89;
-    const authority = (post.threadParts || []).some((p: string) => /step|mechanism|system|rule/i.test(p)) ? 95 : 91;
+    const authority = (post.threadParts || []).some((p: string) => new RegExp("step|mechanism|system|rule", "i").test(p)) ? 95 : 91;
     const conversion = partsCount > 1 ? 92 : 84;
     const overall = Math.round(hook * 0.25 + curiosity * 0.30 + authority * 0.20 + readability * 0.15 + conversion * 0.10);
     
@@ -1651,8 +1651,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           singlePost: cleanText,
           threadParts: [cleanText],
           stage: "Idea",
-          topic: cleanText.split(/\s+/).slice(0, 3).join(" "),
-          topics: normalizeTopicsList(cleanText.split(/\s+/).slice(0, 3).join(" ")),
+          topic: cleanText.split(new RegExp("\\s+")).slice(0, 3).join(" "),
+          topics: normalizeTopicsList(cleanText.split(new RegExp("\\s+")).slice(0, 3).join(" ")),
           pillarTitle: activeIdea?.pillarTitle,
           notes: cleanText,
           sourceApp: "create-content",
@@ -2417,68 +2417,56 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
 
   const activeCategoryPosts = getPostsForCategory(activeCategory);
 
+  const getInitialScheduleDateTime = (post: any, idea: any) => {
+    const targetKey = post?.plannedDate || idea?.targetPlannedDate;
+    if (targetKey && typeof targetKey === "string" && targetKey.length >= 10) {
+      const datePart = targetKey.slice(0, 10);
+      const dateRegex = new RegExp("^\\d{4}-\\d{2}-\\d{2}$");
+      if (dateRegex.test(datePart)) {
+        const candidate = `${datePart}T09:00`;
+        if (new Date(candidate).getTime() > Date.now()) return candidate;
+      }
+    }
+    return undefined;
+  };
+
   return (
     <div className="space-y-8 animate-fade-in" id="content-engine-workspace">
       
-      {/* Top Header with Threads Connection Integration */}
+      {/* Top Header with Compact Connection Indicator */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-border-primary">
         <div>
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-text-primary font-sans" id="studio-main-heading">
-            Content
+            Create Content
           </h1>
           <p className="text-xs md:text-sm text-text-muted mt-1 font-sans">
-            Create posts, respond to creators, or navigate conversations.
+            Turn an idea into ready-to-publish Threads content.
           </p>
         </div>
 
-        {/* Header Actions: Identity Indicator & Threads Connection */}
         <div className="shrink-0 flex flex-wrap items-center gap-2.5">
-          {/* Subtle AI Identity Indicator */}
           {hasActiveIdentity && (
             <button
               type="button"
               id="creator-identity-active-badge"
               onClick={() => onNavigateToTab("identity")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-brand-border bg-brand-surface hover:bg-brand-surface-hover text-brand-text-strong text-xs font-semibold px-3.5 py-2 transition cursor-pointer group shadow-sm shadow-purple-500/5"
-              title="Your Voice profile is actively personalizing all generation. Click to edit in Your Voice."
+              className="inline-flex items-center gap-1.5 rounded-xl border border-brand-border bg-brand-surface hover:bg-brand-surface-hover text-brand-text-strong text-xs font-semibold px-3 py-1.5 transition cursor-pointer group shadow-sm"
+              title="Your Voice profile is actively personalizing all generation."
             >
-              <Sparkles className="h-3.5 w-3.5 text-brand-text group-hover:rotate-12 transition-transform" />
+              <Sparkles className="h-3.5 w-3.5 text-brand-text" />
               <span>✨ Using Your Voice</span>
             </button>
           )}
 
-          {/* Meta Threads Live Connection Status Pill / Button */}
           {connection?.connected ? (
-            <div className="flex items-center gap-2 bg-status-success-bg border border-status-success-border rounded-xl px-3.5 py-2" id="threads-header-connected-badge">
-              <div className="relative">
-                {connection.profilePictureUrl ? (
-                  <img 
-                    src={connection.profilePictureUrl} 
-                    alt="Threads Profile" 
-                    className="w-7 h-7 rounded-full object-cover border border-emerald-500/50"
-                  />
-                ) : (
-                  <div className="w-7 h-7 rounded-full bg-emerald-600/15 dark:bg-emerald-500/20 text-status-success-text font-bold flex items-center justify-center text-xs">
-                    @
-                  </div>
-                )}
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-600 dark:bg-emerald-500 border-2 border-bg-card" />
-              </div>
-              <div className="flex flex-col text-left">
-                <span className="text-xs font-bold text-text-primary flex items-center gap-1">
-                  @{connection.username || "threads_creator"}
-                  {connection.isSandbox && (
-                    <span className="text-[9px] font-mono bg-status-warning-bg text-status-warning-text border border-status-warning-border px-1 py-0.2 rounded font-bold">DEV</span>
-                  )}
-                </span>
-                <span className="text-[10px] text-status-success-text font-semibold">Threads Connected</span>
-              </div>
+            <div className="flex items-center gap-2 bg-status-success-bg border border-status-success-border rounded-xl px-3 py-1.5 text-xs">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-bold text-text-primary">@{connection.username || "threads"}</span>
               <button
                 type="button"
                 onClick={handleDisconnectThreads}
                 disabled={loadingConn}
-                className="ml-2 text-[10px] font-bold text-text-secondary hover:text-status-danger-text transition cursor-pointer px-1.5 py-1 rounded hover:bg-status-danger-bg"
-                title="Disconnect Meta Threads account"
+                className="text-[10px] font-bold text-text-secondary hover:text-status-danger-text transition cursor-pointer ml-1"
               >
                 Disconnect
               </button>
@@ -2489,20 +2477,52 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 rounded-xl border border-border-primary bg-bg-card p-1" role="group" aria-label="Content tools">
-        {([{ id: "create", label: "Create Post" }, { id: "respond", label: "Post Responder" }, { id: "messenger", label: "Messenger" }] as const).map(tool => (
-          <button key={tool.id} type="button" aria-pressed={contentMode === tool.id} onClick={() => setContentMode(tool.id)}
-            className={`min-w-0 rounded-lg px-1 py-3 text-xs sm:text-sm font-semibold ${contentMode === tool.id ? "bg-purple-600 text-white" : "text-text-secondary hover:bg-bg-app"}`}>
-            {tool.label}
-          </button>
-        ))}
+      {/* Segmented Navigation directly below page heading */}
+      <div className="flex p-1 bg-bg-card border border-border-primary rounded-2xl shadow-sm max-w-xl">
+        <button
+          type="button"
+          onClick={() => setContentEngineMode("create")}
+          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+            contentEngineMode === "create"
+              ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+              : "text-text-secondary hover:text-text-primary hover:bg-bg-app"
+          }`}
+        >
+          Create Post
+        </button>
+        <button
+          type="button"
+          onClick={() => setContentEngineMode("responder")}
+          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+            contentEngineMode === "responder"
+              ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+              : "text-text-secondary hover:text-text-primary hover:bg-bg-app"
+          }`}
+        >
+          Post Responder
+        </button>
+        <button
+          type="button"
+          onClick={() => setContentEngineMode("messenger")}
+          className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+            contentEngineMode === "messenger"
+              ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
+              : "text-text-secondary hover:text-text-primary hover:bg-bg-app"
+          }`}
+        >
+          The Messenger
+        </button>
       </div>
-      <p className="text-xs text-text-muted">Uses saved business and creator context when available.</p>
-      <div hidden={contentMode !== "respond"}><PostResponder /></div>
-      <div hidden={contentMode !== "messenger"}><Messenger /></div>
-      <div hidden={contentMode !== "create"} className={contentMode === "create" ? "space-y-8" : "hidden"}>
-      {/* Main Post Generator Workspace */}
-      <div className="space-y-8 animate-fade-in" id="post-generator-subworkspace">
+
+      <div className={contentEngineMode === "responder" ? "space-y-6 animate-fade-in" : "hidden"} id="post-responder-workspace">
+        <PostResponder />
+      </div>
+
+      <div className={contentEngineMode === "messenger" ? "space-y-6 animate-fade-in" : "hidden"} id="the-messenger-workspace">
+        <TheMessenger profile={profile} subscriptionStatus={subscriptionStatus} />
+      </div>
+
+      <div className={contentEngineMode === "create" ? "space-y-8 animate-fade-in" : "hidden"} id="post-generator-subworkspace">
         {/* Creation Mode Switcher: AI Mode vs Manual Mode */}
         <div className="flex items-center justify-between p-1.5 bg-bg-card border border-border-primary rounded-2xl shadow-sm">
           <button
@@ -2533,8 +2553,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           </button>
         </div>
 
-        {creationMode === "manual" ? (
-          <div className="space-y-6 animate-fade-in" id="manual-mode-workspace">
+        <div className={creationMode === "manual" ? "space-y-6 animate-fade-in" : "hidden"} id="manual-mode-workspace">
             {/* Manual Mode Banner */}
             <div className="rounded-2xl border border-brand-border dark:border-purple-500/20 bg-brand-surface/50 dark:bg-purple-500/5 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3.5">
@@ -2722,8 +2741,9 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
               </div>
             </div>
           </div>
-        ) : (
-          <div className="space-y-8 animate-fade-in" id="ai-mode-workspace">
+        </div>
+
+        <div className={creationMode === "ai" ? "space-y-8 animate-fade-in" : "hidden"} id="ai-mode-workspace">
           {/* Active Idea Banner (if coming from Idea Studio) */}
           {activeIdea && (
         <div className="rounded-2xl border border-brand-border dark:border-purple-500/30 bg-brand-surface/50 dark:bg-purple-950/20 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-fade-in" id="active-idea-banner">
@@ -3110,12 +3130,9 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           );
         })()}
       </div>
-          </div>
-        )}
-      </div>
 
       {/* Generated Content Drafts Workspace */}
-      {activeCategoryPosts && activeCategoryPosts.length > 0 && (
+      {activeCategoryPosts && activeCategoryPosts.length > 0 && 
         <div className="space-y-6 pt-4" id="generated-posts-feed-section">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <h3 className="text-sm font-bold uppercase tracking-wider text-text-primary font-mono flex items-center gap-2">
@@ -3574,7 +3591,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             </div>
           )}
         </div>
-      )}
+      </div>
+      }
 
       {/* Modals */}
       {publishModalPost && (
@@ -3601,14 +3619,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           topics={scheduleModalPost.topics}
           pillarTitle={scheduleModalPost.pillarTitle || scheduleModalPost.decision?.pillarTitle || activeIdea?.pillarTitle}
           sourceIdeaId={scheduleModalPost.sourceIdeaId || activeIdea?.id || null}
-          initialDateTime={(() => {
-            const targetKey = scheduleModalPost.plannedDate || activeIdea?.targetPlannedDate;
-            if (targetKey && /^\d{4}-\d{2}-\d{2}$/.test(targetKey)) {
-              const candidate = `${targetKey}T09:00`;
-              if (new Date(candidate).getTime() > Date.now()) return candidate;
-            }
-            return undefined;
-          })()}
+          initialDateTime={getInitialScheduleDateTime(scheduleModalPost, activeIdea)}
           profile={profile}
           subscriptionStatus={subscriptionStatus}
           onScheduled={(recordId) => {
@@ -3666,7 +3677,6 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
       )}
 
-      </div>
     </div>
   );
 }
