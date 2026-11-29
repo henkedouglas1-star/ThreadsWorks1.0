@@ -127,8 +127,8 @@ function createMockFirestore(initialCollections: Record<string, Record<string, a
   return db;
 }
 
-test("Registry enforces exact 20 apps across 3 permanent categories and zero EmailWorks", () => {
-  assert.equal(CONTENT_PAYS_US_APPS.length, 20);
+test("Registry enforces exact 21 apps across 3 permanent categories and zero EmailWorks", () => {
+  assert.equal(CONTENT_PAYS_US_APPS.length, 21);
   assert.deepEqual(
     ECOSYSTEM_CATEGORY_TABS.map((t) => t.id),
     ["Create & Sell", "Connect & Grow", "Automate & Scale"]
@@ -156,6 +156,7 @@ test("Registry enforces exact 20 apps across 3 permanent categories and zero Ema
     "proofworks",
     "teamworks",
     "affiliateworks",
+    "topic-sniper",
     "growthworks"
   ]);
   assert.deepEqual(automateScale, [
@@ -170,7 +171,7 @@ test("Registry enforces exact 20 apps across 3 permanent categories and zero Ema
   assert.equal(FIRST_SALE_ENGINE_WORKFLOW.id, "first-sale-engine");
 });
 
-test("Ecosystem Tool Registry covers all 20 apps and honestly gates external-provider tools", () => {
+test("Ecosystem Tool Registry covers all 21 apps and honestly gates external-provider tools", () => {
   for (const app of CONTENT_PAYS_US_APPS) {
     const tools = getToolsForApp(app.id);
     assert.ok(tools.length >= 1, `Expected at least 1 registered tool for ${app.id}`);
