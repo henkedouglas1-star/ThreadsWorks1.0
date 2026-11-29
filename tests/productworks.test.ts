@@ -13,6 +13,7 @@ import {
   toPdfSafeText
 } from "../server/productworksExportService";
 import {
+  dispatchProductWorksTask,
   cancelProductGenerationJob,
   claimProductGenerationJob,
   createProductExport,
@@ -1139,3 +1140,26 @@ test("Security PoC: HTTP 500 responses mask internal errors and worker router en
   }
 });
 
+
+
+test("Cloud Tasks dispatch uses stable attempt name and explicit OIDC audience", async () => {
+  const env = {
+    PRODUCTWORKS_TASKS_PROJECT: "test-project",
+    PRODUCTWORKS_TASKS_REGION: "us-west1",
+    PRODUCTWORKS_TASKS_QUEUE: "productworks-jobs",
+    PRODUCTWORKS_WORKER_BASE_URL: "https://worker.example.com",
+    PRODUCTWORKS_WORKER_OIDC_AUDIENCE: "https://worker.example.com/api/productworks/worker/sweep",
+    PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL: "worker@test-project.iam.gserviceaccount.com"
+  };
+  const job = { id: "pwjob_test", attempts: 2 };
+  assert.equal(await dispatchProductWorksTask(job, {}, async () => { throw new Error("unexpected"); }), false);
+  assert.equal(await dispatchProductWorksTask(job, env, async (url, body: any) => {
+    assert.equal(url, "https://cloudtasks.googleapis.com/v2/projects/test-project/locations/us-west1/queues/productworks-jobs/tasks");
+    assert.ok(body.task.name.endsWith("/pwjob_test-2"));
+    assert.equal(body.task.httpRequest.url, "https://worker.example.com/api/productworks/worker/run/pwjob_test");
+    assert.equal(body.task.httpRequest.oidcToken.audience, env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE);
+    assert.equal(body.task.httpRequest.oidcToken.serviceAccountEmail, env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL);
+  }), true);
+  assert.equal(await dispatchProductWorksTask(job, env, async () => { throw { response: { status: 409 } }; }), true);
+  await assert.rejects(dispatchProductWorksTask(job, env, async () => { throw new Error("dispatch failed"); }));
+});
