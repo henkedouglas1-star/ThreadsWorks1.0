@@ -34,6 +34,7 @@ import {
 import { isSafeHttpUrl, type BusinessProfileRecord } from "../../types/businessProfile";
 import {
   cancelDiscoveryJobApi,
+  fetchBusinessDiscoveryState,
   logDiscoveryEventApi,
   pollDiscoveryJobApi,
   skipDiscoveryOnboardingApi,
@@ -351,6 +352,8 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     }
 
     setSubmitting(true);
+    setActiveJob(null);
+    setMode("progress");
     try {
       const manualPosts = manualSocialPostsRaw
         .split(/\n{2,}|---+/)
@@ -382,7 +385,19 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         setMode("progress");
       }
     } catch (err: any) {
+      // A transport failure does not prove the server-side analysis failed.
+      try {
+        const recovered = await fetchBusinessDiscoveryState();
+        const job = recovered.activeJob;
+        if (job && ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(job.status)) {
+          setActiveJob(job);
+          setState(recovered.state);
+          setMode("progress");
+          return;
+        }
+      } catch { /* Keep the original request error visible. */ }
       setError(err?.message || "Could not start AI Business Discovery.");
+      setMode("input");
     } finally {
       setSubmitting(false);
     }
@@ -499,7 +514,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
               {mode === "review"
                 ? "Verify, edit, or approve what we discovered before saving it to your shared Intelligence Hub. Manually entered information is never silently overwritten."
                 : mode === "progress"
-                  ? "This runs asynchronously in the background. You can watch live progress or continue working in your workspace."
+                  ? "Analysis is running on the server. Progress is confirmed as the server reports it."
                   : "Enter your website once, share a social media profile, or both. Every ContentPaysUs application starts understanding your business and voice."}
             </p>
           </div>
@@ -1466,8 +1481,8 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
           {mode === "progress" && (
             <>
-              <span className="text-xs text-slate-500 dark:text-zinc-400">
-                Analysis continues safely even if you close this dialog.
+              <span role="status" className="text-xs text-slate-500 dark:text-zinc-400">
+                {submitting ? "Waiting for the server to confirm analysis. " : ""}Keep this connection open during analysis. If interrupted, reopen Business Discovery to check its saved status.
               </span>
               <button
                 type="button"
