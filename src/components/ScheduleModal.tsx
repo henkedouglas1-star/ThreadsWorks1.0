@@ -3,7 +3,7 @@ import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, Arr
 import { db, auth, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
 import { collection, Timestamp, query, where, getDocs, limit } from "firebase/firestore";
 import { UserProfile } from "../types";
-import { canSchedulePostForDate, formatDateKey, isProUser, FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
+import { formatDateKey, isProUser, FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
 import {
   isLocalOnlyId,
   formatLocalDateKey,
@@ -224,15 +224,7 @@ export default function ScheduleModal({
   const handleSchedulePost = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Free plan scheduling limit check: 5 scheduled posts per day
-    if (!isPro) {
-      const permission = canSchedulePostForDate(effectiveUserId, scheduledTime, profile, subscriptionStatus, postId);
-      if (!permission.allowed) {
-        setErrorMessage(permission.message || `Free plan is limited to ${FREE_DAILY_SCHEDULE_LIMIT} scheduled posts per day. Upgrade to Pro ($7/month) for unlimited scheduling.`);
-        setStatusState("failed");
-        return;
-      }
-    }
+    // The authenticated server transaction is authoritative for plan limits.
 
     // Guard validations
     if (isTitleEmpty) {
@@ -685,7 +677,7 @@ export default function ScheduleModal({
               <button
                 type="submit"
                 id="schedule-modal-submit-btn"
-                disabled={saving || hasExcessivePartLength || isAnyPartEmpty || isTitleEmpty || isTimeInvalid || (!isPro && isFreeDailyLimitReached)}
+                disabled={saving || hasExcessivePartLength || isAnyPartEmpty || isTitleEmpty || isTimeInvalid}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 px-6 py-3.5 md:px-5 md:py-2.5 text-sm md:text-xs font-bold text-white shadow-lg cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px] md:min-h-0 flex-1 sm:flex-initial"
               >
                 {saving ? (
