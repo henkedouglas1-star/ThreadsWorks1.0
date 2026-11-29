@@ -33,7 +33,11 @@ async function request(uid: string, path = "", options: RequestInit = {}) {
   return response;
 }
 async function readJson(response: Response): Promise<unknown> {
-  try { return await response.json(); } catch { throw new Error("Artwork server returned an unexpected response. Check the album before retrying."); }
+  const type = response.headers.get("content-type") || "";
+  if (response.redirected || /text\/html/i.test(type)) {
+    throw new Error("Artwork API returned a webpage or redirect (HTTP " + response.status + "). The preview or deployment is not reaching the JSON API. Check the album before retrying.");
+  }
+  try { return await response.json(); } catch { throw new Error("Artwork API returned invalid JSON (HTTP " + response.status + "). Check the album before retrying."); }
 }
 async function listAssets(uid: string): Promise<Asset[]> {
   return parsePostArtList(await readJson(await request(uid)));
@@ -103,7 +107,7 @@ function AlbumSession({ uid }: { uid: string }) {
   useEffect(() => {
     let active = true;
     setStatus("Loading artwork…");
-    listAssets(uid).then(images => { if (active) { setImages(images); setStatus(images.length ? "" : "No artwork yet. Generate art from a post."); } }).catch(() => { if (active) setStatus("Unable to load artwork."); });
+    listAssets(uid).then(images => { if (active) { setImages(images); setStatus(images.length ? "" : "No artwork yet. Generate art from a post."); } }).catch(e => { if (active) setStatus(e instanceof Error ? e.message : "Unable to load artwork."); });
     return () => { active = false; };
   }, [uid, revision]);
   return <section className="p-4 space-y-4"><h2 className="text-xl font-bold">Album</h2><button type="button" onClick={() => refresh(v => v + 1)} className="underline text-sm">Refresh album</button>{status && <p role="status">{status}</p>}<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">{images.map(a => <Preview key={a.id} uid={uid} asset={a} />)}</div></section>;
