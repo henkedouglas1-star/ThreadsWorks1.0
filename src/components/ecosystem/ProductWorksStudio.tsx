@@ -19,12 +19,16 @@ import {
   getFormatDefinition,
   type BrandThemePresetId,
   type ProductDocument,
+  type SavedKnowledgeUnit,
   type ProductJob,
   type ProductWorksEntitlementStatus,
   type RequestedProductFormat
 } from "../../types/productworks";
 import {
   cancelProductJob,
+  fetchSavedKnowledge,
+  saveKnowledgeFromProduct,
+  updateKnowledgeApproval,
   fetchProductDocument,
   fetchProductJob,
   fetchProductWorksProducts,
@@ -40,7 +44,7 @@ interface ProductWorksStudioProps {
   onOpenOriginalStudio?: () => void;
 }
 
-type StudioView = "create" | "products" | "editor" | "quick_launch";
+type StudioView = "knowledge" | "create" | "products" | "editor" | "quick_launch";
 
 const ACTIVE_JOB_STORAGE_KEY = "productworks_active_job_id";
 
@@ -53,6 +57,20 @@ export function ProductWorksStudio({
   const [products, setProducts] = useState<ProductDocument[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [activeProduct, setActiveProduct] = useState<ProductDocument | null>(null);
+
+  const [knowledge, setKnowledge] = useState<SavedKnowledgeUnit[]>([]);
+  const [knowledgeBusy, setKnowledgeBusy] = useState(false);
+  const [knowledgeError, setKnowledgeError] = useState("");
+  const runKnowledgeAction = async (action?: () => Promise<unknown>) => {
+    setKnowledgeBusy(true);
+    setKnowledgeError("");
+    try {
+      if (action) await action();
+      setKnowledge((await fetchSavedKnowledge()).knowledge);
+    } catch (err) {
+      setKnowledgeError(err instanceof Error ? err.message : "Knowledge request failed.");
+    } finally { setKnowledgeBusy(false); }
+  };
 
   // Create Form State
   const [idea, setIdea] = useState("");
@@ -792,6 +810,25 @@ export function ProductWorksStudio({
       {/* =================================================================== */}
       {/* VIEW 2: MY SAVED DIGITAL PRODUCTS                                   */}
       {/* =================================================================== */}
+      {view === "knowledge" && (
+        <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 p-5 space-y-4">
+          <h4 className="text-xl font-semibold">Knowledge Library</h4>
+          <p className="text-sm">Review knowledge saved from your products. Approval marks it eligible for future reuse.</p>
+          {knowledgeError && <p role="alert" className="text-red-600">{knowledgeError}</p>}
+          {knowledgeBusy && <p role="status">Loading knowledge…</p>}
+          {!knowledgeBusy && knowledge.length === 0 && <p>No saved knowledge yet. Open My Products to save knowledge.</p>}
+          {knowledge.map(unit => (
+            <div key={unit.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 space-y-2">
+              <p className="text-base">{unit.content}</p>
+              <p className="text-sm">{unit.provenance.replace(/_/g, " ")} · {unit.confidence} confidence · {unit.approvalStatus}</p>
+              <button type="button" disabled={knowledgeBusy} className="underline text-sm min-h-10" onClick={() => runKnowledgeAction(() => updateKnowledgeApproval(unit.id, unit.approvalStatus !== "approved"))}>
+                {unit.approvalStatus === "approved" ? "Revoke approval" : "Approve for reuse"}
+              </button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setView("products")} className="underline min-h-10">Back to My Products</button>
+        </div>
+      )}
       {view === "products" && (
         <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4">
           <div className="flex items-center justify-between">
@@ -812,6 +849,7 @@ export function ProductWorksStudio({
             </button>
           </div>
 
+          <button type="button" disabled={knowledgeBusy} onClick={() => { setView("knowledge"); void runKnowledgeAction(); }} className="underline min-h-10 text-sm font-semibold">Open Knowledge Library</button>
           {loadingProducts ? (
             <div className="flex items-center gap-2 text-sm text-slate-500 py-8">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading your digital products...
@@ -866,6 +904,7 @@ export function ProductWorksStudio({
                         {new Date(prod.updatedAt).toLocaleDateString()}
                       </div>
                     </div>
+                    <button type="button" disabled={knowledgeBusy || !prod.knowledgeUnits?.length} className="underline min-h-10 text-sm" onClick={() => { setView("knowledge"); void runKnowledgeAction(() => saveKnowledgeFromProduct(prod.id)); }}>Save knowledge</button>
                     <button
                       type="button"
                       onClick={() => handleOpenProduct(prod.id)}
