@@ -1,6 +1,5 @@
 import CopyableResult from "./CopyableResult";
 import PostResponder from "./PostResponder";
-import TopicSniper from "./TopicSniper";
 import TheMessenger from "./TheMessenger";
 import { PostArt } from "./PostArt";
 import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../contentBatchConfig";
@@ -280,7 +279,7 @@ interface ContentEngineViewProps {
 
 export default function ContentEngineView({ profile, onNavigateToTab, onRefreshProfile, subscriptionStatus, initialSubView }: ContentEngineViewProps) {
   const [subWorkspace, setSubWorkspace] = useState<ContentSubWorkspace>(initialSubView || "generator");
-  const [contentEngineMode, setContentEngineMode] = useState<"create" | "responder" | "messenger" | "sniper">("create");
+  const [contentEngineMode, setContentEngineMode] = useState<"create" | "responder" | "messenger">("create");
 
   useEffect(() => {
     if (initialSubView === "cta") {
@@ -2479,7 +2478,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       </div>
 
       {/* Segmented Navigation directly below page heading */}
-      <div className="flex flex-wrap p-1 bg-bg-card border border-border-primary rounded-2xl shadow-sm max-w-xl">
+      <div className="flex p-1 bg-bg-card border border-border-primary rounded-2xl shadow-sm max-w-xl">
         <button
           type="button"
           onClick={() => setContentEngineMode("create")}
@@ -2513,7 +2512,6 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         >
           The Messenger
         </button>
-        <button type="button" onClick={() => setContentEngineMode("sniper")} className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${contentEngineMode === "sniper" ? "bg-purple-600 text-white shadow-md shadow-purple-600/20" : "text-text-secondary hover:text-text-primary hover:bg-bg-app"}`}>TopicSniper</button>
       </div>
 
       <div className={contentEngineMode === "responder" ? "space-y-6 animate-fade-in" : "hidden"} id="post-responder-workspace">
@@ -2523,8 +2521,6 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       <div className={contentEngineMode === "messenger" ? "space-y-6 animate-fade-in" : "hidden"} id="the-messenger-workspace">
         <TheMessenger profile={profile} subscriptionStatus={subscriptionStatus} />
       </div>
-
-      <div className={contentEngineMode === "sniper" ? "space-y-6 animate-fade-in" : "hidden"} id="topic-sniper-workspace"><TopicSniper /></div>
 
       <div className={contentEngineMode === "create" ? "space-y-8 animate-fade-in" : "hidden"} id="post-generator-subworkspace">
         {/* Creation Mode Switcher: AI Mode vs Manual Mode */}
