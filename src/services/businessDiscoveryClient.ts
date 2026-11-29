@@ -35,10 +35,11 @@ export interface BusinessDiscoveryStateResponse {
 }
 
 export async function fetchBusinessDiscoveryState(
-  businessId?: string
+  businessId?: string,
+  signal?: AbortSignal
 ): Promise<BusinessDiscoveryStateResponse> {
   const q = businessId ? `?businessId=${encodeURIComponent(businessId)}` : "";
-  return ecosystemFetch<BusinessDiscoveryStateResponse>(`/api/business-discovery/state${q}`);
+  return ecosystemFetch<BusinessDiscoveryStateResponse>(`/api/business-discovery/state${q}`, { signal });
 }
 
 export interface StartDiscoveryJobPayload {
@@ -53,7 +54,8 @@ export interface StartDiscoveryJobPayload {
 }
 
 export async function startDiscoveryJobApi(
-  payload: StartDiscoveryJobPayload
+  payload: StartDiscoveryJobPayload,
+  signal?: AbortSignal
 ): Promise<{
   job: DiscoveryJobRecord;
   deduplicated: boolean;
@@ -61,17 +63,19 @@ export async function startDiscoveryJobApi(
 }> {
   return ecosystemFetch("/api/business-discovery/jobs", {
     method: "POST",
-    body: payload
+    body: payload,
+    signal
   });
 }
 
 export async function pollDiscoveryJobApi(
-  jobId: string
+  jobId: string,
+  signal?: AbortSignal
 ): Promise<{
   job: DiscoveryJobRecord;
   state: BusinessDiscoveryState | null;
 }> {
-  return ecosystemFetch(`/api/business-discovery/jobs/${encodeURIComponent(jobId)}`);
+  return ecosystemFetch(`/api/business-discovery/jobs/${encodeURIComponent(jobId)}`, { signal });
 }
 
 export async function cancelDiscoveryJobApi(
