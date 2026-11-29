@@ -174,8 +174,8 @@ export default function ScheduleModal({
         // ignore
       }
 
-      // 2. Query Firestore strictly scoped to the target single day (limit 2) only if free user & count is 0
-      if (effectiveUserId && effectiveUserId !== "anonymous" && !isPro && count === 0) {
+      // 2. Query Firestore strictly scoped to the target single day (limit 2) for free users; prefer confirmed cloud count
+      if (effectiveUserId && effectiveUserId !== "anonymous" && !isPro) {
         try {
           const [year, month, day] = targetDateKey.split("-").map(Number);
           if (year && month && day) {
@@ -185,14 +185,15 @@ export default function ScheduleModal({
             const q = query(
               postsRef, 
               where("userId", "==", effectiveUserId),
+              where("status", "==", "Scheduled"),
               where("scheduledFor", ">=", Timestamp.fromDate(dayStart)),
               where("scheduledFor", "<=", Timestamp.fromDate(dayEnd)),
               limit(6)
             );
             const snapshot = await withTimeout(getDocs(q), 2500, false).catch(() => null);
-            if (snapshot && !snapshot.empty) {
+            if (snapshot) {
               const matchingDocs = snapshot.docs.filter((d) => !postId || d.id !== postId);
-              count = Math.max(count, matchingDocs.length);
+              count = matchingDocs.length;
             }
           }
         } catch (err) {
