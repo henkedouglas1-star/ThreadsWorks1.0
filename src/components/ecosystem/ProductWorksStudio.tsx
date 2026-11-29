@@ -61,7 +61,7 @@ export function ProductWorksStudio({
   const [targetAudience, setTargetAudience] = useState("");
   const [desiredOutcome, setDesiredOutcome] = useState("");
   const [tone, setTone] = useState("");
-  const [selectedFormat, setSelectedFormat] = useState<RequestedProductFormat>("guide");
+  const [selectedFormat, setSelectedFormat] = useState<RequestedProductFormat>("ai_decide");
   const [themePreset, setThemePreset] = useState<BrandThemePresetId>("minimal_editorial");
   const [createMode, setCreateMode] = useState<"quick" | "guided">("quick");
   const [guidedStartingPoint, setGuidedStartingPoint] = useState("");
@@ -241,15 +241,15 @@ export function ProductWorksStudio({
       {/* Studio Top Bar */}
       <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
         <div className="space-y-1 min-w-0">
-          <div className="inline-flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+          <div className="inline-flex items-center gap-2 font-mono text-sm font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
             <BookOpen className="h-3.5 w-3.5" />
-            <span>ProductWorks Digital Product Studio · Phase 1</span>
+            <span>ProductWorks</span>
           </div>
-          <h3 className="text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white">
-            Idea → Knowledge → Blueprint → Finished Product → Download
+          <h3 className="text-xl sm:text-2xl font-semibold text-slate-950 dark:text-white">
+            Create your digital product
           </h3>
-          <p className="text-xs text-slate-600 dark:text-zinc-400">
-            Create complete, structured digital guides, workbooks, playbooks, and frameworks with inline editing, quality validation, and verified PDF / DOCX / Markdown / JSON downloads.
+          <p className="text-sm text-slate-600 dark:text-zinc-400">
+            Turn your knowledge into a product you can edit and download.
           </p>
         </div>
 
@@ -258,7 +258,7 @@ export function ProductWorksStudio({
           <button
             type="button"
             onClick={() => setView("create")}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
               view === "create"
                 ? "bg-indigo-600 text-white shadow-sm"
                 : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
@@ -269,7 +269,7 @@ export function ProductWorksStudio({
           <button
             type="button"
             onClick={() => setView("products")}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
               view === "products"
                 ? "bg-indigo-600 text-white shadow-sm"
                 : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
@@ -281,25 +281,25 @@ export function ProductWorksStudio({
             <button
               type="button"
               onClick={() => setView("editor")}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
                 view === "editor"
                   ? "bg-indigo-600 text-white shadow-sm"
                   : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
               }`}
             >
-              <Layers className="h-3.5 w-3.5" /> Studio Editor
+              <Layers className="h-3.5 w-3.5" /> Editor
             </button>
           )}
           <button
             type="button"
             onClick={() => setView("quick_launch")}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
               view === "quick_launch"
                 ? "bg-indigo-600 text-white shadow-sm"
                 : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
             }`}
           >
-            <Wand2 className="h-3.5 w-3.5" /> Quick-Launch Carousel Kit
+            <Wand2 className="h-3.5 w-3.5" /> Launch Kit
           </button>
         </div>
       </div>
@@ -307,7 +307,7 @@ export function ProductWorksStudio({
       {/* Entitlement Status Strip */}
       {entitlement && view !== "quick_launch" && (
         <div
-          className={`rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+          className={`rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm ${
             entitlement.canGenerate
               ? "border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 text-slate-700 dark:text-zinc-300"
               : "border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200"
@@ -345,7 +345,7 @@ export function ProductWorksStudio({
       )}
 
       {errorMessage && (
-        <div className="flex items-center gap-2 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs font-semibold">
+        <div className="flex items-center gap-2 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-sm font-semibold">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{errorMessage}</span>
         </div>
@@ -361,7 +361,7 @@ export function ProductWorksStudio({
             <div className="rounded-2xl border-2 border-indigo-500/70 bg-white dark:bg-[#111115] p-5 space-y-4 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                     {isJobRunning ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : activeJob.status === "ready_for_review" ? (
@@ -369,12 +369,12 @@ export function ProductWorksStudio({
                     ) : (
                       <AlertCircle className="h-4 w-4 text-amber-600" />
                     )}
-                    <span>Durable Job · {activeJob.status.replace("_", " ")}</span>
+                    <span>Product progress · {activeJob.status.replace("_", " ")}</span>
                   </div>
                   <div className="text-sm font-bold text-slate-950 dark:text-white">
                     {activeJob.currentStageLabel}
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  <p className="text-sm text-slate-500 dark:text-zinc-400">
                     Progress is saved after every section. Safe to refresh or leave this page — generation continues in the background.
                   </p>
                 </div>
@@ -384,7 +384,7 @@ export function ProductWorksStudio({
                     <button
                       type="button"
                       onClick={handleCancelJob}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-sm font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                     >
                       <XCircle className="h-3.5 w-3.5" /> Cancel
                     </button>
@@ -395,7 +395,7 @@ export function ProductWorksStudio({
                     <button
                       type="button"
                       onClick={handleRetryJob}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
                     >
                       <RefreshCw className="h-3.5 w-3.5" /> Retry Failed Sections
                     </button>
@@ -405,7 +405,7 @@ export function ProductWorksStudio({
                     <button
                       type="button"
                       onClick={() => handleOpenProduct(activeJob.productId)}
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
                     >
                       Open in Studio Editor →
                     </button>
@@ -415,7 +415,7 @@ export function ProductWorksStudio({
 
               {/* Progress Bar */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                <div className="flex justify-between text-sm font-semibold text-slate-500 dark:text-zinc-400">
                   <span>
                     {activeJob.completedSections} of {activeJob.totalSections} sections completed
                   </span>
@@ -435,13 +435,13 @@ export function ProductWorksStudio({
                   {activeJob.sectionStates.map((st, idx) => (
                     <div
                       key={st.sectionId}
-                      className="p-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 flex items-center justify-between gap-2 text-xs"
+                      className="p-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 flex items-center justify-between gap-2 text-sm"
                     >
                       <span className="truncate font-semibold text-slate-800 dark:text-zinc-200">
                         {idx + 1}. {st.title}
                       </span>
                       <span
-                        className={`text-[10px] font-mono uppercase font-bold shrink-0 ${
+                        className={`text-sm font-mono uppercase font-bold shrink-0 ${
                           st.status === "completed"
                             ? "text-emerald-600 dark:text-emerald-400"
                             : st.status === "failed"
@@ -459,7 +459,7 @@ export function ProductWorksStudio({
               )}
 
               {activeJob.errorMessage && (
-                <p className="text-xs text-rose-700 dark:text-rose-300 font-medium">
+                <p className="text-sm text-rose-700 dark:text-rose-300 font-medium">
                   Details: {activeJob.errorMessage}
                 </p>
               )}
@@ -469,19 +469,19 @@ export function ProductWorksStudio({
           {/* Create Form */}
           <form
             onSubmit={handleStartGeneration}
-            className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 sm:p-6 space-y-6"
+            className="max-w-4xl mx-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-8 space-y-8"
           >
             {/* Step 1: Idea & Optional Source Notes */}
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <label className="text-sm font-extrabold text-slate-950 dark:text-white">
-                  1. What digital product do you want to create?
+                <label className="text-sm font-semibold text-slate-950 dark:text-white">
+                  What would you like to create?
                 </label>
                 <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-700 p-0.5 bg-slate-50 dark:bg-zinc-900">
                   <button
                     type="button"
                     onClick={() => setCreateMode("quick")}
-                    className={`px-3 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                    className={`px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer ${
                       createMode === "quick"
                         ? "bg-indigo-600 text-white"
                         : "text-slate-600 dark:text-zinc-400"
@@ -492,7 +492,7 @@ export function ProductWorksStudio({
                   <button
                     type="button"
                     onClick={() => setCreateMode("guided")}
-                    className={`px-3 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                    className={`px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer ${
                       createMode === "guided"
                         ? "bg-indigo-600 text-white"
                         : "text-slate-600 dark:text-zinc-400"
@@ -509,12 +509,14 @@ export function ProductWorksStudio({
                 value={idea}
                 onChange={(e) => setIdea(e.target.value)}
                 placeholder="Describe your product idea, topic, or transformation (e.g., 'A practical step-by-step digital guide helping freelance designers package a fixed-scope website audit offer and close their first 3 clients without cold-pitching spam')..."
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
               />
 
+              <details className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 space-y-4">
+                <summary className="cursor-pointer font-semibold text-base text-slate-900 dark:text-white">Add optional details</summary>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                     Working Title (optional)
                   </label>
                   <input
@@ -522,11 +524,11 @@ export function ProductWorksStudio({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Leave blank to let Blueprint Architect propose a title"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                     Target Audience (optional)
                   </label>
                   <input
@@ -534,11 +536,11 @@ export function ProductWorksStudio({
                     value={targetAudience}
                     onChange={(e) => setTargetAudience(e.target.value)}
                     placeholder="Auto-fills from Shared Intelligence if left blank"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                     Promised Outcome (optional)
                   </label>
                   <input
@@ -546,11 +548,11 @@ export function ProductWorksStudio({
                     value={desiredOutcome}
                     onChange={(e) => setDesiredOutcome(e.target.value)}
                     placeholder="What should the reader accomplish after completing this?"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                     Tone & Style (optional)
                   </label>
                   <input
@@ -558,13 +560,13 @@ export function ProductWorksStudio({
                     value={tone}
                     onChange={(e) => setTone(e.target.value)}
                     placeholder="e.g., Clear, direct, peer-to-peer, practical"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                   Paste Source Notes, Frameworks, or Existing Posts (optional)
                 </label>
                 <textarea
@@ -572,18 +574,20 @@ export function ProductWorksStudio({
                   value={sourceNotes}
                   onChange={(e) => setSourceNotes(e.target.value)}
                   placeholder="Paste your rough notes, outlines, process steps, or Threads posts. ProductWorks extracts your real knowledge without inventing fake metrics or testimonials."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                 />
               </div>
 
+              </details>
+
               {createMode === "guided" && (
                 <div className="p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-3">
-                  <div className="text-xs font-extrabold text-indigo-900 dark:text-indigo-200">
+                  <div className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
                     Optional Guided Questions (Sharpens Your Blueprint)
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                         Reader's Current Starting Point
                       </label>
                       <input
@@ -591,11 +595,11 @@ export function ProductWorksStudio({
                         value={guidedStartingPoint}
                         onChange={(e) => setGuidedStartingPoint(e.target.value)}
                         placeholder="Beginner, intermediate, stuck at..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                         Biggest Misconception or Obstacle
                       </label>
                       <input
@@ -603,11 +607,11 @@ export function ProductWorksStudio({
                         value={guidedObstacle}
                         onChange={(e) => setGuidedObstacle(e.target.value)}
                         placeholder="What stalls most people?"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
                         Key Action Deliverable
                       </label>
                       <input
@@ -615,7 +619,7 @@ export function ProductWorksStudio({
                         value={guidedDeliverable}
                         onChange={(e) => setGuidedDeliverable(e.target.value)}
                         placeholder="Checklist, worksheet, template..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                       />
                     </div>
                   </div>
@@ -626,13 +630,13 @@ export function ProductWorksStudio({
             {/* Step 2: Product Format Selection */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <label className="text-sm font-extrabold text-slate-950 dark:text-white">
-                  2. Choose Product Format
+                <label className="text-sm font-semibold text-slate-950 dark:text-white">
+                  Product format
                 </label>
                 <button
                   type="button"
                   onClick={() => setSelectedFormat("ai_decide")}
-                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  className={`px-3 py-2.5 rounded-lg text-sm font-bold border cursor-pointer ${
                     selectedFormat === "ai_decide"
                       ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
                       : "border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-400"
@@ -641,7 +645,7 @@ export function ProductWorksStudio({
                   Let AI Recommend Format
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {PRODUCT_FORMATS.map((fmt) => {
                   const selected = selectedFormat === fmt.id;
                   return (
@@ -656,16 +660,16 @@ export function ProductWorksStudio({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-white">
                           {fmt.label}
                         </span>
                         {fmt.phase1Primary && (
-                          <span className="text-[9px] font-mono uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                          <span className="text-sm font-mono uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
                             Recommended
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-600 dark:text-zinc-400 line-clamp-2">
+                      <p className="text-sm text-slate-600 dark:text-zinc-400 line-clamp-2">
                         {fmt.tagline}
                       </p>
                     </button>
@@ -677,7 +681,7 @@ export function ProductWorksStudio({
             {/* Step 3: Initial Visual Theme & Shared Intelligence */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-zinc-800">
               <div className="space-y-1.5">
-                <label className="text-xs font-extrabold text-slate-800 dark:text-zinc-200">
+                <label className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
                   Starting Design Theme (changeable anytime in Design tab)
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -695,7 +699,7 @@ export function ProductWorksStudio({
                             : "border-slate-200 dark:border-zinc-800"
                         }`}
                       >
-                        <span className="text-[11px] font-bold text-slate-800 dark:text-zinc-200">
+                        <span className="text-sm font-bold text-slate-800 dark:text-zinc-200">
                           {preset.name}
                         </span>
                         <span
@@ -717,10 +721,10 @@ export function ProductWorksStudio({
                     className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   />
                   <div className="space-y-0.5">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
                       Use Shared Intelligence & Creator Voice
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    <p className="text-sm text-slate-500 dark:text-zinc-400">
                       Automatically applies your saved ContentPaysUs business profile, voice, and audience without overwriting your profile.
                     </p>
                   </div>
@@ -729,15 +733,15 @@ export function ProductWorksStudio({
                 <button
                   type="submit"
                   disabled={submitting || Boolean(isJobRunning) || entitlement?.canGenerate === false}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm disabled:opacity-50 cursor-pointer"
                 >
                   {submitting ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> Starting Durable Generation...
+                      <Loader2 className="h-4 w-4 animate-spin" /> Starting your product...
                     </>
                   ) : (
                     <>
-                      <Sparkles className="h-4 w-4" /> Build Complete Digital Product
+                      <Sparkles className="h-4 w-4" /> Create my product
                     </>
                   )}
                 </button>
@@ -754,24 +758,24 @@ export function ProductWorksStudio({
         <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
+              <h4 className="text-base font-semibold text-slate-950 dark:text-white">
                 Your Saved Digital Products
               </h4>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
+              <p className="text-sm text-slate-500 dark:text-zinc-400">
                 Reopen any product to edit blocks, switch visual themes, validate quality, or download verified exports.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setView("create")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
             >
               <PlusCircle className="h-3.5 w-3.5" /> New Product
             </button>
           </div>
 
           {loadingProducts ? (
-            <div className="flex items-center gap-2 text-xs text-slate-500 py-8">
+            <div className="flex items-center gap-2 text-sm text-slate-500 py-8">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading your digital products...
             </div>
           ) : products.length === 0 ? (
@@ -779,13 +783,13 @@ export function ProductWorksStudio({
               <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">
                 No digital products created yet.
               </p>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
+              <p className="text-sm text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
                 Start with a Digital Guide to experience the full Idea → Blueprint → Complete Draft → Design → Verified Download workflow.
               </p>
               <button
                 type="button"
                 onClick={() => setView("create")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" /> Create Your First Digital Guide
               </button>
@@ -800,7 +804,7 @@ export function ProductWorksStudio({
                     className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-900/50 flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase font-bold">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-mono uppercase font-bold">
                         <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
                           {fmt.label}
                         </span>
@@ -813,13 +817,13 @@ export function ProductWorksStudio({
                           </span>
                         )}
                       </div>
-                      <h5 className="text-sm font-extrabold text-slate-950 dark:text-white">
+                      <h5 className="text-sm font-semibold text-slate-950 dark:text-white">
                         {prod.title}
                       </h5>
-                      <p className="text-xs text-slate-600 dark:text-zinc-400 line-clamp-2">
+                      <p className="text-sm text-slate-600 dark:text-zinc-400 line-clamp-2">
                         {prod.subtitle || prod.promisedOutcome}
                       </p>
-                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      <div className="text-sm text-slate-500 dark:text-zinc-400">
                         v{prod.currentVersion} · {prod.sections.length} sections · {prod.totalWordCount.toLocaleString()} words · Updated{" "}
                         {new Date(prod.updatedAt).toLocaleDateString()}
                       </div>
@@ -827,7 +831,7 @@ export function ProductWorksStudio({
                     <button
                       type="button"
                       onClick={() => handleOpenProduct(prod.id)}
-                      className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                      className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
                     >
                       Open in Studio Editor →
                     </button>
