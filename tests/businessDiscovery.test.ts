@@ -36,7 +36,7 @@ import { loadBusinessProfile, saveBusinessProfile } from "../server/businessProf
 import { retrieveSharedIntelligenceContext } from "../server/sharedIntelligenceService";
 
 // Minimal deterministic in-memory Firestore mock matching Firebase Admin SDK surface used by services
-function createMockFirestore() {
+function createMockFirestore(transactional = false) {
   const store = new Map<string, Map<string, Record<string, any>>>();
 
   function getCol(name: string) {
@@ -122,9 +122,25 @@ function createMockFirestore() {
     };
   }
 
+  let tail: Promise<unknown> = Promise.resolve();
   return {
     collection: makeCollectionRef,
-    _store: store
+    _store: store,
+    ...(transactional ? {
+      runTransaction: (work: (tx: any) => Promise<unknown>) => {
+        const result = tail.then(async () => {
+          const writes: Array<() => Promise<void>> = [];
+          const value = await work({
+            get: (ref: any) => ref.get(),
+            set: (ref: any, data: any, options: any) => writes.push(() => ref.set(data, options))
+          });
+          for (const write of writes) await write();
+          return value;
+        });
+        tail = result.catch(() => {});
+        return result;
+      }
+    } : {})
   };
 }
 
@@ -692,4 +708,44 @@ test("website discovery retains products with missing optional offers and URLs",
   assert.equal(result.productsAndServices[0].productUrl, url);
   assert.equal(result.productsAndServices[1].purchaseUrl, "");
   assert.equal(result.productsAndServices[2].purchaseUrl, "https://example.com/buy");
+});
+
+
+test("transactional discovery deduplicates concurrent identical requests and rejects competing sources", async () => {
+  const db = createMockFirestore(true);
+  const provider = new DefaultHttpWebsiteRetrievalProvider();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const input = {
+    userId: "user_concurrent_discovery",
+    websiteUrl: "https://acmestudio.example",
+    websiteProvider: provider,
+    websiteOptions: { fetchFn: createMockWebsiteFetch(), dnsLookupFn: PUBLIC_DNS },
+    aiSynthesizer: async (params: any) => {
+      entered();
+      await gate;
+      return MOCK_AI_SYNTHESIZER(params);
+    },
+    runSynchronously: true
+  };
+  const first = startBusinessDiscoveryJob(db, input);
+  try {
+    await started;
+    const duplicate = await startBusinessDiscoveryJob(db, { ...input, forceRescan: true });
+    assert.equal(duplicate.deduplicated, true);
+    assert.equal(duplicate.job.status, "analyzing_business");
+    await assert.rejects(() => startBusinessDiscoveryJob(db, { ...input, websiteUrl: "https://different.example" }), /already running/);
+    const state = await loadBusinessDiscoveryState(db, input.userId);
+    assert.equal(state.activeJobId, duplicate.job.id);
+  } finally {
+    release();
+  }
+  const result = await first;
+  assert.equal(result.job.status, "ready_for_review");
+  assert.equal(result.state.activeJobId, null);
+  assert.equal(result.state.lastJobId, result.job.id);
+  assert.ok(result.state.latestExtraction);
+  assert.equal((await loadBusinessProfile(db, input.userId)).profile.businessProfile.businessName, "Acme Studio");
 });
