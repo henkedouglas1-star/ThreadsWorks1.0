@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ThinkingLevel } from "@google/genai";
+import { runBoundedDiscoveryStage } from "./discoveryDeadline";
 import {
   BUSINESS_DISCOVERY_SCHEMA_VERSION,
   createEmptyDiscoveryState,
@@ -389,6 +390,7 @@ function extractJsonObject(rawText: string): Record<string, any> | null {
 export type AiSynthesizerFn = (params: {
   websiteCrawl: WebsiteCrawlResult | null;
   socialSnapshot: RetrievedSocialSnapshot | null;
+  signal?: AbortSignal;
 }) => Promise<Record<string, any> | null>;
 
 /**
@@ -398,8 +400,8 @@ export type AiSynthesizerFn = (params: {
 async function defaultAiSynthesizer(params: {
   websiteCrawl: WebsiteCrawlResult | null;
   socialSnapshot: RetrievedSocialSnapshot | null;
+  signal?: AbortSignal;
 }): Promise<Record<string, any> | null> {
-  const ai = getAI();
   const websitePayload = params.websiteCrawl ? buildCompactWebsitePromptPayload(params.websiteCrawl) : "";
   const socialPayload = params.socialSnapshot ? buildCompactSocialPromptPayload(params.socialSnapshot) : "";
 
@@ -539,12 +541,14 @@ ${socialPayload ? `=== SOCIAL_SOURCE ===\n${socialPayload}\n` : ""}
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await ai.models.generateContent({
+      if (params.signal?.aborted) return null;
+      const response = await getAI().models.generateContent({
         model: DISCOVERY_MODEL,
         contents: prompt,
         config: {
           systemInstruction,
           responseMimeType: "application/json",
+          abortSignal: params.signal,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
         }
       });
@@ -552,6 +556,7 @@ ${socialPayload ? `=== SOCIAL_SOURCE ===\n${socialPayload}\n` : ""}
       if (parsed) return parsed;
     } catch (err) {
       lastErr = err;
+      if (params.signal?.aborted) return null;
       if (attempt === 0) {
         await new Promise((r) => setTimeout(r, 600));
       }
@@ -1498,15 +1503,31 @@ async function executeDiscoveryJobPipeline(
       hasUsableWebsite ||
       Boolean(socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0));
 
-    const aiRaw = shouldRunAi
-      ? await synthesizer({
-          websiteCrawl: hasUsableWebsite ? websiteCrawl : null,
-          socialSnapshot:
-            socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0)
-              ? socialSnapshot
-              : null
-        })
-      : null;
+    let aiRaw: Record<string, any> | null = null;
+    let synthesisIncomplete = false;
+    if (shouldRunAi) {
+      try {
+        aiRaw = await runBoundedDiscoveryStage(
+          stageSignal => synthesizer({
+            websiteCrawl: hasUsableWebsite ? websiteCrawl : null,
+            socialSnapshot:
+              socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0)
+                ? socialSnapshot
+                : null,
+            signal: stageSignal
+          }),
+          signal,
+          35_000
+        );
+      } catch (err) {
+        checkCancelled();
+        console.warn("[BUSINESS_DISCOVERY] AI synthesis did not complete:", err);
+      }
+      if (!aiRaw) {
+        synthesisIncomplete = true;
+        job.warnings.push("AI analysis did not complete. Available source information was extracted; audience and voice recommendations may be incomplete.");
+      }
+    }
 
     checkCancelled();
 
@@ -1663,7 +1684,7 @@ async function executeDiscoveryJobPipeline(
       });
     }
 
-    const isPartial = sharedSyncFailed ||
+    const isPartial = synthesisIncomplete || sharedSyncFailed ||
       job.websiteStatus === "partial" ||
       job.websiteStatus === "failed" ||
       job.socialStatus === "partial" ||
