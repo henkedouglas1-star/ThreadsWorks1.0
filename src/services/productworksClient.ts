@@ -1,5 +1,6 @@
 import { auth } from "../firebase";
 import type {
+  SavedKnowledgeUnit,
   BrandTheme,
   ContentBlock,
   CreateProductInput,
@@ -265,4 +266,14 @@ export async function handoffProduct(
     method: "POST",
     body: { targetApp }
   });
+}
+
+export function fetchSavedKnowledge() {
+  return pwRequest<{success: boolean; knowledge: SavedKnowledgeUnit[]}>("/knowledge");
+}
+export function saveKnowledgeFromProduct(productId: string) {
+  return pwRequest<{success: boolean; knowledge: SavedKnowledgeUnit[]}>(`/products/${encodeURIComponent(productId)}/knowledge`, {method: "POST"});
+}
+export function updateKnowledgeApproval(id: string, approved: boolean) {
+  return pwRequest<{success: boolean}>(`/knowledge/${encodeURIComponent(id)}`, {method: "PATCH", body: {approved}});
 }
