@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { UserProfile } from "../types";
 import { isStandaloneWebApp } from "../lib/standaloneAuth";
+import { UserProfile } from "../types";
 import {
   AUTH_SIGNOUT_EVENT,
   AuthSessionState,
@@ -30,7 +30,7 @@ export interface AuthSessionAdapter {
   ensureProfile?: (user: AuthUserLike) => Promise<void>;
   fetchProfile?: (uid: string, email: string) => Promise<UserProfile | null>;
   attributeReferral?: (refCode: string) => Promise<void>;
-  /** Optional fallback timeout (ms) for legacy adapters and installed standalone web apps */
+  /** Optional fallback timeout (ms) used ONLY when waitForAuthStateReady is not provided */
   initTimeoutMs?: number;
   /** Window (ms) protecting a fresh interactive sign-in from a stale startup null callback */
   recentSignInGraceMs?: number;
@@ -419,8 +419,7 @@ export function useAuthSession(adapter: AuthSessionAdapter): UseAuthSessionResul
         });
     }
 
-    // Installed web apps may never settle Firebase startup. Only release the UI;
-    // the real auth observer remains authoritative and protected APIs still require a token.
+    // Legacy safety timer ONLY when adapter does NOT expose authStateReady() (e.g. unit mocks)
     const fallbackTimer =
       (!hasAuthStateReady || isStandaloneWebApp()) && initTimeoutMs > 0
         ? setTimeout(() => {
