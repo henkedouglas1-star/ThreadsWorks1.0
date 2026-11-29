@@ -1341,6 +1341,11 @@ export async function cancelBusinessDiscoveryJob(
   const job = await getDiscoveryJob(db, userId, jobId);
   if (!job) return null;
 
+  // Once persistence begins, do not release the job lock underneath the writer.
+  if (job.status === "saving_intelligence") {
+    throw new DiscoveryValidationError("Analysis is saving intelligence and cannot be cancelled at this stage.");
+  }
+
   const controller = activeAbortControllers.get(jobId);
   if (controller) {
     controller.abort();
@@ -1357,7 +1362,8 @@ export async function cancelBusinessDiscoveryJob(
     await persistDiscoveryJob(db, job);
 
     const state = await loadBusinessDiscoveryState(db, userId, job.businessId);
-    if (state.activeJobId === jobId) state.activeJobId = null;
+    if (state.activeJobId !== jobId) return job;
+    state.activeJobId = null;
     if (state.websiteSource.status === "analyzing") state.websiteSource.status = "not_configured";
     if (state.socialSource.status === "analyzing") state.socialSource.status = "not_configured";
     if (state.onboardingStatus === "in_progress") state.onboardingStatus = "not_started";
@@ -1571,6 +1577,17 @@ async function executeDiscoveryJobPipeline(
     const totalFieldsDiscovered = websiteFieldCount + socialFieldCount;
     job.fieldsDiscovered = totalFieldsDiscovered;
 
+    // Verify this execution still owns the durable job before starting persistence.
+    const liveJob = await getDiscoveryJob(db, job.userId, job.id);
+    if (!liveJob || !RUNNING_DISCOVERY_STATUSES.has(liveJob.status)) {
+      throw new WebsiteAccessError("Analysis was cancelled.", "CANCELLED");
+    }
+    const liveState = await loadBusinessDiscoveryState(db, job.userId, job.businessId);
+    if (liveState.activeJobId !== job.id) {
+      throw new WebsiteAccessError("Analysis no longer owns the active job.", "CANCELLED");
+    }
+    checkCancelled();
+
     // Stage 4: Saving intelligence & merging safely into Business Profile + Shared Intelligence
     advanceJobStage(job, "saving_intelligence", "Saving intelligence to your Creator Context Hub");
     await persistDiscoveryJob(db, job);
@@ -1667,7 +1684,7 @@ async function executeDiscoveryJobPipeline(
       };
     }
 
-    state.activeJobId = null;
+    // Retain the active job lock until shared intelligence synchronization settles.
     state.lastJobId = job.id;
     state.lastSuccessfulAnalysisAt = completedAt;
     state.onboardingStatus = "ready_for_review";
@@ -1722,7 +1739,25 @@ async function executeDiscoveryJobPipeline(
     job.status = isPartial ? "partially_completed" : "ready_for_review";
     job.completedAt = completedAt;
     job.warnings = Array.from(new Set(job.warnings)).slice(0, 8);
-    await persistDiscoveryJob(db, job);
+    if (db && typeof db.runTransaction === "function") {
+      const profileRef = db.collection(DISCOVERY_PROFILES_COLLECTION).doc(state.id);
+      const jobRef = db.collection(DISCOVERY_JOBS_COLLECTION).doc(job.id);
+      await db.runTransaction(async (tx: any) => {
+        const current = (await tx.get(profileRef)).data() as BusinessDiscoveryState | undefined;
+        if (!current || current.userId !== job.userId || current.activeJobId !== job.id) {
+          throw new DiscoveryValidationError("Analysis lost its active job ownership before finalization.");
+        }
+        const updatedAt = new Date().toISOString();
+        job.updatedAt = updatedAt;
+        tx.set(jobRef, stripUndefinedDeep(job), { merge: false });
+        tx.set(profileRef, { activeJobId: null, updatedAt }, { merge: true });
+      });
+      inMemoryJobs.set(job.id, { ...job });
+    } else {
+      state.activeJobId = null;
+      await persistDiscoveryState(db, state);
+      await persistDiscoveryJob(db, job);
+    }
 
     await recordDiscoveryAnalyticsEvent(
       db,
@@ -1747,6 +1782,7 @@ async function executeDiscoveryJobPipeline(
     await persistDiscoveryJob(db, job);
 
     const state = await loadBusinessDiscoveryState(db, job.userId, job.businessId);
+    if (state.activeJobId !== job.id) return;
     state.activeJobId = null;
     if (state.websiteSource.status === "analyzing") state.websiteSource.status = "failed";
     if (state.socialSource.status === "analyzing") state.socialSource.status = "failed";
