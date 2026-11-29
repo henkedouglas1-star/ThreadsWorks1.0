@@ -21,6 +21,12 @@ function iso(value: any): string | null {
   const date = typeof value.toDate === "function" ? value.toDate() : new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
+/** Eligibility is checked inside the same transaction that reserves calendar slots. */
+export function isBulkScheduleEligible(data: any, uid: string, updatedAt: string, day: string, weekly: boolean): boolean {
+  if (!data || data.userId !== uid || data.cancelRequested || data.publishingClaimToken || data.isCanceled || data.isCancelled || data.scheduledFor || data.isPublished || data.isIdea || (iso(data.updatedAt)||iso(data.createdAt)) !== updatedAt) return false;
+  if (weekly) return ["Draft","Ready","Planned"].includes(data.status) && (!data.stage || ["Draft","Ready","Planned"].includes(data.stage)) && data.plannedDate === day;
+  return data.status === "Draft" && (!data.stage || data.stage === "Draft");
+}
 export function reserveScheduleSlot(occupied: Set<number>, counts: Map<string, number>, minute: number, day: string, pro: boolean) {
   if (occupied.has(minute) || (!pro && (counts.get(day)||0)>=5)) throw new ScheduleConflict("Calendar availability or plan limit changed. Preview again.");
   occupied.add(minute);
@@ -100,7 +106,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const now = new Date();
         for (let i=0;i<slots.length;i++) {
           const slot = slots[i], data = drafts.get(slot.id)?.data(), key = day(slot.date);
-          if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Ready","Planned","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken || data.cancelRequested || data.isCanceled || data.isCancelled)) : (!data || data.userId !== uid || (weekly ? !["Draft","Ready","Planned"].includes(data.status) || (data.stage && !["Draft","Ready","Planned"].includes(data.stage)) || data.plannedDate !== key || data.isIdea : data.status !== "Draft" || (data.stage && data.stage !== "Draft")) || data.cancelRequested || data.publishingClaimToken || data.isCanceled || data.isCancelled || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
+          if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Ready","Planned","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken || data.cancelRequested || data.isCanceled || data.isCancelled)) : !isBulkScheduleEligible(data, uid, slot.updatedAt, key, weekly)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
           const parts = edit ? edit.threadParts : Array.isArray(data?.threadParts) && data.threadParts.length ? data.threadParts : [data?.singlePost];
           if (parts.length > 15 || parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
           reserveScheduleSlot(occupied, counts, slot.minute, key, pro);
