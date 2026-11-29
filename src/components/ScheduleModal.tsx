@@ -283,7 +283,7 @@ export default function ScheduleModal({
 
       const normalizedTopics = normalizeTopicsList(topic, topics);
       const primaryTopic = normalizedTopics[0] || (topic && !topic.includes("ThreadsWorks") ? topic : "General");
-      const nowIso = new Date().toISOString();
+      let nowIso = new Date().toISOString();
       const scheduledDateKey = formatLocalDateKey(selectedDate);
       const isExistingCloudDoc = Boolean(postId && !isLocalOnlyId(postId));
 
@@ -334,9 +334,11 @@ export default function ScheduleModal({
             topics: normalizedTopics, pillarTitle, sourceIdeaId}
         })
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
+      if (!result) throw new Error("Scheduling could not be confirmed. Refresh your calendar before retrying.");
       if (!response.ok || !result.scheduled?.[0]?.id) throw new Error(result.error || "Scheduling could not be confirmed. Refresh your calendar before retrying.");
       savedDocId = result.scheduled[0].id;
+      if (typeof result.updatedAt === "string") nowIso = result.updatedAt;
 
       invalidateCanonicalCache(userId);
 
