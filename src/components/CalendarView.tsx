@@ -1006,7 +1006,8 @@ export default function CalendarView({
           title: newTitle,
           hook: newHook,
           singlePost: newSinglePost,
-          threadParts: newThreadParts
+          threadParts: newThreadParts,
+          updatedAt: new Date().toISOString()
         });
       }
 
@@ -1078,7 +1079,8 @@ export default function CalendarView({
           title: editTitle,
           singlePost: mainPost,
           threadParts: parts,
-          hook: displayHook
+          hook: displayHook,
+          updatedAt: new Date().toISOString()
         });
       }
 
