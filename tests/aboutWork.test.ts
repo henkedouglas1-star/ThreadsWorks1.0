@@ -218,7 +218,7 @@ test("AboutWork structured founder content covers all 12 chapters, 5 frameworks,
   assert.equal(ABOUTWORK_CLOSING.brandStatement, "Learn for free. Build with AI. Grow together.");
 
   // Live data synchronization
-  assert.equal(CONTENT_PAYS_US_APPS.length, 20);
+  assert.equal(CONTENT_PAYS_US_APPS.length, 21);
   assert.equal(ACADEMY_COURSES.length, 2);
   assert.ok(ABOUT_COMPONENT_SOURCE.includes("ACADEMY_COURSES"));
   assert.ok(ABOUT_COMPONENT_SOURCE.includes("CONTENT_PAYS_US_APPS"));

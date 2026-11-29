@@ -24,7 +24,7 @@ export interface EcosystemApp {
 }
 
 /**
- * Three permanent top-level navigation categories for the 20 specialized
+ * Three permanent top-level navigation categories for the 21 specialized
  * ContentPaysUs applications. All three tabs remain permanently visible
  * on both the public website and inside the authenticated workspace.
  */
@@ -116,7 +116,7 @@ export const FIRST_SALE_ENGINE_WORKFLOW = {
  * Exact approved 20 specialized ContentPaysUs applications organized into
  * 3 permanent categories:
  * - Category 1: Create & Sell (10)
- * - Category 2: Connect & Grow (6)
+ * - Category 2: Connect & Grow (7)
  * - Category 3: Automate & Scale (4)
  *
  * EmailWorks is removed (email capabilities live inside FunnelWorks and SalesWorks).
@@ -385,7 +385,7 @@ export const CONTENT_PAYS_US_APPS: EcosystemApp[] = [
   },
 
   // =========================================================================
-  // CATEGORY 2 — CONNECT & GROW (6 Applications)
+  // CATEGORY 2 — CONNECT & GROW (7 Applications)
   // =========================================================================
   {
     id: "communityworks",
@@ -515,6 +515,23 @@ export const CONTENT_PAYS_US_APPS: EcosystemApp[] = [
     ecosystemRelationship:
       "Connects directly to StoreWorks offers, existing Partner Hub attribution, and FinanceWorks commission tracking.",
     connectedAppIds: ["storeworks", "financeworks", "communityworks", "salesworks"],
+    externalLink: "/workspace"
+  },
+  {
+    id: "topic-sniper",
+    name: "TopicSniper",
+    category: "Connect & Grow",
+    journeyStage: "Connect",
+    headline: "Discover relevant buyer-intent conversations on Threads.",
+    shortDescription: "Generate personalized keyword searches based on your business and audience, then open each search directly on Threads to find conversations worth joining.",
+    availability: "Available",
+    availabilityNote: "Generates search suggestions and clickable Threads searches; does not retrieve or verify live buyers.",
+    badgeColor: "text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-500/30",
+    purpose: "Help creators find conversations relevant to their offers and expertise.",
+    problemSolved: "Manually guessing search terms and struggling to discover relevant conversations.",
+    intendedOutputs: ["Personalized buyer-intent search terms", "Clickable Threads search links"],
+    ecosystemRelationship: "Uses Shared Intelligence to guide searches and complements ThreadsWorks and SalesWorks.",
+    connectedAppIds: ["threadsworks", "demandworks", "salesworks"],
     externalLink: "/workspace"
   },
   {

@@ -89,7 +89,7 @@ test("/how-to-start SEO metadata, structured data (WebPage, HowTo, FAQPage), sit
   assert.ok(sitemap.includes("<loc>https://threadsworks.com/how-to-start</loc>"));
 });
 
-test("How To Start covers every required section and all 20 applications from the single registry source of truth", () => {
+test("How To Start covers every required section and all 21 applications from the single registry source of truth", () => {
   assert.deepEqual(
     HOW_TO_START_TOC.map((item) => item.id),
     [
@@ -112,7 +112,7 @@ test("How To Start covers every required section and all 20 applications from th
     ["Learn", "Identify", "Build", "Attract", "Connect", "Sell", "Deliver", "Grow"]
   );
 
-  // Verify exact 1:1 coverage with CONTENT_PAYS_US_APPS (all 20 apps, zero missing or orphaned)
+  // Verify exact 1:1 coverage with CONTENT_PAYS_US_APPS (all 21 apps, zero missing or orphaned)
   const registryIds = CONTENT_PAYS_US_APPS.map((app) => app.id).sort();
   const tutorialIds = Object.keys(APP_TUTORIAL_GUIDES).sort();
   assert.deepEqual(tutorialIds, registryIds, "APP_TUTORIAL_GUIDES must match CONTENT_PAYS_US_APPS 1:1");

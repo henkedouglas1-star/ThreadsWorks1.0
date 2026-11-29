@@ -87,7 +87,7 @@ export const GETTING_STARTED_ITEMS: ReadonlyArray<GettingStartedItem> = [
       "Move between five core areas from the top bar (or bottom navigation on mobile) without losing your place.",
     details: [
       "Content (/create): Write single Meta Threads posts and multi-part threads with AI or Manual Mode.",
-      "Workspace (/workspace): Access the First Sale Engine, all 20 ContentPaysUs applications by category, Shared Projects, Academy, Memberships, and Shared Intelligence Memory.",
+      "Workspace (/workspace): Access the First Sale Engine, all 21 ContentPaysUs applications by category, Shared Projects, Academy, Memberships, and Shared Intelligence Memory.",
       "Calendar (/calendar): Manage your 7-Day Plan, Month Grid, Smart Content Library, and Content Memory.",
       "Analytics (/analytics): Sync and inspect real performance from your connected Meta Threads account.",
       "Profile (/profile): Update Creator Context, Your Links, Partner Hub, and account settings."
@@ -288,6 +288,12 @@ export const FIRST_SALE_ENGINE_HIGHLIGHTS: ReadonlyArray<{
  * from the registry—never duplicated here.
  */
 export const APP_TUTORIAL_GUIDES: Record<string, AppTutorialGuide> = {
+  "topic-sniper": {
+    whenToUse: "Use TopicSniper when you want to find relevant Threads conversations based on your business and audience.",
+    howToUseSteps: ["Open Workspace, then Connect & Grow and launch TopicSniper.", "Generate personalized search suggestions using your creator context and optional focus.", "Open a suggested search on Threads and review the actual conversations before responding."],
+    directDestinationLabel: "Launch TopicSniper",
+    directDestinationPath: "/workspace?app=topic-sniper"
+  },
   creatorworks: {
     whenToUse:
       "Start here when launching your creator brand, refining your positioning, or tightening your voice guidelines before drafting posts or offers.",
