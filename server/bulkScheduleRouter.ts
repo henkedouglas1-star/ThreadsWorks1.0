@@ -2,7 +2,8 @@ import { Router } from "express";
 import type { Auth } from "firebase-admin/auth";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { ENTITLED_PRO_UIDS, ENTITLED_PRO_EMAILS } from "./generationLimitService";
-import { readMembershipAccess } from "./membershipAccessService";
+import { resolveMembershipAccess } from "../src/data/membershipCatalog";
+import { MEMBERSHIP_SUBSCRIPTIONS } from "./membershipWebhookService";
 
 class ScheduleConflict extends Error {}
 function iso(value: any): string | null {
@@ -44,13 +45,21 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const parts = formatter.formatToParts(date);
         return ["year","month","day"].map(key => parts.find(p=>p.type===key)?.value).join("-");
       };
-      const membership = await readMembershipAccess(db, uid);
       const result = await db.runTransaction(async tx => {
         // All bulk requests for an account contend on this server-owned document.
         const guard = db.collection("bulk_schedule_guards").doc(uid);
         await tx.get(guard);
         const subs = await tx.get(db.collection("stripe_subscriptions").where("userId","==",uid).where("status","in",["active","trialing"]).limit(1));
-        const pro = ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
+        const mode = process.env.MEMBERSHIP_STRIPE_MODE;
+        const membership = mode === "live" || mode === "test"
+          ? await tx.get(db.collection(MEMBERSHIP_SUBSCRIPTIONS).where("userId", "==", uid))
+          : null;
+        const planIds = (membership?.docs ?? []).map(doc => doc.data()).filter(data =>
+          data.userId === uid && data.active === true && data.status === "active" &&
+          data.livemode === (mode === "live") &&
+          (data.planId === "contentpaysclub" || data.planId === "contentpaysbundle")
+        ).map(data => data.planId as string);
+        const pro = ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || resolveMembershipAccess(planIds).includes("threadsworks");
         const current = await tx.get(db.collection("posts").where("userId","==",uid).where("status","==","Scheduled"));
         const occupied = new Set<number>();
         const counts = new Map<string, number>();
