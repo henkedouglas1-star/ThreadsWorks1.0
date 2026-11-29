@@ -1,3 +1,4 @@
+import ContentPortability from "./ContentPortability";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Calendar as CalendarIcon,
@@ -1118,6 +1119,7 @@ export default function CalendarView({
   const handleCanonicalCreate = async (input: {
     title: string;
     body: string;
+    parts?: string[];
     stage: "Idea" | "Draft" | "Ready";
     topic?: string;
     pillarTitle?: string;
@@ -1127,7 +1129,7 @@ export default function CalendarView({
       {
         title: input.title,
         singlePost: input.body,
-        threadParts: [input.body],
+        threadParts: input.parts || [input.body],
         stage: input.stage,
         topic: input.topic || "General",
         topics: input.topic ? [input.topic] : [],
@@ -1775,6 +1777,7 @@ export default function CalendarView({
       {/* ----------------------------------------------------------------- */}
       {subView === "library" && (
         <div className="space-y-4" id="library-integrated-view">
+          <ContentPortability existing={canonicalRecords.map(r => ({title: r.title || "Untitled", parts: r.threadParts?.length ? r.threadParts : [r.singlePost || ""]})).filter(r => r.parts.every(p => p.trim()))} onImport={async p => { if (!auth.currentUser) throw new Error("Sign in to import."); await handleCanonicalCreate({title:p.title, body:p.parts[0], parts:p.parts, stage:"Draft"}); }} />
           <ContentLibraryWorkspace
             records={canonicalRecords}
             userId={activeUserId}
