@@ -1,4 +1,5 @@
 import { ecosystemFetch } from "./ecosystemClient";
+import { withDiscoveryRequestDeadline } from "./discoveryRequestRecovery";
 import type {
   BusinessDiscoveryState,
   DiscoveredProductItem,
@@ -39,7 +40,7 @@ export async function fetchBusinessDiscoveryState(
   signal?: AbortSignal
 ): Promise<BusinessDiscoveryStateResponse> {
   const q = businessId ? `?businessId=${encodeURIComponent(businessId)}` : "";
-  return ecosystemFetch<BusinessDiscoveryStateResponse>(`/api/business-discovery/state${q}`, { signal });
+  return withDiscoveryRequestDeadline(s => ecosystemFetch<BusinessDiscoveryStateResponse>(`/api/business-discovery/state${q}`, { signal: s }), 10_000, signal);
 }
 
 export interface StartDiscoveryJobPayload {
@@ -61,11 +62,11 @@ export async function startDiscoveryJobApi(
   deduplicated: boolean;
   state: BusinessDiscoveryState;
 }> {
-  return ecosystemFetch("/api/business-discovery/jobs", {
+  return withDiscoveryRequestDeadline(s => ecosystemFetch("/api/business-discovery/jobs", {
     method: "POST",
     body: payload,
-    signal
-  });
+    signal: s
+  }), 90_000, signal);
 }
 
 export async function pollDiscoveryJobApi(
@@ -75,7 +76,7 @@ export async function pollDiscoveryJobApi(
   job: DiscoveryJobRecord;
   state: BusinessDiscoveryState | null;
 }> {
-  return ecosystemFetch(`/api/business-discovery/jobs/${encodeURIComponent(jobId)}`, { signal });
+  return withDiscoveryRequestDeadline(s => ecosystemFetch(`/api/business-discovery/jobs/${encodeURIComponent(jobId)}`, { signal: s }), 10_000, signal);
 }
 
 export async function cancelDiscoveryJobApi(
