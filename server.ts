@@ -348,10 +348,12 @@ app.use(
   "/api/productworks/worker",
   createProductWorksWorkerRouter(serverDb, {
     verifyOidcToken: async (token: string) => {
-      const ticket = await oidcClient.verifyIdToken({ idToken: token });
+      const audience = (process.env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "").trim();
+      if (!audience) return false;
+      const ticket = await oidcClient.verifyIdToken({ idToken: token, audience });
       const payload = ticket.getPayload();
-      if (!payload?.email) return false;
-      const authorizedSa = (process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL || "").trim();
+      if (!payload?.email || payload.email_verified !== true) return false;
+      const authorizedSa = (process.env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL || process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL || "").trim();
       if (!authorizedSa) return false;
       return payload.email.toLowerCase() === authorizedSa.toLowerCase();
     }
