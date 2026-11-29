@@ -21,6 +21,11 @@ function iso(value: any): string | null {
   const date = typeof value.toDate === "function" ? value.toDate() : new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
+export function reserveScheduleSlot(occupied: Set<number>, counts: Map<string, number>, minute: number, day: string, pro: boolean) {
+  if (occupied.has(minute) || (!pro && (counts.get(day)||0)>=5)) throw new ScheduleConflict("Calendar availability or plan limit changed. Preview again.");
+  occupied.add(minute);
+  counts.set(day,(counts.get(day)||0)+1);
+}
 export function validateBulkSlots(input: unknown, now = Date.now()) {
   if (!Array.isArray(input) || input.length < 1 || input.length > 499) throw new ScheduleConflict("Select between 1 and 499 synced drafts.");
   const ids = new Set<string>();
@@ -95,8 +100,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
           if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken || data.cancelRequested || data.isCanceled || data.isCancelled)) : (!data || data.userId !== uid || data.status !== "Draft" || (data.stage && data.stage !== "Draft") || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
           const parts = edit ? edit.threadParts : Array.isArray(data?.threadParts) && data.threadParts.length ? data.threadParts : [data?.singlePost];
           if (parts.length > 15 || parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
-          if (occupied.has(slot.minute) || (!pro && (counts.get(key)||0)>=5)) throw new ScheduleConflict("Calendar availability or plan limit changed. Preview again.");
-          occupied.add(slot.minute); counts.set(key,(counts.get(key)||0)+1);
+          reserveScheduleSlot(occupied, counts, slot.minute, key, pro);
         }
         for (let i=0;i<slots.length;i++) {
           const slot=slots[i];
