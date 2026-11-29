@@ -1,7 +1,7 @@
 import React, { useState, useRef } from "react";
 import { MessageSquare, Sparkles, Copy, Check, RefreshCw, ChevronDown, ChevronUp, Send, ShieldCheck, HelpCircle, ArrowRight, Lightbulb, AlertTriangle, Target, Users } from "lucide-react";
 import { auth } from "../firebase";
-import { apiFetch } from "../lib/api";
+import { withDiscoveryRequestDeadline } from "../services/discoveryRequestRecovery";
 import type { UserProfile } from "../types";
 
 interface TheMessengerProps {
@@ -40,30 +40,45 @@ export default function TheMessenger({ profile, subscriptionStatus }: TheMesseng
   const [isAnalysisExpanded, setIsAnalysisExpanded] = useState(false);
   const [refinementNote, setRefinementNote] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const inFlight = useRef(false);
 
   const handleGenerate = async (overrideText?: string) => {
+    if (inFlight.current) return;
     const textToSubmit = overrideText !== undefined ? overrideText : conversationText;
     if (!textToSubmit.trim()) {
       setError("Please paste a conversation, direct message, or customer inquiry.");
       return;
     }
 
+    inFlight.current = true;
     setLoading(true);
     setError(null);
     try {
-      const userId = auth.currentUser?.uid || profile?.uid || "anonymous";
-      const res = await apiFetch<any>("/api/messenger", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId,
-          conversationText: textToSubmit,
-          platform,
-          contextNote: refinementNote ? `${contextNote} | Refinement: ${refinementNote}` : contextNote
-        })
-      });
-
-      if (res && res.success && res.result) {
+      const user = auth.currentUser;
+      if (!user) throw new Error("Sign in to use The Messenger.");
+      const res = await withDiscoveryRequestDeadline(async signal => {
+        const request = async (refresh: boolean) => {
+          const token = await user.getIdToken(refresh);
+          if (signal.aborted || auth.currentUser?.uid !== user.uid) throw new Error("Session changed. Sign in again.");
+          return fetch("/api/messenger", {
+            method: "POST",
+            signal,
+            headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+            body: JSON.stringify({
+              conversation: textToSubmit, mode: overrideText !== undefined ? "improve" : "respond",
+              objective: [platform, contextNote, refinementNote].filter(Boolean).join(" | "),
+              previousResponse: overrideText !== undefined ? result?.suggestedResponse : undefined
+            })
+          });
+        };
+        let response = await request(false);
+        if (response.status === 401) response = await request(true);
+        const data = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(data?.error || `Messenger request failed (${response.status}).`);
+        return data;
+      }, 30_000);
+      if (auth.currentUser?.uid !== user.uid) return;
+      if (res?.success && typeof res.result?.suggestedResponse === "string" && res.result.suggestedResponse.trim()) {
         setResult(res.result);
         if (overrideText === undefined) {
           setConversationText(""); // Clear input on success as per spec
@@ -76,6 +91,7 @@ export default function TheMessenger({ profile, subscriptionStatus }: TheMesseng
       console.error("Messenger generation error:", err);
       setError(err?.message || "Failed to generate communication response. Please try again.");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };

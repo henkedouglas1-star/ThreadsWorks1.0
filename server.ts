@@ -29,7 +29,6 @@ import { createFunnelworksRouter } from "./server/funnelworksRoutes";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
 import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
 import { createBillingRouter } from "./server/billingRoutes";
-import messengerRouter from "./server/messengerRoutes";
 import {
   createPreviewAuthHandoffRouter,
   isPreviewAuthHandoffEnvironment,
@@ -348,7 +347,6 @@ app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfi
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
-app.use("/api/messenger", messengerRouter);
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }
@@ -656,7 +654,7 @@ app.post("/api/messenger", async (req, res) => {
       }
     });
     console.info("[MESSENGER] Generation completed", { durationMs: Date.now() - started });
-    return res.json({ result });
+    return res.json({ success: true, result });
   } catch (err) {
     if (err instanceof MessengerInputError) return res.status(400).json({ error: err.message });
     if (err instanceof MessengerAccessError) return res.status(403).json({ error: err.message, code: "MESSENGER_ACCESS_REQUIRED" });
