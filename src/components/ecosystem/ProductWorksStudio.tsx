@@ -469,284 +469,322 @@ export function ProductWorksStudio({
           {/* Create Form */}
           <form
             onSubmit={handleStartGeneration}
-            className="max-w-4xl mx-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-8 space-y-8"
+            className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-6 space-y-4 sm:space-y-5"
           >
-            {/* Step 1: Idea & Optional Source Notes */}
-            <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <label className="text-sm font-semibold text-slate-950 dark:text-white">
-                  What would you like to create?
-                </label>
-                <div className="inline-flex rounded-lg border border-slate-200 dark:border-zinc-700 p-0.5 bg-slate-50 dark:bg-zinc-900">
-                  <button
-                    type="button"
-                    onClick={() => setCreateMode("quick")}
-                    className={`px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer ${
-                      createMode === "quick"
-                        ? "bg-indigo-600 text-white"
-                        : "text-slate-600 dark:text-zinc-400"
-                    }`}
-                  >
-                    Quick Create
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCreateMode("guided")}
-                    className={`px-3 py-2.5 rounded-md text-sm font-bold cursor-pointer ${
-                      createMode === "guided"
-                        ? "bg-indigo-600 text-white"
-                        : "text-slate-600 dark:text-zinc-400"
-                    }`}
-                  >
-                    Guided Questions
-                  </button>
-                </div>
-              </div>
+            <div className="space-y-1">
+              <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
+                Start with your product idea
+              </h4>
+              <p className="text-sm text-slate-600 dark:text-zinc-400">
+                Describe what you want to make in a few sentences. The other details are optional.
+              </p>
+            </div>
 
+            <div className="space-y-2">
+              <label htmlFor="productworks-idea" className="block text-sm font-bold text-slate-900 dark:text-white">
+                Product idea or topic <span className="text-indigo-600 dark:text-indigo-400">Required</span>
+              </label>
               <textarea
-                rows={4}
+                id="productworks-idea"
+                rows={5}
+                minLength={10}
                 required
                 value={idea}
                 onChange={(e) => setIdea(e.target.value)}
-                placeholder="Describe your product idea, topic, or transformation (e.g., 'A practical step-by-step digital guide helping freelance designers package a fixed-scope website audit offer and close their first 3 clients without cold-pitching spam')..."
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                placeholder="Example: A checklist to help a new creator turn one useful post into a simple digital offer."
+                aria-describedby="productworks-idea-help"
+                className="w-full min-h-[140px] px-4 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base leading-6 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
-
-              <details className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 space-y-4">
-                <summary className="cursor-pointer font-semibold text-base text-slate-900 dark:text-white">Add optional details</summary>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Working Title (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Leave blank to let Blueprint Architect propose a title"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Target Audience (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={targetAudience}
-                    onChange={(e) => setTargetAudience(e.target.value)}
-                    placeholder="Auto-fills from Shared Intelligence if left blank"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Promised Outcome (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={desiredOutcome}
-                    onChange={(e) => setDesiredOutcome(e.target.value)}
-                    placeholder="What should the reader accomplish after completing this?"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Tone & Style (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={tone}
-                    onChange={(e) => setTone(e.target.value)}
-                    placeholder="e.g., Clear, direct, peer-to-peer, practical"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                  Paste Source Notes, Frameworks, or Existing Posts (optional)
-                </label>
-                <textarea
-                  rows={3}
-                  value={sourceNotes}
-                  onChange={(e) => setSourceNotes(e.target.value)}
-                  placeholder="Paste your rough notes, outlines, process steps, or Threads posts. ProductWorks extracts your real knowledge without inventing fake metrics or testimonials."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                />
-              </div>
-
-              </details>
-
-              {createMode === "guided" && (
-                <div className="p-4 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-3">
-                  <div className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
-                    Optional Guided Questions (Sharpens Your Blueprint)
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                        Reader's Current Starting Point
-                      </label>
-                      <input
-                        type="text"
-                        value={guidedStartingPoint}
-                        onChange={(e) => setGuidedStartingPoint(e.target.value)}
-                        placeholder="Beginner, intermediate, stuck at..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                        Biggest Misconception or Obstacle
-                      </label>
-                      <input
-                        type="text"
-                        value={guidedObstacle}
-                        onChange={(e) => setGuidedObstacle(e.target.value)}
-                        placeholder="What stalls most people?"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                        Key Action Deliverable
-                      </label>
-                      <input
-                        type="text"
-                        value={guidedDeliverable}
-                        onChange={(e) => setGuidedDeliverable(e.target.value)}
-                        placeholder="Checklist, worksheet, template..."
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
+              <p id="productworks-idea-help" className="text-sm text-slate-500 dark:text-zinc-400">
+                Include who it is for and what it should help them do.
+              </p>
             </div>
 
-            {/* Step 2: Product Format Selection */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-semibold text-slate-950 dark:text-white">
-                  Product format
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setSelectedFormat("ai_decide")}
-                  className={`px-3 py-2.5 rounded-lg text-sm font-bold border cursor-pointer ${
-                    selectedFormat === "ai_decide"
-                      ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
-                      : "border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-400"
-                  }`}
-                >
-                  Let AI Recommend Format
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {PRODUCT_FORMATS.map((fmt) => {
-                  const selected = selectedFormat === fmt.id;
-                  return (
+            <details className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50">
+              <summary className="cursor-pointer list-none px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
+                Add optional context
+                <span className="block mt-1 text-sm font-normal text-slate-600 dark:text-zinc-400">
+                  Title, audience, outcome, tone, source notes, or guided questions
+                </span>
+              </summary>
+              <div className="border-t border-slate-200 dark:border-zinc-800 p-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label htmlFor="productworks-title" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                      Working title <span className="font-normal text-slate-500">(optional)</span>
+                    </label>
+                    <input
+                      id="productworks-title"
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Leave blank to get a title suggestion"
+                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="productworks-audience" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                      Target audience <span className="font-normal text-slate-500">(optional)</span>
+                    </label>
+                    <input
+                      id="productworks-audience"
+                      type="text"
+                      value={targetAudience}
+                      onChange={(e) => setTargetAudience(e.target.value)}
+                      placeholder="Who will use this product?"
+                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="productworks-outcome" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                      Reader outcome <span className="font-normal text-slate-500">(optional)</span>
+                    </label>
+                    <input
+                      id="productworks-outcome"
+                      type="text"
+                      value={desiredOutcome}
+                      onChange={(e) => setDesiredOutcome(e.target.value)}
+                      placeholder="What should they be able to do?"
+                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="productworks-tone" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                      Tone and style <span className="font-normal text-slate-500">(optional)</span>
+                    </label>
+                    <input
+                      id="productworks-tone"
+                      type="text"
+                      value={tone}
+                      onChange={(e) => setTone(e.target.value)}
+                      placeholder="For example: clear, practical, encouraging"
+                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                    Input guidance
+                  </label>
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-label="Input guidance">
                     <button
-                      key={fmt.id}
                       type="button"
-                      onClick={() => setSelectedFormat(fmt.id)}
-                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer space-y-1 ${
-                        selected
-                          ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35"
-                          : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
+                      aria-pressed={createMode === "quick"}
+                      onClick={() => setCreateMode("quick")}
+                      className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold cursor-pointer ${
+                        createMode === "quick"
+                          ? "border-indigo-500 bg-indigo-600 text-white"
+                          : "border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                          {fmt.label}
-                        </span>
-                        {fmt.phase1Primary && (
-                          <span className="text-sm font-mono uppercase font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                            Recommended
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-sm text-slate-600 dark:text-zinc-400 line-clamp-2">
-                        {fmt.tagline}
-                      </p>
+                      Quick Create
                     </button>
-                  );
-                })}
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      aria-pressed={createMode === "guided"}
+                      onClick={() => setCreateMode("guided")}
+                      className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold cursor-pointer ${
+                        createMode === "guided"
+                          ? "border-indigo-500 bg-indigo-600 text-white"
+                          : "border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
+                      }`}
+                    >
+                      Guided Questions
+                    </button>
+                  </div>
+                </div>
 
-            {/* Step 3: Initial Visual Theme & Shared Intelligence */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-zinc-800">
-              <div className="space-y-1.5">
-                <label className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                  Starting Design Theme (changeable anytime in Design tab)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(Object.keys(BRAND_THEME_PRESETS) as BrandThemePresetId[]).map((key) => {
-                    const preset = BRAND_THEME_PRESETS[key];
-                    const selected = themePreset === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setThemePreset(key)}
-                        className={`p-2.5 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
-                          selected
-                            ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35"
-                            : "border-slate-200 dark:border-zinc-800"
-                        }`}
-                      >
-                        <span className="text-sm font-bold text-slate-800 dark:text-zinc-200">
-                          {preset.name}
-                        </span>
-                        <span
-                          className="h-4 w-4 rounded-full shrink-0"
-                          style={{ backgroundColor: preset.accentColor }}
+                {createMode === "guided" && (
+                  <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-4">
+                    <p className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
+                      Answer any that help clarify the product.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label htmlFor="productworks-starting-point" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                          Reader starting point
+                        </label>
+                        <input
+                          id="productworks-starting-point"
+                          type="text"
+                          value={guidedStartingPoint}
+                          onChange={(e) => setGuidedStartingPoint(e.target.value)}
+                          placeholder="What do they know or have now?"
+                          className="w-full min-h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                         />
-                      </button>
-                    );
-                  })}
+                      </div>
+                      <div className="space-y-1.5">
+                        <label htmlFor="productworks-obstacle" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                          Main obstacle
+                        </label>
+                        <input
+                          id="productworks-obstacle"
+                          type="text"
+                          value={guidedObstacle}
+                          onChange={(e) => setGuidedObstacle(e.target.value)}
+                          placeholder="What tends to slow them down?"
+                          className="w-full min-h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <label htmlFor="productworks-deliverable" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                          Helpful deliverable
+                        </label>
+                        <input
+                          id="productworks-deliverable"
+                          type="text"
+                          value={guidedDeliverable}
+                          onChange={(e) => setGuidedDeliverable(e.target.value)}
+                          placeholder="Checklist, worksheet, template, or another useful format"
+                          className="w-full min-h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label htmlFor="productworks-source-notes" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                    Source notes or existing material <span className="font-normal text-slate-500">(optional)</span>
+                  </label>
+                  <textarea
+                    id="productworks-source-notes"
+                    rows={4}
+                    value={sourceNotes}
+                    onChange={(e) => setSourceNotes(e.target.value)}
+                    placeholder="Paste your own notes, framework, or posts. ProductWorks will use this as source material."
+                    className="w-full min-h-[120px] px-3.5 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base leading-6 text-slate-900 dark:text-white"
+                  />
                 </div>
               </div>
+            </details>
 
-              <div className="flex flex-col justify-between gap-3">
-                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/50 cursor-pointer">
+            <details className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50">
+              <summary className="cursor-pointer list-none px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
+                Customize format and design
+                <span className="block mt-1 text-sm font-normal text-slate-600 dark:text-zinc-400">
+                  Optional. AI format recommendation and Minimal Editorial theme are selected by default.
+                </span>
+              </summary>
+              <div className="border-t border-slate-200 dark:border-zinc-800 p-4 space-y-5">
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <label className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Product format
+                    </label>
+                    <button
+                      type="button"
+                      aria-pressed={selectedFormat === "ai_decide"}
+                      onClick={() => setSelectedFormat("ai_decide")}
+                      className={`min-h-10 self-start sm:self-auto px-3 py-2 rounded-lg text-sm font-semibold border cursor-pointer ${
+                        selectedFormat === "ai_decide"
+                          ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
+                          : "border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
+                      }`}
+                    >
+                      Let AI recommend
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {PRODUCT_FORMATS.map((fmt) => {
+                      const selected = selectedFormat === fmt.id;
+                      return (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setSelectedFormat(fmt.id)}
+                          className={`min-h-14 p-3 rounded-xl border text-left transition-colors cursor-pointer space-y-1 ${
+                            selected
+                              ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35"
+                              : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
+                          }`}
+                        >
+                          <span className="block text-sm font-bold text-slate-900 dark:text-white">
+                            {fmt.label}
+                          </span>
+                          <span className="block text-sm leading-5 text-slate-600 dark:text-zinc-400">
+                            {fmt.tagline}
+                          </span>
+                          {fmt.phase1Primary && (
+                            <span className="inline-block text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                              Recommended
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Visual theme
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(Object.keys(BRAND_THEME_PRESETS) as BrandThemePresetId[]).map((key) => {
+                      const preset = BRAND_THEME_PRESETS[key];
+                      const selected = themePreset === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setThemePreset(key)}
+                          className={`min-h-11 px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 cursor-pointer ${
+                            selected
+                              ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35"
+                              : "border-slate-200 dark:border-zinc-800"
+                          }`}
+                        >
+                          <span className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
+                            {preset.name}
+                          </span>
+                          <span
+                            className="h-5 w-5 rounded-full shrink-0"
+                            style={{ backgroundColor: preset.accentColor }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/50 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={useSharedIntelligence}
                     onChange={(e) => setUseSharedIntelligence(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    className="mt-1 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   />
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      Use Shared Intelligence & Creator Voice
-                    </div>
-                    <p className="text-sm text-slate-500 dark:text-zinc-400">
-                      Automatically applies your saved ContentPaysUs business profile, voice, and audience without overwriting your profile.
-                    </p>
-                  </div>
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                      Use Shared Intelligence and Creator Voice
+                    </span>
+                    <span className="block mt-1 text-sm leading-5 text-slate-600 dark:text-zinc-400">
+                      Applies your saved business profile, voice, and audience to this product.
+                    </span>
+                  </span>
                 </label>
-
-                <button
-                  type="submit"
-                  disabled={submitting || Boolean(isJobRunning) || entitlement?.canGenerate === false}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> Starting your product...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4" /> Create my product
-                    </>
-                  )}
-                </button>
               </div>
-            </div>
+            </details>
+
+            <button
+              type="submit"
+              disabled={submitting || Boolean(isJobRunning) || entitlement?.canGenerate === false}
+              className="w-full min-h-12 inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-base font-bold shadow-sm disabled:opacity-50 cursor-pointer"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin" /> Starting product draft...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-5 w-5" /> Create Product Draft
+                </>
+              )}
+            </button>
           </form>
         </div>
       )}
