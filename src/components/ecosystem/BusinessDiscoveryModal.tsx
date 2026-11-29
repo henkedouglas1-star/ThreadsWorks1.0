@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { recoverDiscoveryJob, isRunningDiscoveryJob } from "../../services/discoveryRequestRecovery";
 import {
   AlertCircle,
   ArrowRight,
@@ -34,6 +35,7 @@ import {
 import { isSafeHttpUrl, type BusinessProfileRecord } from "../../types/businessProfile";
 import {
   cancelDiscoveryJobApi,
+  fetchBusinessDiscoveryState,
   logDiscoveryEventApi,
   pollDiscoveryJobApi,
   skipDiscoveryOnboardingApi,
@@ -160,13 +162,15 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
   const [savingReview, setSavingReview] = useState<boolean>(false);
 
   const pollTimerRef = useRef<number | null>(null);
+  const submissionRef = useRef<{ startedAt: number; previousJobId: string | null; knownJobId: string | null } | null>(null);
+  const submittingRef = useRef(false);
 
   const threadsConn = discoveryData?.threadsConnection;
   const allowance = discoveryData?.allowance;
 
   // Hydrate modal mode & inputs whenever opened or discoveryData updates
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || submittingRef.current) return;
     setError(null);
     if (discoveryData?.state) {
       setState(discoveryData.state);
@@ -258,6 +262,37 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     void logDiscoveryEventApi("intelligence_reviewed");
   }, [mode, state?.latestExtraction, state?.pendingUpdates]);
 
+  // The start endpoint may remain open while the persisted job is already running.
+  useEffect(() => {
+    if (!isOpen || mode !== "progress" || !submitting || activeJob?.id) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const discover = async () => {
+      try {
+        const response = await fetchBusinessDiscoveryState(undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        const attempt = submissionRef.current;
+        const job = attempt && recoverDiscoveryJob(response, attempt.knownJobId, attempt.previousJobId, attempt.startedAt);
+        if (job && attempt) {
+          attempt.knownJobId = job.id;
+          setActiveJob(job);
+          setState(response.state);
+          if (!isRunningDiscoveryJob(job)) {
+            if (["ready_for_review", "partially_completed", "completed"].includes(job.status)) { onStateUpdated(response.state); setMode("review"); }
+            else { setMode("input"); setError(job.errorMessage || "Analysis stopped. Please retry."); }
+          }
+          return;
+        }
+      } catch { /* The start request remains authoritative for submission errors. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(discover, 2000);
+    };
+    timer = window.setTimeout(discover, 1000);
+    return () => {
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [isOpen, mode, submitting, activeJob?.id]);
+
   // Poll active job cleanly when in progress mode
   useEffect(() => {
     if (!isOpen || mode !== "progress" || !activeJob?.id) return;
@@ -270,9 +305,13 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     ].includes(activeJob.status);
     if (!isRunning) return;
 
+    const controller = new AbortController();
+    let failures = 0;
     const poll = async () => {
       try {
-        const res = await pollDiscoveryJobApi(activeJob.id);
+        const res = await pollDiscoveryJobApi(activeJob.id, controller.signal);
+        if (controller.signal.aborted) return;
+        failures = 0;
         setError(null);
         setActiveJob(res.job);
         if (res.state) {
@@ -294,6 +333,11 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         }
         pollTimerRef.current = window.setTimeout(poll, 1600);
       } catch {
+        if (controller.signal.aborted) return;
+        if (++failures >= 4) {
+          setError("Connection interrupted. Close and reopen Business Discovery to check the saved job before retrying.");
+          return;
+        }
         setError("Unable to retrieve live analysis status. Retrying connection…");
         pollTimerRef.current = window.setTimeout(poll, 2600);
       }
@@ -301,6 +345,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
     pollTimerRef.current = window.setTimeout(poll, 1200);
     return () => {
+      controller.abort();
       if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
     };
   }, [isOpen, mode, activeJob?.id, activeJob?.status, onStateUpdated]);
@@ -334,7 +379,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
   const handleStartDiscovery = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current) return;
     setError(null);
 
     if (websiteUrl.trim() && !websiteValidation?.valid) {
@@ -350,7 +395,12 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       return;
     }
 
+    submittingRef.current = true;
+    const attempt = { startedAt: Date.now(), previousJobId: state?.lastJobId || activeJob?.id || discoveryData?.latestJob?.id || null, knownJobId: null as string | null };
+    submissionRef.current = attempt;
     setSubmitting(true);
+    setActiveJob(null);
+    setMode("progress");
     try {
       const manualPosts = manualSocialPostsRaw
         .split(/\n{2,}|---+/)
@@ -368,6 +418,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         forceRescan: Boolean(state?.lastSuccessfulAnalysisAt)
       });
 
+      attempt.knownJobId = res.job.id;
       setActiveJob(res.job);
       setState(res.state);
       onStateUpdated(res.state);
@@ -382,8 +433,24 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         setMode("progress");
       }
     } catch (err: any) {
+      // A transport failure does not prove the server-side analysis failed.
+      try {
+        const recovered = await fetchBusinessDiscoveryState();
+        const job = recoverDiscoveryJob(recovered, attempt.knownJobId, attempt.previousJobId, attempt.startedAt);
+        if (job) {
+          setActiveJob(job);
+          setState(recovered.state);
+          onStateUpdated(recovered.state);
+          if (isRunningDiscoveryJob(job)) setMode("progress");
+          else if (["ready_for_review", "partially_completed", "completed"].includes(job.status)) { setError(null); setMode("review"); }
+          else { setError(job.errorMessage || "Analysis stopped. Please retry."); setMode("input"); }
+          return;
+        }
+      } catch { /* Keep the original request error visible. */ }
       setError(err?.message || "Could not start AI Business Discovery.");
+      setMode("input");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -499,7 +566,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
               {mode === "review"
                 ? "Verify, edit, or approve what we discovered before saving it to your shared Intelligence Hub. Manually entered information is never silently overwritten."
                 : mode === "progress"
-                  ? "This runs asynchronously in the background. You can watch live progress or continue working in your workspace."
+                  ? "Analysis is running on the server. Progress is confirmed as the server reports it."
                   : "Enter your website once, share a social media profile, or both. Every ContentPaysUs application starts understanding your business and voice."}
             </p>
           </div>
@@ -1466,8 +1533,8 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
           {mode === "progress" && (
             <>
-              <span className="text-xs text-slate-500 dark:text-zinc-400">
-                Analysis continues safely even if you close this dialog.
+              <span role="status" className="text-xs text-slate-500 dark:text-zinc-400">
+                {submitting ? "Waiting for the server to confirm analysis. " : ""}Keep this connection open during analysis. If interrupted, reopen Business Discovery to check its saved status.
               </span>
               <button
                 type="button"

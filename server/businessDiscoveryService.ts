@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ThinkingLevel } from "@google/genai";
+import { runBoundedDiscoveryStage } from "./discoveryDeadline";
+import { validateDiscoverySynthesis } from "./discoverySynthesisValidation";
 import {
   BUSINESS_DISCOVERY_SCHEMA_VERSION,
   createEmptyDiscoveryState,
@@ -389,6 +391,7 @@ function extractJsonObject(rawText: string): Record<string, any> | null {
 export type AiSynthesizerFn = (params: {
   websiteCrawl: WebsiteCrawlResult | null;
   socialSnapshot: RetrievedSocialSnapshot | null;
+  signal?: AbortSignal;
 }) => Promise<Record<string, any> | null>;
 
 /**
@@ -398,8 +401,8 @@ export type AiSynthesizerFn = (params: {
 async function defaultAiSynthesizer(params: {
   websiteCrawl: WebsiteCrawlResult | null;
   socialSnapshot: RetrievedSocialSnapshot | null;
+  signal?: AbortSignal;
 }): Promise<Record<string, any> | null> {
-  const ai = getAI();
   const websitePayload = params.websiteCrawl ? buildCompactWebsitePromptPayload(params.websiteCrawl) : "";
   const socialPayload = params.socialSnapshot ? buildCompactSocialPromptPayload(params.socialSnapshot) : "";
 
@@ -539,12 +542,14 @@ ${socialPayload ? `=== SOCIAL_SOURCE ===\n${socialPayload}\n` : ""}
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await ai.models.generateContent({
+      if (params.signal?.aborted) return null;
+      const response = await getAI().models.generateContent({
         model: DISCOVERY_MODEL,
         contents: prompt,
         config: {
           systemInstruction,
           responseMimeType: "application/json",
+          abortSignal: params.signal,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
         }
       });
@@ -552,6 +557,7 @@ ${socialPayload ? `=== SOCIAL_SOURCE ===\n${socialPayload}\n` : ""}
       if (parsed) return parsed;
     } catch (err) {
       lastErr = err;
+      if (params.signal?.aborted) return null;
       if (attempt === 0) {
         await new Promise((r) => setTimeout(r, 600));
       }
@@ -1127,7 +1133,7 @@ export async function startBusinessDiscoveryJob(
   state: BusinessDiscoveryState;
 }> {
   const businessId = input.businessId || DEFAULT_BUSINESS_ID;
-  const state = await loadBusinessDiscoveryState(db, input.userId, businessId);
+  let state = await loadBusinessDiscoveryState(db, input.userId, businessId);
 
   const hasWebsiteInput = Boolean(cleanStr(input.websiteUrl, 500));
   const hasSocialUrlInput = Boolean(cleanStr(input.socialProfileUrl, 500));
@@ -1187,24 +1193,21 @@ export async function startBusinessDiscoveryJob(
         s: normalizedSocialUrl,
         p: resolvedSocialPlatform,
         t: useConnectedThreads,
-        m: hasManualSocial
+        m: hasManualSocial ? createHash("sha256").update(JSON.stringify([cleanStr(input.manualSocialBio, 1200), (input.manualSocialPosts || []).map(p => cleanStr(p, 1200))])).digest("hex") : ""
       })
     )
     .digest("hex")
     .slice(0, 24);
 
-  if (state.activeJobId && !input.forceRescan) {
-    const existingActive = await getDiscoveryJob(db, input.userId, state.activeJobId).catch(() => null);
-    if (
-      existingActive &&
-      existingActive.idempotencyKey === idempotencyKey &&
-      ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(
-        existingActive.status
-      )
-    ) {
-      return { job: existingActive, deduplicated: true, state };
+  if (state.activeJobId) {
+    const existingActive = await getDiscoveryJob(db, input.userId, state.activeJobId);
+    if (existingActive && RUNNING_DISCOVERY_STATUSES.has(existingActive.status)) {
+      if (existingActive.idempotencyKey === idempotencyKey) return { job: existingActive, deduplicated: true, state };
+      throw new DiscoveryValidationError("Another business analysis is already running. Review its result or cancel it before starting a different scan.");
     }
+    state = await loadBusinessDiscoveryState(db, input.userId, businessId);
   }
+  const expectedStateVersion = state.updatedAt;
 
   // Rate limit & monthly rescan guard
   const allowance = await checkDiscoveryAllowance(db, input.userId, state);
@@ -1266,7 +1269,35 @@ export async function startBusinessDiscoveryJob(
     state.socialSource.status = "analyzing";
   }
 
-  await Promise.all([persistDiscoveryJob(db, job), persistDiscoveryState(db, state)]);
+  if (db && typeof db.runTransaction === "function") {
+    const profileRef = db.collection(DISCOVERY_PROFILES_COLLECTION).doc(state.id);
+    const jobRef = db.collection(DISCOVERY_JOBS_COLLECTION).doc(job.id);
+    const competing = await db.runTransaction(async (tx: any) => {
+      const snap = await tx.get(profileRef);
+      const current = snap.exists ? snap.data() as BusinessDiscoveryState : null;
+      if (current && current.userId !== input.userId) throw new DiscoveryAccessError();
+      if (current?.activeJobId) {
+        const activeSnap = await tx.get(db.collection(DISCOVERY_JOBS_COLLECTION).doc(current.activeJobId));
+        const active = activeSnap.exists ? activeSnap.data() as DiscoveryJobRecord : null;
+        if (active && RUNNING_DISCOVERY_STATUSES.has(active.status)) {
+          if (active.userId !== input.userId || active.businessId !== businessId) throw new DiscoveryAccessError();
+          if (active.idempotencyKey === idempotencyKey) return { job: active, deduplicated: true, state: current };
+          throw new DiscoveryValidationError("Another business analysis is already running. Please review or cancel it first.");
+        }
+      }
+      if (current && current.updatedAt !== expectedStateVersion) {
+        throw new DiscoveryValidationError("Business analysis state changed. Refresh its status before retrying.");
+      }
+      state.updatedAt = now;
+      tx.set(jobRef, stripUndefinedDeep(job), { merge: false });
+      tx.set(profileRef, stripUndefinedDeep(state), { merge: false });
+      return null;
+    });
+    if (competing) return competing;
+    inMemoryJobs.set(job.id, { ...job });
+  } else {
+    await Promise.all([persistDiscoveryJob(db, job), persistDiscoveryState(db, state)]);
+  }
 
   // Fire analytics asynchronously
   if (hasWebsiteInput) {
@@ -1310,6 +1341,11 @@ export async function cancelBusinessDiscoveryJob(
   const job = await getDiscoveryJob(db, userId, jobId);
   if (!job) return null;
 
+  // Once persistence begins, do not release the job lock underneath the writer.
+  if (job.status === "saving_intelligence") {
+    throw new DiscoveryValidationError("Analysis is saving intelligence and cannot be cancelled at this stage.");
+  }
+
   const controller = activeAbortControllers.get(jobId);
   if (controller) {
     controller.abort();
@@ -1326,7 +1362,8 @@ export async function cancelBusinessDiscoveryJob(
     await persistDiscoveryJob(db, job);
 
     const state = await loadBusinessDiscoveryState(db, userId, job.businessId);
-    if (state.activeJobId === jobId) state.activeJobId = null;
+    if (state.activeJobId !== jobId) return job;
+    state.activeJobId = null;
     if (state.websiteSource.status === "analyzing") state.websiteSource.status = "not_configured";
     if (state.socialSource.status === "analyzing") state.socialSource.status = "not_configured";
     if (state.onboardingStatus === "in_progress") state.onboardingStatus = "not_started";
@@ -1498,15 +1535,33 @@ async function executeDiscoveryJobPipeline(
       hasUsableWebsite ||
       Boolean(socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0));
 
-    const aiRaw = shouldRunAi
-      ? await synthesizer({
-          websiteCrawl: hasUsableWebsite ? websiteCrawl : null,
-          socialSnapshot:
-            socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0)
-              ? socialSnapshot
-              : null
-        })
-      : null;
+    let aiRaw: Record<string, any> | null = null;
+    let synthesisIncomplete = false;
+    if (shouldRunAi) {
+      try {
+        aiRaw = await runBoundedDiscoveryStage(
+          stageSignal => synthesizer({
+            websiteCrawl: hasUsableWebsite ? websiteCrawl : null,
+            socialSnapshot:
+              socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0)
+                ? socialSnapshot
+                : null,
+            signal: stageSignal
+          }),
+          signal,
+          35_000
+        );
+      } catch (err) {
+        checkCancelled();
+        console.warn("[BUSINESS_DISCOVERY] AI synthesis did not complete:", err);
+      }
+      const validated = validateDiscoverySynthesis(aiRaw, hasUsableWebsite, Boolean(socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0)));
+      aiRaw = validated.data;
+      if (validated.incomplete) {
+        synthesisIncomplete = true;
+        job.warnings.push("AI analysis did not complete. Available source information was extracted; audience and voice recommendations may be incomplete.");
+      }
+    }
 
     checkCancelled();
 
@@ -1521,6 +1576,17 @@ async function executeDiscoveryJobPipeline(
     const socialFieldCount = socialIntelligence ? countNonEmptyFields(socialIntelligence) : 0;
     const totalFieldsDiscovered = websiteFieldCount + socialFieldCount;
     job.fieldsDiscovered = totalFieldsDiscovered;
+
+    // Verify this execution still owns the durable job before starting persistence.
+    const liveJob = await getDiscoveryJob(db, job.userId, job.id);
+    if (!liveJob || !RUNNING_DISCOVERY_STATUSES.has(liveJob.status)) {
+      throw new WebsiteAccessError("Analysis was cancelled.", "CANCELLED");
+    }
+    const liveState = await loadBusinessDiscoveryState(db, job.userId, job.businessId);
+    if (liveState.activeJobId !== job.id) {
+      throw new WebsiteAccessError("Analysis no longer owns the active job.", "CANCELLED");
+    }
+    checkCancelled();
 
     // Stage 4: Saving intelligence & merging safely into Business Profile + Shared Intelligence
     advanceJobStage(job, "saving_intelligence", "Saving intelligence to your Creator Context Hub");
@@ -1618,7 +1684,7 @@ async function executeDiscoveryJobPipeline(
       };
     }
 
-    state.activeJobId = null;
+    // Retain the active job lock until shared intelligence synchronization settles.
     state.lastJobId = job.id;
     state.lastSuccessfulAnalysisAt = completedAt;
     state.onboardingStatus = "ready_for_review";
@@ -1663,7 +1729,7 @@ async function executeDiscoveryJobPipeline(
       });
     }
 
-    const isPartial = sharedSyncFailed ||
+    const isPartial = synthesisIncomplete || sharedSyncFailed ||
       job.websiteStatus === "partial" ||
       job.websiteStatus === "failed" ||
       job.socialStatus === "partial" ||
@@ -1673,7 +1739,25 @@ async function executeDiscoveryJobPipeline(
     job.status = isPartial ? "partially_completed" : "ready_for_review";
     job.completedAt = completedAt;
     job.warnings = Array.from(new Set(job.warnings)).slice(0, 8);
-    await persistDiscoveryJob(db, job);
+    if (db && typeof db.runTransaction === "function") {
+      const profileRef = db.collection(DISCOVERY_PROFILES_COLLECTION).doc(state.id);
+      const jobRef = db.collection(DISCOVERY_JOBS_COLLECTION).doc(job.id);
+      await db.runTransaction(async (tx: any) => {
+        const current = (await tx.get(profileRef)).data() as BusinessDiscoveryState | undefined;
+        if (!current || current.userId !== job.userId || current.activeJobId !== job.id) {
+          throw new DiscoveryValidationError("Analysis lost its active job ownership before finalization.");
+        }
+        const updatedAt = new Date().toISOString();
+        job.updatedAt = updatedAt;
+        tx.set(jobRef, stripUndefinedDeep(job), { merge: false });
+        tx.set(profileRef, { activeJobId: null, updatedAt }, { merge: true });
+      });
+      inMemoryJobs.set(job.id, { ...job });
+    } else {
+      state.activeJobId = null;
+      await persistDiscoveryState(db, state);
+      await persistDiscoveryJob(db, job);
+    }
 
     await recordDiscoveryAnalyticsEvent(
       db,
@@ -1698,6 +1782,7 @@ async function executeDiscoveryJobPipeline(
     await persistDiscoveryJob(db, job);
 
     const state = await loadBusinessDiscoveryState(db, job.userId, job.businessId);
+    if (state.activeJobId !== job.id) return;
     state.activeJobId = null;
     if (state.websiteSource.status === "analyzing") state.websiteSource.status = "failed";
     if (state.socialSource.status === "analyzing") state.socialSource.status = "failed";
