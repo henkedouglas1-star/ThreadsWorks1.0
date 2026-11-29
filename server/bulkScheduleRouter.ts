@@ -92,9 +92,9 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const now = new Date();
         for (let i=0;i<slots.length;i++) {
           const slot = slots[i], data = drafts.get(slot.id)?.data(), key = day(slot.date);
-          if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken)) : (!data || data.userId !== uid || data.status !== "Draft" || (data.stage && data.stage !== "Draft") || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
+          if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken || data.cancelRequested || data.isCanceled || data.isCancelled)) : (!data || data.userId !== uid || data.status !== "Draft" || (data.stage && data.stage !== "Draft") || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
           const parts = edit ? edit.threadParts : Array.isArray(data?.threadParts) && data.threadParts.length ? data.threadParts : [data?.singlePost];
-          if (parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
+          if (parts.length > 15 || parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
           if (occupied.has(slot.minute) || (!pro && (counts.get(key)||0)>=5)) throw new ScheduleConflict("Calendar availability or plan limit changed. Preview again.");
           occupied.add(slot.minute); counts.set(key,(counts.get(key)||0)+1);
         }
