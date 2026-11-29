@@ -90,6 +90,17 @@ export interface KnowledgeUnit {
   confidence: "high" | "medium" | "low";
 }
 
+/** Owner-scoped reusable knowledge; sharing requires explicit approval. */
+export interface SavedKnowledgeUnit extends KnowledgeUnit {
+  ownerId: string;
+  businessId: string;
+  sourceProjectId: string;
+  sourceUnitId: string;
+  approvalStatus: "pending" | "approved";
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BlueprintSection {
   id: string;
   index: number;
