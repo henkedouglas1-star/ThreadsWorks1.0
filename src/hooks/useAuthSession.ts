@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { UserProfile } from "../types";
+import { isStandaloneWebApp } from "../lib/standaloneAuth";
 import {
   AUTH_SIGNOUT_EVENT,
   AuthSessionState,
@@ -29,7 +30,7 @@ export interface AuthSessionAdapter {
   ensureProfile?: (user: AuthUserLike) => Promise<void>;
   fetchProfile?: (uid: string, email: string) => Promise<UserProfile | null>;
   attributeReferral?: (refCode: string) => Promise<void>;
-  /** Optional fallback timeout (ms) used ONLY when waitForAuthStateReady is not provided */
+  /** Optional fallback timeout (ms) for legacy adapters and installed standalone web apps */
   initTimeoutMs?: number;
   /** Window (ms) protecting a fresh interactive sign-in from a stale startup null callback */
   recentSignInGraceMs?: number;
@@ -418,11 +419,12 @@ export function useAuthSession(adapter: AuthSessionAdapter): UseAuthSessionResul
         });
     }
 
-    // Legacy safety timer ONLY when adapter does NOT expose authStateReady() (e.g. unit mocks)
+    // Installed web apps may never settle Firebase startup. Only release the UI;
+    // the real auth observer remains authoritative and protected APIs still require a token.
     const fallbackTimer =
-      !hasAuthStateReady && initTimeoutMs > 0
+      (!hasAuthStateReady || isStandaloneWebApp()) && initTimeoutMs > 0
         ? setTimeout(() => {
-            if (!isMounted) return;
+            if (!isMounted || authStateReadySettledRef.current || !isAuthStatusInitializing(sessionStatusRef.current)) return;
             const liveUser = adapterRef.current.getCurrentUser();
             dispatch({ type: "INIT_TIMEOUT", liveCurrentUser: liveUser });
             if (liveUser && liveUser.uid) {
@@ -434,7 +436,7 @@ export function useAuthSession(adapter: AuthSessionAdapter): UseAuthSessionResul
     const unsubscribe = adapterRef.current.subscribeAuthState(
       (firebaseUser) => {
         if (!isMounted) return;
-        if (fallbackTimer) clearTimeout(fallbackTimer);
+        if (fallbackTimer && (firebaseUser?.uid || !hasAuthStateReady || authStateReadySettledRef.current)) clearTimeout(fallbackTimer);
 
         const liveBeforeHandle = adapterRef.current.getCurrentUser();
         const recentSnapshot = recentSignInRef.current;
