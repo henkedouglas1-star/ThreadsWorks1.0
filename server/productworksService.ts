@@ -2174,7 +2174,15 @@ export async function executeProductGenerationJob(
         });
         if (await abortIfCancelled()) return job;
 
-        const units = await extractKnowledgeUnits(project, sharedCtx.promptContext, aiProvider, onTelemetry);
+        const reusable = project.useSharedIntelligence
+          ? (await listSavedKnowledge(db, job.ownerId))
+              .filter(unit => unit.ownerId === job.ownerId && unit.businessId === project.businessId && unit.approvalStatus === "approved")
+              .slice(0, 14)
+          : [];
+        const knowledgeContext = reusable.length
+          ? sharedCtx.promptContext + "\n" + wrapUntrustedUserSource("approved_reusable_knowledge", JSON.stringify(reusable.map(({ content, provenance, confidence }) => ({ content, provenance, confidence }))))
+          : sharedCtx.promptContext;
+        const units = await extractKnowledgeUnits(project, knowledgeContext, aiProvider, onTelemetry);
         if (await abortIfCancelled()) return job;
 
         product = {
