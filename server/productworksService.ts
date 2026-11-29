@@ -68,6 +68,12 @@ export const PRODUCTWORKS_COLLECTIONS = {
 } as const;
 
 export const FREE_GENERATION_LIMIT = 1;
+export function monthlyProductUsage(data: Record<string, any>, now = new Date()): number {
+  const month = now.toISOString().slice(0, 7);
+  if (data.generationMonth === month) return Math.max(0, Number(data.monthlyCompletedCount) || 0);
+  if (!data.generationMonth && typeof data.lastGeneratedAt === "string" && data.lastGeneratedAt.slice(0, 7) === month) return 1;
+  return 0;
+}
 export const PRODUCTWORKS_LEASE_MS = 90 * 1000;
 export const PRODUCTWORKS_STALE_JOB_MS = PRODUCTWORKS_LEASE_MS;
 export const MAX_SECTION_ATTEMPTS = 2;
@@ -499,7 +505,7 @@ export async function getProductWorksEntitlementStatus(
     universal.accessibleAppIds.includes("productworks");
 
   const usageData: Record<string, any> = (usageSnap.exists ? (usageSnap.data() as Record<string, any>) : {}) || {};
-  const usedCount = typeof usageData.completedCount === "number" ? usageData.completedCount : 0;
+  const usedCount = monthlyProductUsage(usageData);
   const activePending = usageData.activeReservation as { jobId: string; expiresAt: number } | undefined;
   const activeJobId =
     activePending && activePending.expiresAt > Date.now() ? activePending.jobId : null;
@@ -529,7 +535,7 @@ export async function getProductWorksEntitlementStatus(
     activeJobId,
     reason: canGenerate
       ? undefined
-      : "Your complimentary ProductWorks introductory generation has been used. Existing products remain fully accessible for editing and export; upgrade to Pro or ContentPaysBundle for unlimited generations."
+      : "Your free ProductWorks generation for this month has been used. Existing products remain fully accessible for editing and export; upgrade to Pro or ContentPaysBundle for unlimited generations."
   };
 }
 
@@ -555,10 +561,10 @@ async function reserveGenerationEntitlement(
           reason: "A ProductWorks generation job is already running for your account. Wait for it to finish or cancel it first."
         };
       }
-      if (!isPaid && completedCount >= FREE_GENERATION_LIMIT) {
+      if (!isPaid && monthlyProductUsage(data, new Date(now)) >= FREE_GENERATION_LIMIT) {
         return {
           allowed: false,
-          reason: "Your complimentary ProductWorks introductory generation has been used. You can continue editing and exporting existing products anytime."
+          reason: "Your free ProductWorks generation for this month has been used. You can continue editing and exporting existing products anytime."
         };
       }
 
@@ -584,10 +590,10 @@ async function reserveGenerationEntitlement(
   if (pending && pending.expiresAt > now && pending.jobId !== jobId) {
     return { allowed: false, reason: "A ProductWorks generation job is already running for your account." };
   }
-  if (!isPaid && completedCount >= FREE_GENERATION_LIMIT) {
+  if (!isPaid && monthlyProductUsage(data, new Date(now)) >= FREE_GENERATION_LIMIT) {
     return {
       allowed: false,
-      reason: "Your complimentary ProductWorks introductory generation has been used. Existing products remain accessible for editing and export."
+      reason: "Your free ProductWorks generation for this month has been used. Existing products remain accessible for editing and export."
     };
   }
   await usageRef.set(
@@ -620,6 +626,8 @@ async function finalizeGenerationEntitlement(
     return {
       userId,
       completedCount: shouldIncrement ? completedCount + 1 : completedCount,
+      generationMonth: nowIso.slice(0, 7),
+      monthlyCompletedCount: monthlyProductUsage(data, new Date(nowIso)) + (shouldIncrement ? 1 : 0),
       chargedJobIds: shouldIncrement ? [...chargedJobIds.slice(-49), jobId] : chargedJobIds,
       activeReservation:
         data.activeReservation?.jobId === jobId ? null : data.activeReservation ?? null,
