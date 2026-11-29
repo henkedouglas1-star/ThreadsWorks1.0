@@ -665,11 +665,21 @@ async function resolveProductSharedContext(
       raw: si,
       summary: {
         usedSharedIntelligence: lines.length > 0,
-        businessName: si.businessContext?.businessName,
-        creatorName: si.creatorIdentity?.displayName,
-        targetAudience: si.audienceProfile?.targetAudience,
-        voiceStyle: si.creatorIdentity?.voiceStyle,
-        brandColorsUsed: si.discoveryIntelligence?.brandColors?.slice(0, 3),
+        ...(si.businessContext?.businessName
+          ? { businessName: si.businessContext.businessName }
+          : {}),
+        ...(si.creatorIdentity?.displayName
+          ? { creatorName: si.creatorIdentity.displayName }
+          : {}),
+        ...(si.audienceProfile?.targetAudience
+          ? { targetAudience: si.audienceProfile.targetAudience }
+          : {}),
+        ...(si.creatorIdentity?.voiceStyle
+          ? { voiceStyle: si.creatorIdentity.voiceStyle }
+          : {}),
+        ...(si.discoveryIntelligence?.brandColors?.length
+          ? { brandColorsUsed: si.discoveryIntelligence.brandColors.slice(0, 3) }
+          : {}),
         retrievedAt
       },
       promptContext:
