@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import TopicSniper from "../TopicSniper";
 import {
   AlertCircle,
   Archive,
@@ -8,6 +9,7 @@ import {
   Brain,
   CheckCircle2,
   Compass,
+  Crosshair,
   Edit3,
   ExternalLink,
   FolderKanban,
@@ -87,6 +89,7 @@ interface ContentPaysUsUnifiedWorkspaceProps {
 
 type WorkspaceSubTab =
   | "first-sale"
+  | "topic-sniper"
   | "applications"
   | "projects"
   | "academy"
@@ -479,6 +482,7 @@ export function ContentPaysUsUnifiedWorkspace({
             {[
               { id: "applications", label: "Applications (20)", icon: Layers },
               { id: "first-sale", label: "First Sale Engine", icon: Compass },
+              { id: "topic-sniper", label: "TopicSniper", icon: Crosshair },
               { id: "projects", label: `Projects (${projects.filter((p) => p.status === "active").length})`, icon: FolderKanban },
               { id: "academy", label: "Academy", icon: BookOpen },
               { id: "memory", label: "Memory", icon: Brain },
@@ -591,6 +595,8 @@ export function ContentPaysUsUnifiedWorkspace({
             </div>
           </div>
         )}
+
+      {activeSubTab === "topic-sniper" && <TopicSniper key={user?.uid} />}
 
       {/* TAB: APPLICATIONS (Grid OR Active Launched App) */}
       {activeSubTab === "applications" && (
