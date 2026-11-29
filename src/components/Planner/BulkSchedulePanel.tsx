@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { auth, db } from "../../firebase";
-import { doc, runTransaction, Timestamp } from "firebase/firestore";
-import { type CanonicalContentRecord, isLocalOnlyId, formatLocalDateKey, invalidateCanonicalCache, emitContentUpdatedEvent, upsertLocalCanonicalRecord } from "../../lib/canonicalContent";
+import { doc, runTransaction, Timestamp, collection, query, where, getDocsFromServer } from "firebase/firestore";
+import { type CanonicalContentRecord, isLocalOnlyId, formatLocalDateKey, toIsoStringSafe, invalidateCanonicalCache, emitContentUpdatedEvent, upsertLocalCanonicalRecord } from "../../lib/canonicalContent";
 import { type BulkSlot, planBulkSchedule } from "../../lib/bulkSchedulePlan";
 import { FREE_DAILY_SCHEDULE_LIMIT, isProUser } from "../../utils/contentLimit";
 import type { UserProfile } from "../../types";
@@ -16,7 +16,7 @@ function localStart() {
   return formatLocalDateKey(d) + "T" + String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
 }
 
-export function BulkSchedulePanel({ records, visible, userId, profile, subscriptionStatus }: {
+export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus }: {
   records: CanonicalContentRecord[];
   visible: CanonicalContentRecord[];
   userId: string;
@@ -34,15 +34,20 @@ export function BulkSchedulePanel({ records, visible, userId, profile, subscript
   const lock = useRef(false);
   const chosen = drafts.filter(r=>selected.includes(r.id));
   const dailyLimit = isProUser(profile,subscriptionStatus) ? Infinity : FREE_DAILY_SCHEDULE_LIMIT;
-  function makePlan(ids: string[]) {
-    return planBulkSchedule(ids,new Date(start),Number(interval),records.filter(r=>r.stage==="Scheduled" && r.scheduledFor).map(r=>r.scheduledFor!),dailyLimit);
+  async function freshPlan(ids: string[]) {
+    const snap = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",userId),where("status","==","Scheduled")));
+    const times = snap.docs.map(d=>toIsoStringSafe(d.data().scheduledFor)).filter((t): t is string=>Boolean(t));
+    return planBulkSchedule(ids,new Date(start),Number(interval),times,dailyLimit);
   }
-  function inspect() {
+  async function inspect() {
+    if(lock.current)return;
+    lock.current=true;setBusy(true);
     try {
       if (!chosen.length) throw new Error("Select at least one draft.");
-      setPreview(makePlan(chosen.map(r=>r.id)));
+      setPreview(await freshPlan(chosen.map(r=>r.id)));
       setMessage("");
     } catch(e) { setPreview([]);setMessage(e instanceof Error?e.message:"Unable to preview."); }
+    finally {lock.current=false;setBusy(false);}
   }
   async function commit() {
     if(lock.current || !preview.length)return;
@@ -50,7 +55,7 @@ export function BulkSchedulePanel({ records, visible, userId, profile, subscript
     lock.current=true;setBusy(true);
     let saved=0;const failed:string[]=[];
     try {
-      const fresh = makePlan(chosen.map(r=>r.id));
+      const fresh = await freshPlan(chosen.map(r=>r.id));
       if(JSON.stringify(fresh)!==JSON.stringify(preview))throw new Error("Calendar or selection changed. Preview the schedule again.");
       for(const slot of preview){
         const record=chosen.find(r=>r.id===slot.id);
@@ -59,10 +64,14 @@ export function BulkSchedulePanel({ records, visible, userId, profile, subscript
           const date=new Date(slot.scheduledFor);
           const now=new Date().toISOString();
           const ref=doc(db,"posts",record.id);
+          const current = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",userId),where("status","==","Scheduled")));
+          const occupied=current.docs.map(d=>toIsoStringSafe(d.data().scheduledFor)).filter((t):t is string=>Boolean(t));
+          const checked=planBulkSchedule([record.id],date,Number(interval),occupied,dailyLimit);
+          if(checked[0]?.scheduledFor!==slot.scheduledFor)throw new Error("Slot changed; preview again.");
           await runTransaction(db,async tx=>{
             const snap=await tx.get(ref);
             const data=snap.data();
-            if(!snap.exists() || !data || data.userId!==userId || data.status!=="Draft" || (data.stage && data.stage!=="Draft") || data.scheduledFor || data.isPublished || data.updatedAt!==record.updatedAt)throw new Error("Draft changed. Refresh before scheduling.");
+            if(!snap.exists() || !data || data.userId!==userId || data.status!=="Draft" || (data.stage && data.stage!=="Draft") || data.scheduledFor || data.isPublished || (toIsoStringSafe(data.updatedAt)||toIsoStringSafe(data.createdAt))!==record.updatedAt)throw new Error("Draft changed. Refresh before scheduling.");
             const parts=Array.isArray(data.threadParts)&&data.threadParts.length?data.threadParts:[data.singlePost];
             if(!parts.length || parts.some((part:unknown)=>typeof part!=="string" || !part.trim() || Array.from(part).length>500) || date.getTime()<=Date.now())throw new Error("Invalid content or scheduling time.");
             tx.update(ref,{status:"Scheduled",stage:"Scheduled",scheduledFor:Timestamp.fromDate(date),scheduledAt:Timestamp.now(),plannedDate:formatLocalDateKey(date),isIdea:false,isPublished:false,isCanceled:false,isCancelled:false,canceledAt:null,cancelledAt:null,cancelRequested:false,cancelRequestedAt:null,publishingClaimToken:null,updatedAt:now});
