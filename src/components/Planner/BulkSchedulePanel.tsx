@@ -3,7 +3,7 @@ import { auth, db } from "../../firebase";
 import { collection, query, where, getDocsFromServer } from "firebase/firestore";
 import { type CanonicalContentRecord, isLocalOnlyId, formatLocalDateKey, toIsoStringSafe, invalidateCanonicalCache, emitContentUpdatedEvent, upsertLocalCanonicalRecord } from "../../lib/canonicalContent";
 import { ecosystemFetch } from "../../services/ecosystemClient";
-import { type BulkSlot, planBulkSchedule } from "../../lib/bulkSchedulePlan";
+import { type BulkSlot, planBulkSchedule, planWeeklySchedule } from "../../lib/bulkSchedulePlan";
 import { FREE_DAILY_SCHEDULE_LIMIT, isProUser } from "../../utils/contentLimit";
 import type { UserProfile } from "../../types";
 
@@ -17,17 +17,19 @@ function localStart() {
   return formatLocalDateKey(d) + "T" + String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
 }
 
-export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus }: {
+export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus, weekly = false }: {
   records: CanonicalContentRecord[];
   visible: CanonicalContentRecord[];
   userId: string;
   profile?: UserProfile | null;
   subscriptionStatus?: string;
+  weekly?: boolean;
 }) {
-  const drafts = visible.filter(r => eligible(r,userId));
+  const drafts = visible.filter(r => weekly ? r.userId === userId && r.stage === "Planned" && !r.isIdea && !r.isPublished && !r.scheduledFor && !!r.plannedDate && r.plannedDate >= formatLocalDateKey(new Date()) && r.threadParts.length > 0 && r.threadParts.every(p => p.trim() && Array.from(p).length <= 500) : eligible(r,userId));
   const [open,setOpen] = useState(false);
   const [selected,setSelected] = useState<string[]>([]);
   const [start,setStart] = useState(localStart);
+  const [dailyStart,setDailyStart] = useState("08:00");
   const [interval,setIntervalMinutes] = useState("20");
   const [preview,setPreview] = useState<BulkSlot[]>([]);
   const [busy,setBusy] = useState(false);
@@ -38,7 +40,7 @@ export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus
   async function freshPlan(ids: string[]) {
     const snap = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",userId),where("status","==","Scheduled")));
     const times = snap.docs.map(d=>toIsoStringSafe(d.data().scheduledFor)).filter((t): t is string=>Boolean(t));
-    return planBulkSchedule(ids,new Date(start),Number(interval),times,dailyLimit);
+    return weekly ? planWeeklySchedule(ids.map(id=>({id,dateKey:drafts.find(r=>r.id===id)!.plannedDate!})),dailyStart,Number(interval),times,dailyLimit) : planBulkSchedule(ids,new Date(start),Number(interval),times,dailyLimit);
   }
   async function inspect() {
     if(lock.current)return;
@@ -65,7 +67,7 @@ export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus
         return {...slot,updatedAt:record.updatedAt};
       });
       const result = await ecosystemFetch<{scheduled: BulkSlot[]; updatedAt: string}>("/api/posts/bulk-schedule",{
-        method:"POST",body:{slots,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}
+        method:"POST",body:{slots,weekly,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}
       });
       if(!Array.isArray(result.scheduled) || result.scheduled.length!==slots.length || typeof result.updatedAt!=="string" || !Number.isFinite(Date.parse(result.updatedAt)) || result.scheduled.some((slot,i)=>slot.id!==slots[i].id || slot.scheduledFor!==slots[i].scheduledFor))throw new Error("Scheduling could not be confirmed. Refresh your calendar before retrying.");
       if(auth.currentUser?.uid!==userId)return;
@@ -85,13 +87,14 @@ export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus
     }
     finally{lock.current=false;setBusy(false);}
   }
-  if(!drafts.length&&!open)return null;
+  if(!weekly&&!drafts.length&&!open&&!message)return null;
   return <section className="rounded-2xl border border-border-primary bg-bg-card p-4 space-y-3">
     <button type="button" className={primary+" w-full"} disabled={busy || (!open&&!drafts.length)} onClick={()=>{setOpen(!open);setSelected(drafts.map(r=>r.id));setPreview([]);}}>{open?"Close bulk scheduler":"Schedule All to Calendar ("+drafts.length+")"}</button>
+    {weekly&&!drafts.length&&!open&&<p className="text-xs text-text-secondary">Create and assign finished posts to this week first. Ideas and already scheduled posts are excluded.</p>}
     {open&&<div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={drafts.length>0&&chosen.length===drafts.length} onChange={e=>{setSelected(e.target.checked?drafts.map(r=>r.id):[]);setPreview([]);}}/>Select all visible drafts ({drafts.length})</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={drafts.length>0&&chosen.length===drafts.length} onChange={e=>{setSelected(e.target.checked?drafts.map(r=>r.id):[]);setPreview([]);}}/>Select all {weekly?"planned posts":"visible drafts"} ({drafts.length})</label>
       <div className="max-h-48 overflow-auto space-y-2">{drafts.map(r=><label key={r.id} className="flex items-center gap-2 rounded-lg border border-border-primary p-2 text-sm"><input type="checkbox" disabled={busy} checked={selected.includes(r.id)} onChange={e=>{const checked=e.target.checked;setSelected(old=>checked?[...old,r.id]:old.filter(id=>id!==r.id));setPreview([]);}}/>{r.title}</label>)}</div>
-      <label className="block text-sm">Start date and time (local)<input type="datetime-local" className={button+" block w-full mt-1"} value={start} disabled={busy} onChange={e=>{setStart(e.target.value);setPreview([]);}}/></label>
+      {weekly ? <label className="block text-sm">Daily start time (local)<input type="time" className={button+" block w-full mt-1"} value={dailyStart} disabled={busy} onChange={e=>{setDailyStart(e.target.value);setPreview([]);}}/></label> : <label className="block text-sm">Start date and time (local)<input type="datetime-local" className={button+" block w-full mt-1"} value={start} disabled={busy} onChange={e=>{setStart(e.target.value);setPreview([]);}}/></label>}
       <label className="block text-sm">Minutes between posts<input type="number" min="1" max="1440" className={button+" block w-full mt-1"} value={interval} disabled={busy} onChange={e=>{setIntervalMinutes(e.target.value);setPreview([]);}}/></label>
       <p className="text-xs text-text-secondary">{dailyLimit===Infinity?"Unlimited daily scheduling":"Free plan: up to "+dailyLimit+" posts per day"}. Occupied minutes are skipped.</p>
       <button type="button" className={button+" w-full"} disabled={busy||!chosen.length} onClick={inspect}>Preview schedule ({chosen.length})</button>
