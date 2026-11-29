@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { isStandaloneWebApp } from "../lib/standaloneAuth";
 import { UserProfile } from "../types";
 import {
   AUTH_SIGNOUT_EVENT,
@@ -420,9 +421,9 @@ export function useAuthSession(adapter: AuthSessionAdapter): UseAuthSessionResul
 
     // Legacy safety timer ONLY when adapter does NOT expose authStateReady() (e.g. unit mocks)
     const fallbackTimer =
-      !hasAuthStateReady && initTimeoutMs > 0
+      (!hasAuthStateReady || isStandaloneWebApp()) && initTimeoutMs > 0
         ? setTimeout(() => {
-            if (!isMounted) return;
+            if (!isMounted || authStateReadySettledRef.current || !isAuthStatusInitializing(sessionStatusRef.current)) return;
             const liveUser = adapterRef.current.getCurrentUser();
             dispatch({ type: "INIT_TIMEOUT", liveCurrentUser: liveUser });
             if (liveUser && liveUser.uid) {
@@ -434,7 +435,7 @@ export function useAuthSession(adapter: AuthSessionAdapter): UseAuthSessionResul
     const unsubscribe = adapterRef.current.subscribeAuthState(
       (firebaseUser) => {
         if (!isMounted) return;
-        if (fallbackTimer) clearTimeout(fallbackTimer);
+        if (fallbackTimer && (firebaseUser?.uid || !hasAuthStateReady || authStateReadySettledRef.current)) clearTimeout(fallbackTimer);
 
         const liveBeforeHandle = adapterRef.current.getCurrentUser();
         const recentSnapshot = recentSignInRef.current;
