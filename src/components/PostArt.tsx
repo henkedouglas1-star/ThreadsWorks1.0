@@ -33,11 +33,8 @@ async function request(uid: string, path = "", options: RequestInit = {}) {
   return response;
 }
 async function readJson(response: Response): Promise<unknown> {
-  const type = response.headers.get("content-type") || "";
-  if (response.redirected || /text\/html/i.test(type)) {
-    throw new Error("Artwork API returned a webpage or redirect (HTTP " + response.status + "). The preview or deployment is not reaching the JSON API. Check the album before retrying.");
-  }
-  try { return await response.json(); } catch { throw new Error("Artwork API returned invalid JSON (HTTP " + response.status + "). Check the album before retrying."); }
+  if (response.redirected || /text\/html/i.test(response.headers.get("content-type") || "")) throw new Error("Artwork API returned a webpage or redirect. Check the album before retrying.");
+  try { return await response.json(); } catch { throw new Error("Artwork server returned an unexpected response. Check the album before retrying."); }
 }
 async function listAssets(uid: string): Promise<Asset[]> {
   return parsePostArtList(await readJson(await request(uid)));

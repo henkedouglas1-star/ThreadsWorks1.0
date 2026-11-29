@@ -889,6 +889,22 @@ export const ECOSYSTEM_TOOL_REGISTRY: EcosystemToolDefinition[] = [
   // 5. THREADSWORKS (Flagship App — Direct Launch + Companion Bridge)
   // =========================================================================
   makeAiTool({
+    appId: "topic-sniper",
+    toolId: "topic_sniper_launcher",
+    name: "TopicSniper Search Studio",
+    intent: "Generate personalized Threads search suggestions in the dedicated TopicSniper interface.",
+    mode: "operational",
+    availability: "Available",
+    requiredInputs: [],
+    optionalInputs: [],
+    autoContextDomains: ["identity", "business", "audience"],
+    aiInstructions: "Open the dedicated TopicSniper interface; no live buyer verification.",
+    outputSchema: [],
+    connectedApps: ["threadsworks", "demandworks", "salesworks"],
+    provenanceDefault: "user_provided_fact",
+    acceptanceCriteria: "Uses the dedicated search suggestion workflow without claiming live buyer verification."
+  }),
+  makeAiTool({
     appId: "threadsworks",
     toolId: "threads_studio_launcher",
     name: "ThreadsWorks Flagship Studio",

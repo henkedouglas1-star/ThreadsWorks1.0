@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ArrowRight } from "lucide-react";
 import { db, auth, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
-import { collection, doc, setDoc, addDoc, Timestamp, query, where, getDocs, limit } from "firebase/firestore";
+import { collection, Timestamp, query, where, getDocs, limit } from "firebase/firestore";
 import { UserProfile } from "../types";
-import { canSchedulePostForDate, formatDateKey, isProUser, FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
+import { formatDateKey, isProUser, FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
 import {
   isLocalOnlyId,
   formatLocalDateKey,
@@ -143,6 +143,7 @@ export default function ScheduleModal({
   useEffect(() => {
     if (!isOpen || !scheduledTime) return;
 
+    let active = true;
     const checkCount = async () => {
       const targetDateKey = formatDateKey(scheduledTime);
       let count = 0;
@@ -174,8 +175,8 @@ export default function ScheduleModal({
         // ignore
       }
 
-      // 2. Query Firestore strictly scoped to the target single day (limit 2) only if free user & count is 0
-      if (effectiveUserId && effectiveUserId !== "anonymous" && !isPro && count === 0) {
+      // 2. Query Firestore strictly scoped to the target single day (limit 2) for free users; prefer confirmed cloud count
+      if (effectiveUserId && effectiveUserId !== "anonymous" && !isPro) {
         try {
           const [year, month, day] = targetDateKey.split("-").map(Number);
           if (year && month && day) {
@@ -185,14 +186,15 @@ export default function ScheduleModal({
             const q = query(
               postsRef, 
               where("userId", "==", effectiveUserId),
+              where("status", "==", "Scheduled"),
               where("scheduledFor", ">=", Timestamp.fromDate(dayStart)),
               where("scheduledFor", "<=", Timestamp.fromDate(dayEnd)),
-              limit(2)
+              limit(6)
             );
             const snapshot = await withTimeout(getDocs(q), 2500, false).catch(() => null);
-            if (snapshot && !snapshot.empty) {
+            if (snapshot) {
               const matchingDocs = snapshot.docs.filter((d) => !postId || d.id !== postId);
-              count = Math.max(count, matchingDocs.length);
+              count = matchingDocs.length;
             }
           }
         } catch (err) {
@@ -200,10 +202,11 @@ export default function ScheduleModal({
         }
       }
 
-      setScheduledCountForDate(count);
+      if (active) setScheduledCountForDate(count);
     };
 
     checkCount();
+    return () => { active = false; };
   }, [isOpen, scheduledTime, effectiveUserId, postId, isPro]);
 
   if (!isOpen) return null;
@@ -221,15 +224,7 @@ export default function ScheduleModal({
   const handleSchedulePost = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Free plan scheduling limit check: 5 scheduled posts per day
-    if (!isPro) {
-      const permission = canSchedulePostForDate(effectiveUserId, scheduledTime, profile, subscriptionStatus, postId);
-      if (!permission.allowed) {
-        setErrorMessage(permission.message || `Free plan is limited to ${FREE_DAILY_SCHEDULE_LIMIT} scheduled posts per day. Upgrade to Pro ($7/month) for unlimited scheduling.`);
-        setStatusState("failed");
-        return;
-      }
-    }
+    // The authenticated server transaction is authoritative for plan limits.
 
     // Guard validations
     if (isTitleEmpty) {
@@ -283,7 +278,7 @@ export default function ScheduleModal({
 
       const normalizedTopics = normalizeTopicsList(topic, topics);
       const primaryTopic = normalizedTopics[0] || (topic && !topic.includes("ThreadsWorks") ? topic : "General");
-      const nowIso = new Date().toISOString();
+      let nowIso = new Date().toISOString();
       const scheduledDateKey = formatLocalDateKey(selectedDate);
       const isExistingCloudDoc = Boolean(postId && !isLocalOnlyId(postId));
 
@@ -322,24 +317,23 @@ export default function ScheduleModal({
 
       const sanitizedPayload = sanitizeForFirestore(payload);
 
-      if (isExistingCloudDoc && postId) {
-        const postRef = doc(db, "posts", postId);
-        // Direct setDoc with merge preserves existing createdAt and metadata without extra read
-        await withTimeout(
-          setDoc(postRef, sanitizedPayload, { merge: true }),
-          8000,
-          false
-        );
-      } else {
-        // Create a new post document
-        const collectionRef = collection(db, "posts");
-        const docRef = await withTimeout(
-          addDoc(collectionRef, sanitizedPayload),
-          8000,
-          false
-        );
-        savedDocId = docRef.id;
-      }
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error("Sign in before scheduling.");
+      const response = await fetch("/api/posts/bulk-schedule", {
+        method: "POST",
+        headers: {"Content-Type":"application/json", Authorization: `Bearer ${token}`},
+        body: JSON.stringify({
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          single: {id: isExistingCloudDoc ? postId : undefined, scheduledFor: selectedDate.toISOString(),
+            title: payload.title, threadParts: consolidatedThreadParts, topic: primaryTopic,
+            topics: normalizedTopics, pillarTitle, sourceIdeaId}
+        })
+      });
+      const result = await response.json().catch(() => null);
+      if (!result) throw new Error("Scheduling could not be confirmed. Refresh your calendar before retrying.");
+      if (!response.ok || !result.scheduled?.[0]?.id) throw new Error(result.error || "Scheduling could not be confirmed. Refresh your calendar before retrying.");
+      savedDocId = result.scheduled[0].id;
+      if (typeof result.updatedAt === "string") nowIso = result.updatedAt;
 
       invalidateCanonicalCache(userId);
 
@@ -683,7 +677,7 @@ export default function ScheduleModal({
               <button
                 type="submit"
                 id="schedule-modal-submit-btn"
-                disabled={saving || hasExcessivePartLength || isAnyPartEmpty || isTitleEmpty || isTimeInvalid || (!isPro && isFreeDailyLimitReached)}
+                disabled={saving || hasExcessivePartLength || isAnyPartEmpty || isTitleEmpty || isTimeInvalid}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 px-6 py-3.5 md:px-5 md:py-2.5 text-sm md:text-xs font-bold text-white shadow-lg cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px] md:min-h-0 flex-1 sm:flex-initial"
               >
                 {saving ? (

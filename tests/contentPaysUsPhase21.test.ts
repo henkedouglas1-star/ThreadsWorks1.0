@@ -12,14 +12,14 @@ import {
 import { LEARN_TOPICS } from "../src/data/contentPaysUsLearn";
 
 test("ContentPaysUs Ecosystem Registry & Foundation Hardening Tests", () => {
-  // 1. Exact Approved 20-Application Registry across 3 Permanent Categories
-  assert.strictEqual(CONTENT_PAYS_US_APPS.length, 20);
+  // 1. Exact Approved 21-Application Registry across 3 Permanent Categories
+  assert.strictEqual(CONTENT_PAYS_US_APPS.length, 21);
   assert.deepStrictEqual(
     ECOSYSTEM_CATEGORY_TABS.map((t) => t.id),
     ["Create & Sell", "Connect & Grow", "Automate & Scale"]
   );
   assert.strictEqual(getAppsByCategory("Create & Sell").length, 10);
-  assert.strictEqual(getAppsByCategory("Connect & Grow").length, 6);
+  assert.strictEqual(getAppsByCategory("Connect & Grow").length, 7);
   assert.strictEqual(getAppsByCategory("Automate & Scale").length, 4);
 
   // EmailWorks must NOT exist as a separate app (email tools live inside FunnelWorks & SalesWorks)
@@ -28,7 +28,7 @@ test("ContentPaysUs Ecosystem Registry & Foundation Hardening Tests", () => {
     undefined
   );
 
-  // Academy & First Sale Engine are independent destinations outside the 20 apps
+  // Academy & First Sale Engine are independent destinations outside the 21 apps
   assert.strictEqual(CONTENT_PAYS_US_APPS.find((a) => a.id === "academy"), undefined);
   assert.strictEqual(CONTENT_PAYS_US_APPS.find((a) => a.id === "first-sale-engine"), undefined);
   assert.strictEqual(CONTENT_PAYS_US_ACADEMY.availability, "Available");

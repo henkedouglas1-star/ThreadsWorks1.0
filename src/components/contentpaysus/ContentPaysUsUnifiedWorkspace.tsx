@@ -9,7 +9,6 @@ import {
   Brain,
   CheckCircle2,
   Compass,
-  Crosshair,
   Edit3,
   ExternalLink,
   FolderKanban,
@@ -89,7 +88,6 @@ interface ContentPaysUsUnifiedWorkspaceProps {
 
 type WorkspaceSubTab =
   | "first-sale"
-  | "topic-sniper"
   | "applications"
   | "projects"
   | "academy"
@@ -473,16 +471,15 @@ export function ContentPaysUsUnifiedWorkspace({
               Welcome back, {(profile?.email || user?.email || "Creator").split("@")[0]}
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 max-w-2xl">
-              20 connected creator applications organized into Create &amp; Sell, Connect &amp; Grow, and Automate &amp; Scale—powered by one shared creator identity and memory layer.
+              {CONTENT_PAYS_US_APPS.length} connected creator applications organized into Create &amp; Sell, Connect &amp; Grow, and Automate &amp; Scale—powered by one shared creator identity and memory layer.
             </p>
           </div>
 
           {/* Primary Workspace Sub-Navigation */}
           <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#09090b] p-1">
             {[
-              { id: "applications", label: "Applications (20)", icon: Layers },
+              { id: "applications", label: `Applications (${CONTENT_PAYS_US_APPS.length})`, icon: Layers },
               { id: "first-sale", label: "First Sale Engine", icon: Compass },
-              { id: "topic-sniper", label: "TopicSniper", icon: Crosshair },
               { id: "projects", label: `Projects (${projects.filter((p) => p.status === "active").length})`, icon: FolderKanban },
               { id: "academy", label: "Academy", icon: BookOpen },
               { id: "memory", label: "Memory", icon: Brain },
@@ -596,7 +593,6 @@ export function ContentPaysUsUnifiedWorkspace({
           </div>
         )}
 
-      {activeSubTab === "topic-sniper" && <TopicSniper key={user?.uid} />}
 
       {/* TAB: APPLICATIONS (Grid OR Active Launched App) */}
       {activeSubTab === "applications" && (
@@ -643,6 +639,8 @@ export function ContentPaysUsUnifiedWorkspace({
                   })}
                 </div>
               </div>
+
+              {activeAppObj.id === "topic-sniper" && <TopicSniper key={user?.uid} />}
 
               {activeAppObj.id === "demandworks" && <DemandResearchPanel projects={projects} />}
 
@@ -691,7 +689,7 @@ export function ContentPaysUsUnifiedWorkspace({
                   </p>
                 </div>
                 <span className="font-mono text-xs text-slate-500 dark:text-zinc-400">
-                  20 Total Apps · 3 Permanent Categories
+                  {CONTENT_PAYS_US_APPS.length} Total Apps · 3 Permanent Categories
                 </span>
               </div>
 
@@ -1111,7 +1109,7 @@ export function ContentPaysUsUnifiedWorkspace({
           <div>
             <h2 className="text-lg font-extrabold text-slate-950 dark:text-white">Creator Identity &amp; Plan</h2>
             <p className="text-xs text-slate-600 dark:text-zinc-400">
-              One shared account, subscription entitlement, and voice profile across all 20 ContentPaysUs applications.
+              One shared account, subscription entitlement, and voice profile across all {CONTENT_PAYS_US_APPS.length} ContentPaysUs applications.
             </p>
           </div>
           <div className="space-y-3">
