@@ -1,13 +1,14 @@
-import type { Firestore } from "firebase-admin/firestore";
+import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { resolveMembershipAccess } from "../src/data/membershipCatalog";
 import { MEMBERSHIP_SUBSCRIPTIONS } from "./membershipWebhookService";
 
-export async function readMembershipAccess(db: Firestore, userId: string) {
+export async function readMembershipAccess(db: Firestore, userId: string, transaction?: Transaction) {
   if (!userId || userId.includes("/") || userId === "anonymous") throw new Error("Authentication required.");
   const mode = process.env.MEMBERSHIP_STRIPE_MODE;
   if (mode !== "live" && mode !== "test") return { planIds: [] as string[], appIds: [] as string[] };
   // Query only the authenticated owner's server-written records.
-  const snapshot = await db.collection(MEMBERSHIP_SUBSCRIPTIONS).where("userId", "==", userId).get();
+  const query = db.collection(MEMBERSHIP_SUBSCRIPTIONS).where("userId", "==", userId);
+  const snapshot = transaction ? await transaction.get(query) : await query.get();
   const planIds = [...new Set(snapshot.docs.map(doc => doc.data()).filter(data =>
     data.userId === userId && data.active === true && data.status === "active" &&
     data.livemode === (mode === "live") &&
