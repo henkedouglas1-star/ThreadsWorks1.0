@@ -889,7 +889,19 @@ CRITICAL SAFETY & INTEGRITY RULES:
   if (normalized.length === 0) {
     throw new Error("Knowledge extraction returned zero usable knowledge units.");
   }
-  return normalized;
+  // Bound and deduplicate model output before it enters product generation.
+  const seen = new Set<string>();
+  return normalized.filter(unit => {
+    const key = unit.content.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 14).map((unit, index) => ({
+    ...unit,
+    id: `ku_${index + 1}`,
+    confidence: unit.provenance === "assumption" || unit.provenance === "inferred"
+      ? "low" as const : unit.confidence
+  }));
 }
 
 export async function generateProductBlueprint(
