@@ -1,3 +1,4 @@
+import { GoogleAuth } from "google-auth-library";
 import { randomUUID } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import { ThinkingLevel } from "@google/genai";
@@ -90,6 +91,45 @@ const ACTIVE_JOB_STAGES: ProductJob["status"][] = [
 
 // In-process guard preventing duplicate concurrent execution of the same job on this instance
 const activeWorkerJobs = new Set<string>();
+
+// Cloud Tasks REST API uses runtime Application Default Credentials, never a JSON key.
+export async function dispatchProductWorksTask(job: Pick<ProductJob, "id" | "attempts">, env = process.env, send?: (url: string, body: object) => Promise<unknown>): Promise<boolean> {
+  const project = env.PRODUCTWORKS_TASKS_PROJECT?.trim();
+  const region = env.PRODUCTWORKS_TASKS_REGION?.trim();
+  const queue = env.PRODUCTWORKS_TASKS_QUEUE?.trim();
+  const base = env.PRODUCTWORKS_WORKER_BASE_URL?.trim();
+  const audience = env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE?.trim();
+  const email = (env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL || env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL)?.trim();
+  if (!project || !region || !queue || !base || !audience || !email) return false;
+  const origin = new URL(base);
+  if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) throw new Error("Invalid ProductWorks worker base URL");
+  const parent = `projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(region)}/queues/${encodeURIComponent(queue)}`;
+  const url = `https://cloudtasks.googleapis.com/v2/${parent}/tasks`;
+  const body = { task: {
+    name: `${parent}/tasks/${job.id}-${job.attempts || 1}`,
+    dispatchDeadline: "1800s",
+    httpRequest: { httpMethod: "POST", url: `${origin.origin}/api/productworks/worker/run/${encodeURIComponent(job.id)}`,
+      headers: { "Content-Type": "application/json" }, body: Buffer.from("{}").toString("base64"),
+      oidcToken: { serviceAccountEmail: email, audience } }
+  }};
+  try {
+    if (send) await send(url, body);
+    else {
+      const client = await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] }).getClient();
+      await client.request({ url, method: "POST", data: body, timeout: 10000 });
+    }
+    return true;
+  } catch (err: any) {
+    if (err?.response?.status === 409) return true;
+    throw err;
+  }
+}
+
+async function dispatchOrRecover(job: ProductJob): Promise<boolean> {
+  try { return await dispatchProductWorksTask(job); }
+  catch { console.error("[PRODUCTWORKS] Task dispatch failed; persisted job remains available for recovery"); return true; }
+}
+
 
 const PRODUCTWORKS_MODEL = "gemini-4-hydrogen";
 
@@ -665,11 +705,21 @@ async function resolveProductSharedContext(
       raw: si,
       summary: {
         usedSharedIntelligence: lines.length > 0,
-        businessName: si.businessContext?.businessName,
-        creatorName: si.creatorIdentity?.displayName,
-        targetAudience: si.audienceProfile?.targetAudience,
-        voiceStyle: si.creatorIdentity?.voiceStyle,
-        brandColorsUsed: si.discoveryIntelligence?.brandColors?.slice(0, 3),
+        ...(si.businessContext?.businessName
+          ? { businessName: si.businessContext.businessName }
+          : {}),
+        ...(si.creatorIdentity?.displayName
+          ? { creatorName: si.creatorIdentity.displayName }
+          : {}),
+        ...(si.audienceProfile?.targetAudience
+          ? { targetAudience: si.audienceProfile.targetAudience }
+          : {}),
+        ...(si.creatorIdentity?.voiceStyle
+          ? { voiceStyle: si.creatorIdentity.voiceStyle }
+          : {}),
+        ...(si.discoveryIntelligence?.brandColors?.length
+          ? { brandColorsUsed: si.discoveryIntelligence.brandColors.slice(0, 3) }
+          : {}),
         retrievedAt
       },
       promptContext:
@@ -1714,6 +1764,7 @@ export async function runProductWorksWorkerSweep(
   const claimedIds: string[] = [];
 
   for (const candidate of eligible.slice(0, maxJobs)) {
+    // Await recovery inside the sweep request rather than relying on CPU after response.
     const claim = await claimProductGenerationJob(db, candidate.id, workerId, { nowMs });
     if (!claim.claimed) continue;
     claimedIds.push(candidate.id);
@@ -1726,15 +1777,7 @@ export async function runProductWorksWorkerSweep(
         alreadyClaimed: true
       });
 
-    if (options?.runInline) {
-      await run();
-    } else {
-      setImmediate(() => {
-        run().catch((err) => {
-          console.error(`[PRODUCTWORKS_WORKER] Sweep execution failed for ${candidate.id}:`, err?.message || err);
-        });
-      });
-    }
+    await run();
   }
 
   return {
@@ -1981,7 +2024,9 @@ export async function startProductGenerationJob(
     };
   }
 
-  // Launch durable background execution after persisting job (recoverable by worker sweep on crash)
+  if (await dispatchOrRecover(job)) return { job, project, product, reusedIdempotent: false };
+
+  // Local fallback when Cloud Tasks is not configured.
   setImmediate(() => {
     executeProductGenerationJob(db, jobId, {
       aiProvider: params.aiProvider || defaultAiProvider
@@ -2578,6 +2623,8 @@ export async function retryProductGenerationJob(
       retryFailedOnly: true
     });
   }
+
+  if (await dispatchOrRecover(resetJob)) return resetJob;
 
   setImmediate(() => {
     executeProductGenerationJob(db, jobId, {

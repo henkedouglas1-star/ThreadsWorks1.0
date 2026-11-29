@@ -529,26 +529,13 @@ export function createProductWorksWorkerRouter(
         });
       }
 
-      if (options?.runInline) {
-        const finalJob = await executeProductGenerationJob(db, jobId, {
-          aiProvider: options?.aiProvider,
-          retryFailedOnly: true,
-          alreadyClaimed: true
-        });
-        return res.status(200).json({ success: true, claimed: true, job: finalJob });
-      }
-
-      setImmediate(() => {
-        executeProductGenerationJob(db, jobId, {
-          aiProvider: options?.aiProvider,
-          retryFailedOnly: true,
-          alreadyClaimed: true
-        }).catch((err) => {
-          console.error(`[PRODUCTWORKS_WORKER] Direct run failed for ${jobId}:`, err?.message || err);
-        });
+      // Keep the HTTP request alive so Cloud Tasks does not acknowledge unfinished work.
+      const finalJob = await executeProductGenerationJob(db, jobId, {
+        aiProvider: options?.aiProvider,
+        retryFailedOnly: true,
+        alreadyClaimed: true
       });
-
-      return res.status(202).json({ success: true, claimed: true, job: claim.job });
+      return res.status(200).json({ success: true, claimed: true, job: finalJob });
     } catch (err) {
       return handleRouteError(res, err, "Could not run ProductWorks worker job.");
     }
