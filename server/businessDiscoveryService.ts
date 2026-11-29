@@ -1132,7 +1132,7 @@ export async function startBusinessDiscoveryJob(
   state: BusinessDiscoveryState;
 }> {
   const businessId = input.businessId || DEFAULT_BUSINESS_ID;
-  const state = await loadBusinessDiscoveryState(db, input.userId, businessId);
+  let state = await loadBusinessDiscoveryState(db, input.userId, businessId);
 
   const hasWebsiteInput = Boolean(cleanStr(input.websiteUrl, 500));
   const hasSocialUrlInput = Boolean(cleanStr(input.socialProfileUrl, 500));
@@ -1192,24 +1192,21 @@ export async function startBusinessDiscoveryJob(
         s: normalizedSocialUrl,
         p: resolvedSocialPlatform,
         t: useConnectedThreads,
-        m: hasManualSocial
+        m: hasManualSocial ? createHash("sha256").update(JSON.stringify([cleanStr(input.manualSocialBio, 1200), (input.manualSocialPosts || []).map(p => cleanStr(p, 1200))])).digest("hex") : ""
       })
     )
     .digest("hex")
     .slice(0, 24);
 
-  if (state.activeJobId && !input.forceRescan) {
-    const existingActive = await getDiscoveryJob(db, input.userId, state.activeJobId).catch(() => null);
-    if (
-      existingActive &&
-      existingActive.idempotencyKey === idempotencyKey &&
-      ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(
-        existingActive.status
-      )
-    ) {
-      return { job: existingActive, deduplicated: true, state };
+  if (state.activeJobId) {
+    const existingActive = await getDiscoveryJob(db, input.userId, state.activeJobId);
+    if (existingActive && RUNNING_DISCOVERY_STATUSES.has(existingActive.status)) {
+      if (existingActive.idempotencyKey === idempotencyKey) return { job: existingActive, deduplicated: true, state };
+      throw new DiscoveryValidationError("Another business analysis is already running. Review its result or cancel it before starting a different scan.");
     }
+    state = await loadBusinessDiscoveryState(db, input.userId, businessId);
   }
+  const expectedStateVersion = state.updatedAt;
 
   // Rate limit & monthly rescan guard
   const allowance = await checkDiscoveryAllowance(db, input.userId, state);
@@ -1271,7 +1268,35 @@ export async function startBusinessDiscoveryJob(
     state.socialSource.status = "analyzing";
   }
 
-  await Promise.all([persistDiscoveryJob(db, job), persistDiscoveryState(db, state)]);
+  if (db && typeof db.runTransaction === "function") {
+    const profileRef = db.collection(DISCOVERY_PROFILES_COLLECTION).doc(state.id);
+    const jobRef = db.collection(DISCOVERY_JOBS_COLLECTION).doc(job.id);
+    const competing = await db.runTransaction(async (tx: any) => {
+      const snap = await tx.get(profileRef);
+      const current = snap.exists ? snap.data() as BusinessDiscoveryState : null;
+      if (current && current.userId !== input.userId) throw new DiscoveryAccessError();
+      if (current?.activeJobId) {
+        const activeSnap = await tx.get(db.collection(DISCOVERY_JOBS_COLLECTION).doc(current.activeJobId));
+        const active = activeSnap.exists ? activeSnap.data() as DiscoveryJobRecord : null;
+        if (active && RUNNING_DISCOVERY_STATUSES.has(active.status)) {
+          if (active.userId !== input.userId || active.businessId !== businessId) throw new DiscoveryAccessError();
+          if (active.idempotencyKey === idempotencyKey) return { job: active, deduplicated: true, state: current };
+          throw new DiscoveryValidationError("Another business analysis is already running. Please review or cancel it first.");
+        }
+      }
+      if (current && current.updatedAt !== expectedStateVersion) {
+        throw new DiscoveryValidationError("Business analysis state changed. Refresh its status before retrying.");
+      }
+      state.updatedAt = now;
+      tx.set(jobRef, stripUndefinedDeep(job), { merge: false });
+      tx.set(profileRef, stripUndefinedDeep(state), { merge: false });
+      return null;
+    });
+    if (competing) return competing;
+    inMemoryJobs.set(job.id, { ...job });
+  } else {
+    await Promise.all([persistDiscoveryJob(db, job), persistDiscoveryState(db, state)]);
+  }
 
   // Fire analytics asynchronously
   if (hasWebsiteInput) {
