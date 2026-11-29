@@ -259,6 +259,31 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     void logDiscoveryEventApi("intelligence_reviewed");
   }, [mode, state?.latestExtraction, state?.pendingUpdates]);
 
+  // The start endpoint may remain open while the persisted job is already running.
+  useEffect(() => {
+    if (!isOpen || mode !== "progress" || !submitting || activeJob?.id) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const discover = async () => {
+      try {
+        const response = await fetchBusinessDiscoveryState(undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        const job = response.activeJob;
+        if (job && ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(job.status)) {
+          setActiveJob(job);
+          setState(response.state);
+          return;
+        }
+      } catch { /* The start request remains authoritative for submission errors. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(discover, 2000);
+    };
+    timer = window.setTimeout(discover, 1000);
+    return () => {
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [isOpen, mode, submitting, activeJob?.id]);
+
   // Poll active job cleanly when in progress mode
   useEffect(() => {
     if (!isOpen || mode !== "progress" || !activeJob?.id) return;
@@ -271,9 +296,11 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     ].includes(activeJob.status);
     if (!isRunning) return;
 
+    const controller = new AbortController();
     const poll = async () => {
       try {
-        const res = await pollDiscoveryJobApi(activeJob.id);
+        const res = await pollDiscoveryJobApi(activeJob.id, controller.signal);
+        if (controller.signal.aborted) return;
         setError(null);
         setActiveJob(res.job);
         if (res.state) {
@@ -295,6 +322,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         }
         pollTimerRef.current = window.setTimeout(poll, 1600);
       } catch {
+        if (controller.signal.aborted) return;
         setError("Unable to retrieve live analysis status. Retrying connection…");
         pollTimerRef.current = window.setTimeout(poll, 2600);
       }
@@ -302,6 +330,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
     pollTimerRef.current = window.setTimeout(poll, 1200);
     return () => {
+      controller.abort();
       if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
     };
   }, [isOpen, mode, activeJob?.id, activeJob?.status, onStateUpdated]);
