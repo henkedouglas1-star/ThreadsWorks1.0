@@ -469,7 +469,7 @@ export function ProductWorksStudio({
           {/* Create Form */}
           <form
             onSubmit={handleStartGeneration}
-            className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-6 space-y-4 sm:space-y-5"
+            className="max-w-4xl mx-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-6 space-y-4 sm:space-y-5"
           >
             <div className="space-y-1">
               <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
@@ -501,7 +501,7 @@ export function ProductWorksStudio({
             </div>
 
             <details className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50">
-              <summary className="cursor-pointer list-none px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
+              <summary className="cursor-pointer px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
                 Add optional context
                 <span className="block mt-1 text-sm font-normal text-slate-600 dark:text-zinc-400">
                   Title, audience, outcome, tone, source notes, or guided questions
@@ -661,7 +661,7 @@ export function ProductWorksStudio({
             </details>
 
             <details className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50">
-              <summary className="cursor-pointer list-none px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
+              <summary className="cursor-pointer px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
                 Customize format and design
                 <span className="block mt-1 text-sm font-normal text-slate-600 dark:text-zinc-400">
                   Optional. AI format recommendation and Minimal Editorial theme are selected by default.
