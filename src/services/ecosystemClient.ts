@@ -15,19 +15,21 @@ async function getBearerHeaders(): Promise<Record<string, string>> {
 
 export async function ecosystemFetch<T = any>(
   path: string,
-  options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown } = {}
+  options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<T> {
   const headers = await getBearerHeaders();
   const res = await fetch(path, {
     method: options.method || "GET",
     headers,
+    signal: options.signal,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined
   });
 
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(data?.error || `Request failed (${res.status})`);
   }
+  if (data === null) throw new Error("The server returned an invalid response. Please retry.");
   return data as T;
 }
 
