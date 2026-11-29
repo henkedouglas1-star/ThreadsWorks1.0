@@ -40,3 +40,30 @@ export function planBulkSchedule(ids: string[], start: Date, intervalMinutes: nu
   }
   return result;
 }
+
+/** Allocate within each post's planned local day, never spill into another day. */
+export function planWeeklySchedule(items: {id: string; dateKey: string}[], startTime: string, interval: number, existing: string[], dailyLimit: number, now = Date.now()): BulkSlot[] {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) throw new Error("Choose a valid daily start time.");
+  if (!Number.isInteger(interval) || interval < 1 || interval > 1440) throw new Error("Choose an interval from 1 to 1440 minutes.");
+  if (items.length > 499 || new Set(items.map(i=>i.id)).size !== items.length) throw new Error("Invalid weekly selection.");
+  const results: BulkSlot[] = [];
+  const occupied = [...existing];
+  const groups = new Map<string,string[]>();
+  for (const item of items) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.dateKey)) throw new Error("Invalid planned date.");
+    groups.set(item.dateKey,[...(groups.get(item.dateKey)||[]),item.id]);
+  }
+  const localDay = (d: Date) => [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+  for (const [day, ids] of [...groups.entries()].sort(([a],[b])=>a.localeCompare(b))) {
+    const start = new Date(day+"T"+startTime);
+    if (!Number.isFinite(start.getTime()) || localDay(start)!==day) throw new Error("Invalid planned day.");
+    const step = interval*60000;
+    if (start.getTime()<=now) start.setTime(start.getTime()+(Math.floor((now-start.getTime())/step)+1)*step);
+    if (localDay(start)!==day) throw new Error("No future slots remain on "+day+". Move those posts to another day.");
+    const slots = planBulkSchedule(ids,start,interval,occupied,dailyLimit,now);
+    if (slots.some(s=>localDay(new Date(s.scheduledFor))!==day)) throw new Error("Not enough available slots on "+day+". Move posts or adjust the interval.");
+    results.push(...slots);
+    occupied.push(...slots.map(s=>s.scheduledFor));
+  }
+  return results;
+}
