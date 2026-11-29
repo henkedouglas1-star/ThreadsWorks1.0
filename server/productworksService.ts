@@ -1,5 +1,5 @@
 import { GoogleAuth } from "google-auth-library";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import { ThinkingLevel } from "@google/genai";
 import { callGenerateContentWithRetry, getAI } from "./geminiClient";
@@ -32,6 +32,7 @@ import {
   type ExportFormat,
   type HandoffTargetApp,
   type KnowledgeUnit,
+  type SavedKnowledgeUnit,
   type ProductBlueprint,
   type ProductDocument,
   type ProductExportRecord,
@@ -62,7 +63,8 @@ export const PRODUCTWORKS_COLLECTIONS = {
   JOBS: "productworks_jobs",
   EXPORTS: "productworks_exports",
   USAGE: "productworks_usage",
-  EVENTS: "productworks_events"
+  EVENTS: "productworks_events",
+  KNOWLEDGE: "productworks_knowledge"
 } as const;
 
 export const FREE_GENERATION_LIMIT = 1;
@@ -2653,6 +2655,46 @@ export async function retryProductGenerationJob(
 // ============================================================================
 // Projects, Products, Editing, Versioning, Validation, Exports & Handoffs
 // ============================================================================
+
+export async function saveProductKnowledge(db: Firestore, ownerId: string, productId: string): Promise<SavedKnowledgeUnit[]> {
+  const product = await getProduct(db, ownerId, productId);
+  const project = await getProject(db, ownerId, product.projectId);
+  const records: SavedKnowledgeUnit[] = [];
+  for (const unit of product.knowledgeUnits.slice(0, 14)) {
+    const id = createHash("sha256").update(JSON.stringify([ownerId, project.businessId, unit.content.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()])).digest("hex");
+    const ref = db.collection(PRODUCTWORKS_COLLECTIONS.KNOWLEDGE).doc(id);
+    const record = await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (snap.exists) {
+        const existing = snap.data() as SavedKnowledgeUnit;
+        if (existing.ownerId !== ownerId) throw new ProductWorksAccessError();
+        return existing;
+      }
+      const now = new Date().toISOString();
+      const saved: SavedKnowledgeUnit = { ...unit, id, ownerId, businessId: project.businessId, sourceProjectId: project.id, sourceUnitId: unit.id, approvalStatus: "pending", createdAt: now, updatedAt: now };
+      tx.set(ref, saved);
+      return saved;
+    });
+    records.push(record);
+  }
+  return records;
+}
+
+export async function listSavedKnowledge(db: Firestore, ownerId: string): Promise<SavedKnowledgeUnit[]> {
+  const snap = await db.collection(PRODUCTWORKS_COLLECTIONS.KNOWLEDGE).where("ownerId", "==", ownerId).limit(100).get();
+  return snap.docs.map(doc => doc.data() as SavedKnowledgeUnit);
+}
+
+export async function setKnowledgeApproval(db: Firestore, ownerId: string, id: string, approved: boolean): Promise<void> {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new ProductWorksValidationError("Invalid knowledge identifier.");
+  const ref = db.collection(PRODUCTWORKS_COLLECTIONS.KNOWLEDGE).doc(id);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new ProductWorksNotFoundError("Knowledge not found.");
+    if (snap.data()?.ownerId !== ownerId) throw new ProductWorksAccessError();
+    tx.update(ref, { approvalStatus: approved ? "approved" : "pending", updatedAt: new Date().toISOString() });
+  });
+}
 
 export async function listUserProjects(db: Firestore, ownerId: string): Promise<ProductProject[]> {
   const snap = await db
