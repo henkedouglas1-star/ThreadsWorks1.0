@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ThinkingLevel } from "@google/genai";
 import { runBoundedDiscoveryStage } from "./discoveryDeadline";
+import { validateDiscoverySynthesis } from "./discoverySynthesisValidation";
 import {
   BUSINESS_DISCOVERY_SCHEMA_VERSION,
   createEmptyDiscoveryState,
@@ -1548,7 +1549,9 @@ async function executeDiscoveryJobPipeline(
         checkCancelled();
         console.warn("[BUSINESS_DISCOVERY] AI synthesis did not complete:", err);
       }
-      if (!aiRaw) {
+      const validated = validateDiscoverySynthesis(aiRaw, hasUsableWebsite, Boolean(socialSnapshot && (socialSnapshot.biography || socialSnapshot.posts.length > 0)));
+      aiRaw = validated.data;
+      if (validated.incomplete) {
         synthesisIncomplete = true;
         job.warnings.push("AI analysis did not complete. Available source information was extracted; audience and voice recommendations may be incomplete.");
       }
