@@ -25,7 +25,10 @@ export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus
   subscriptionStatus?: string;
   weekly?: boolean;
 }) {
-  const drafts = visible.filter(r => weekly ? r.userId === userId && r.stage === "Planned" && !r.isIdea && !r.isPublished && !r.scheduledFor && !!r.plannedDate && r.plannedDate >= formatLocalDateKey(new Date()) && r.threadParts.length > 0 && r.threadParts.every(p => p.trim() && Array.from(p).length <= 500) : eligible(r,userId));
+  const today = formatLocalDateKey(new Date());
+  const pastPlanned = weekly ? visible.filter(r => r.userId === userId && r.stage === "Planned" && r.plannedDate && r.plannedDate < today).length : 0;
+  const invalidPlanned = weekly ? visible.filter(r => r.userId === userId && r.stage === "Planned" && !r.isIdea && !r.isPublished && !r.scheduledFor && r.plannedDate && r.plannedDate >= today && (!r.threadParts.length || r.threadParts.length > 15 || r.threadParts.some(p => !p.trim() || Array.from(p).length > 500))).length : 0;
+  const drafts = visible.filter(r => weekly ? r.userId === userId && r.stage === "Planned" && !r.isIdea && !r.isPublished && !r.scheduledFor && !!r.plannedDate && r.plannedDate >= today && r.threadParts.length > 0 && r.threadParts.length <= 15 && r.threadParts.every(p => p.trim() && Array.from(p).length <= 500) : eligible(r,userId));
   const [open,setOpen] = useState(false);
   const [selected,setSelected] = useState<string[]>([]);
   const [start,setStart] = useState(localStart);
@@ -91,6 +94,8 @@ export function BulkSchedulePanel({ visible, userId, profile, subscriptionStatus
   return <section className="rounded-2xl border border-border-primary bg-bg-card p-4 space-y-3">
     <button type="button" className={primary+" w-full"} disabled={busy || (!open&&!drafts.length)} onClick={()=>{setOpen(!open);setSelected(drafts.map(r=>r.id));setPreview([]);}}>{open?"Close bulk scheduler":"Schedule All to Calendar ("+drafts.length+")"}</button>
     {weekly&&!drafts.length&&!open&&<p className="text-xs text-text-secondary">Create and assign finished posts to this week first. Ideas and already scheduled posts are excluded.</p>}
+    {weekly && pastPlanned > 0 && <p role="status" className="text-xs text-text-secondary">{pastPlanned} past-day planned posts excluded. Move them to a future day to schedule.</p>}
+    {weekly && invalidPlanned > 0 && <p role="status" className="text-xs text-text-secondary">{invalidPlanned} planned posts need editing before scheduling (1–15 non-empty parts, each up to 500 characters).</p>}
     {open&&<div className="space-y-3">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={drafts.length>0&&chosen.length===drafts.length} onChange={e=>{setSelected(e.target.checked?drafts.map(r=>r.id):[]);setPreview([]);}}/>Select all {weekly?"planned posts":"visible drafts"} ({drafts.length})</label>
       <div className="max-h-48 overflow-auto space-y-2">{drafts.map(r=><label key={r.id} className="flex items-center gap-2 rounded-lg border border-border-primary p-2 text-sm"><input type="checkbox" disabled={busy} checked={selected.includes(r.id)} onChange={e=>{const checked=e.target.checked;setSelected(old=>checked?[...old,r.id]:old.filter(id=>id!==r.id));setPreview([]);}}/>{r.title}</label>)}</div>
