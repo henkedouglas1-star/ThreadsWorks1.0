@@ -254,7 +254,7 @@ export function ProductWorksEditorWorkspace({
         setSaveState("saved");
       } catch (err: any) {
         setSaveState("error");
-        setErrorMessage(err?.message || "Autosave failed. Use Save Checkpoint to retry.");
+        setErrorMessage(err?.message || "Autosave failed. Use Save version to retry.");
       }
     }, 1100);
   };
@@ -558,7 +558,7 @@ export function ProductWorksEditorWorkspace({
       <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               <button
                 type="button"
                 onClick={onBackToList}
@@ -567,7 +567,7 @@ export function ProductWorksEditorWorkspace({
                 ← My Products
               </button>
               <span className="text-slate-300 dark:text-zinc-700">/</span>
-              <span className="font-mono text-[11px] uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold">
+              <span className="font-mono text-sm uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold">
                 {formatDef.label}
               </span>
               <span className="text-slate-500 dark:text-zinc-400">
@@ -575,7 +575,7 @@ export function ProductWorksEditorWorkspace({
               </span>
               {validation && (
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-sm font-bold ${
                     validation.status === "passed"
                       ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300"
                       : "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300"
@@ -586,16 +586,16 @@ export function ProductWorksEditorWorkspace({
                 </span>
               )}
             </div>
-            <h3 className="text-lg sm:text-xl font-extrabold text-slate-950 dark:text-white truncate">
+            <h3 className="text-xl sm:text-2xl font-semibold text-slate-950 dark:text-white break-words">
               {draftProduct.title}
             </h3>
             {draftProduct.subtitle && (
-              <p className="text-xs text-slate-600 dark:text-zinc-400">{draftProduct.subtitle}</p>
+              <p className="text-sm text-slate-600 dark:text-zinc-400">{draftProduct.subtitle}</p>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <span className="text-xs font-medium text-slate-500 dark:text-zinc-400 px-2">
+            <span className="text-sm font-medium text-slate-500 dark:text-zinc-400 px-2">
               {saveState === "saving"
                 ? "Saving..."
                 : saveState === "dirty"
@@ -607,16 +607,16 @@ export function ProductWorksEditorWorkspace({
             <button
               type="button"
               onClick={handleSaveCheckpointNow}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-xs font-semibold text-slate-800 dark:text-zinc-200 hover:border-indigo-400 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-sm font-semibold text-slate-800 dark:text-zinc-200 hover:border-indigo-400 cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" /> Save Checkpoint
             </button>
             <button
               type="button"
               onClick={() => setActiveTab("export")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5" /> Export Product
+              <Download className="h-3.5 w-3.5" /> Download
             </button>
           </div>
         </div>
@@ -625,14 +625,14 @@ export function ProductWorksEditorWorkspace({
         <div className="flex flex-wrap gap-1.5 border-t border-slate-100 dark:border-zinc-800 pt-3">
           {(
             [
-              { id: "edit", label: "Edit Content", icon: Layers },
-              { id: "design", label: "Design & Preview", icon: Palette },
+              { id: "edit", label: "Edit", icon: Layers },
+              { id: "design", label: "Design", icon: Palette },
               {
                 id: "validate",
                 label: `Validate${validation ? ` (${validation.overallScore})` : ""}`,
                 icon: ShieldCheck
               },
-              { id: "export", label: "Export & Handoff", icon: Download },
+              { id: "export", label: "Export", icon: Download },
               { id: "versions", label: "Versions", icon: History }
             ] as const
           ).map((tab) => {
@@ -643,7 +643,7 @@ export function ProductWorksEditorWorkspace({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
                   active
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "bg-slate-50 dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
@@ -659,13 +659,13 @@ export function ProductWorksEditorWorkspace({
 
       {/* Banners */}
       {statusMessage && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-sm font-semibold">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
       {errorMessage && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-xs font-semibold">
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-sm font-semibold">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{errorMessage}</span>
         </div>
@@ -703,7 +703,7 @@ export function ProductWorksEditorWorkspace({
                   setReviseTargetBlockId(null);
                   setRevisionPreview(null);
                 }}
-                className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-xs font-bold text-slate-900 dark:text-white truncate"
+                className="flex-1 min-w-0 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-sm font-bold text-slate-900 dark:text-white truncate"
               >
                 {draftProduct.sections.map((sec, idx) => (
                   <option key={sec.id} value={sec.id}>
@@ -732,7 +732,7 @@ export function ProductWorksEditorWorkspace({
               <button
                 type="button"
                 onClick={() => setMobileSectionsOpen((prev) => !prev)}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-xs font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-sm font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
               >
                 <List className="h-3.5 w-3.5" />
                 {mobileSectionsOpen ? "Hide Section List" : `Manage Sections (${draftProduct.sections.length})`}
@@ -768,7 +768,7 @@ export function ProductWorksEditorWorkspace({
               } lg:col-span-4 xl:col-span-3 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 space-y-3 h-fit min-w-0`}
             >
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                <h4 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                   Sections ({draftProduct.sections.length})
                 </h4>
                 <div className="flex items-center gap-1">
@@ -815,10 +815,10 @@ export function ProductWorksEditorWorkspace({
                         }}
                         className="text-left flex-1 min-w-0 cursor-pointer"
                       >
-                        <div className="text-[10px] font-mono font-bold uppercase text-indigo-600 dark:text-indigo-400">
+                        <div className="text-sm font-mono font-bold uppercase text-indigo-600 dark:text-indigo-400">
                           Section {idx + 1} · {sec.wordCount}w
                         </div>
-                        <div className="text-xs font-bold text-slate-900 dark:text-white line-clamp-2">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white line-clamp-2">
                           {sec.title}
                         </div>
                       </button>
@@ -855,13 +855,13 @@ export function ProductWorksEditorWorkspace({
                 value={newSectionTitle}
                 onChange={(e) => setNewSectionTitle(e.target.value)}
                 placeholder="New section title..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
               />
               <button
                 type="button"
                 onClick={handleAddSection}
                 disabled={addingSection || !newSectionTitle.trim()}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-xs font-bold text-slate-700 dark:text-zinc-200 hover:border-indigo-400 disabled:opacity-40 cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-sm font-bold text-slate-700 dark:text-zinc-200 hover:border-indigo-400 disabled:opacity-40 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" /> Add Section
               </button>
@@ -875,14 +875,14 @@ export function ProductWorksEditorWorkspace({
                 {/* Section Header Editor */}
                 <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-5 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    <span className="text-sm font-mono font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                       Editing Section {activeSection.index + 1} · {activeSection.blocks.length} blocks · {activeSection.wordCount} words
                     </span>
                     {draftProduct.sections.length > 1 && (
                       <button
                         type="button"
                         onClick={() => handleDeleteSection(activeSection.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-sm font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" /> Delete Section
                       </button>
@@ -895,7 +895,7 @@ export function ProductWorksEditorWorkspace({
                       mutateActiveSection((sec) => ({ ...sec, title: e.target.value }))
                     }
                     aria-label="Section Title"
-                    className="w-full text-lg font-extrabold bg-transparent border-b border-slate-200 dark:border-zinc-800 pb-1.5 text-slate-950 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full text-lg font-semibold bg-transparent border-b border-slate-200 dark:border-zinc-800 pb-1.5 text-slate-950 dark:text-white focus:outline-none focus:border-indigo-500"
                   />
                   <input
                     type="text"
@@ -905,13 +905,13 @@ export function ProductWorksEditorWorkspace({
                     }
                     aria-label="Section Summary"
                     placeholder="Concise summary of what this section delivers..."
-                    className="w-full text-xs text-slate-600 dark:text-zinc-400 bg-transparent focus:outline-none"
+                    className="w-full text-sm text-slate-600 dark:text-zinc-400 bg-transparent focus:outline-none"
                   />
 
                   {/* Contextual AI Revision Bar */}
                   <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-zinc-200">
+                      <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-800 dark:text-zinc-200">
                         <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                         <span>
                           AI Revise{" "}
@@ -922,7 +922,7 @@ export function ProductWorksEditorWorkspace({
                         <button
                           type="button"
                           onClick={() => setReviseTargetBlockId(null)}
-                          className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                          className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                         >
                           Switch to Entire Section
                         </button>
@@ -936,7 +936,7 @@ export function ProductWorksEditorWorkspace({
                           type="button"
                           disabled={revising}
                           onClick={() => handleRunAiRevise(cmd.id, true)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 hover:border-indigo-500 disabled:opacity-45 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:border-indigo-500 disabled:opacity-45 cursor-pointer"
                         >
                           {cmd.label}
                         </button>
@@ -949,13 +949,13 @@ export function ProductWorksEditorWorkspace({
                         value={customReviseInstruction}
                         onChange={(e) => setCustomReviseInstruction(e.target.value)}
                         placeholder="Custom revision instruction (e.g., 'Add a B2B freelance example' or 'Use punchier sentences')..."
-                        className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                        className="flex-1 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                       />
                       <button
                         type="button"
                         disabled={revising || !customReviseInstruction.trim()}
                         onClick={() => handleRunAiRevise("custom", true)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-45 cursor-pointer shrink-0"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-45 cursor-pointer shrink-0"
                       >
                         {revising ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                         Preview Revision
@@ -969,10 +969,10 @@ export function ProductWorksEditorWorkspace({
                   <div className="rounded-2xl border-2 border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 p-4 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
-                        <div className="text-xs font-extrabold text-indigo-900 dark:text-indigo-200">
+                        <div className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
                           AI Revision Preview ({revisionPreview.command.replace("_", " ")})
                         </div>
-                        <p className="text-[11px] text-indigo-800/80 dark:text-indigo-300/80">
+                        <p className="text-sm text-indigo-800/80 dark:text-indigo-300/80">
                           Review proposed blocks before applying. {revisionPreview.preservedLockedCount} locked block(s) are strictly preserved untouched.
                         </p>
                       </div>
@@ -980,14 +980,14 @@ export function ProductWorksEditorWorkspace({
                         <button
                           type="button"
                           onClick={() => setRevisionPreview(null)}
-                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
+                          className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-bold text-slate-700 dark:text-zinc-200 cursor-pointer"
                         >
                           Discard
                         </button>
                         <button
                           type="button"
                           onClick={handleApplyRevisionPreview}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
                         >
                           <Check className="h-3.5 w-3.5" /> Apply & Snapshot
                         </button>
@@ -995,8 +995,8 @@ export function ProductWorksEditorWorkspace({
                     </div>
                     <div className="max-h-72 overflow-y-auto space-y-2 bg-white dark:bg-zinc-950 rounded-xl p-3 border border-indigo-200 dark:border-indigo-900/60">
                       {revisionPreview.proposedBlocks.map((b) => (
-                        <div key={b.id} className="text-xs border-b border-slate-100 dark:border-zinc-800 pb-2 last:border-0">
-                          <div className="font-mono text-[10px] uppercase font-bold text-indigo-600 dark:text-indigo-400">
+                        <div key={b.id} className="text-sm border-b border-slate-100 dark:border-zinc-800 pb-2 last:border-0">
+                          <div className="font-mono text-sm uppercase font-bold text-indigo-600 dark:text-indigo-400">
                             {b.type} {b.locked ? "· LOCKED (UNCHANGED)" : ""} {b.label ? `· ${b.label}` : ""}
                           </div>
                           {b.text && <p className="text-slate-800 dark:text-zinc-200 whitespace-pre-wrap mt-0.5">{b.text}</p>}
@@ -1030,11 +1030,11 @@ export function ProductWorksEditorWorkspace({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                            <span className="font-mono text-sm font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
                               {block.type.replace("_", " ")}
                             </span>
                             {block.locked && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                              <span className="inline-flex items-center gap-1 text-sm font-bold text-amber-700 dark:text-amber-400">
                                 <Lock className="h-3 w-3" /> Locked against AI edits
                               </span>
                             )}
@@ -1047,7 +1047,7 @@ export function ProductWorksEditorWorkspace({
                                 onClick={() =>
                                   setReviseTargetBlockId(isTargeted ? null : block.id)
                                 }
-                                className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                                className={`px-2 py-1 rounded text-sm font-semibold cursor-pointer ${
                                   isTargeted
                                     ? "bg-indigo-600 text-white"
                                     : "text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
@@ -1154,7 +1154,7 @@ export function ProductWorksEditorWorkspace({
                               }))
                             }
                             placeholder="Block label or heading..."
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/70 text-xs font-bold text-slate-800 dark:text-zinc-200"
+                            className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/70 text-sm font-bold text-slate-800 dark:text-zinc-200"
                           />
                         )}
 
@@ -1163,7 +1163,7 @@ export function ProductWorksEditorWorkspace({
                           <div className="space-y-1.5">
                             {(block.items || [""]).map((item, itemIdx) => (
                               <div key={itemIdx} className="flex items-center gap-2">
-                                <span className="text-xs font-mono font-bold text-slate-400 w-5 text-right shrink-0">
+                                <span className="text-sm font-mono font-bold text-slate-400 w-5 text-right shrink-0">
                                   {block.type === "steps" ? `${itemIdx + 1}.` : block.type === "checklist" ? "☐" : "•"}
                                 </span>
                                 <input
@@ -1180,7 +1180,7 @@ export function ProductWorksEditorWorkspace({
                                       })
                                     }))
                                   }
-                                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-zinc-100"
+                                  className="flex-1 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-sm text-slate-900 dark:text-zinc-100"
                                 />
                                 <button
                                   type="button"
@@ -1212,14 +1212,14 @@ export function ProductWorksEditorWorkspace({
                                   )
                                 }))
                               }
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline pl-7 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:underline pl-7 cursor-pointer"
                             >
                               <Plus className="h-3 w-3" /> Add Item
                             </button>
                           </div>
                         ) : block.type === "table" ? (
                           <div className="space-y-2 overflow-x-auto">
-                            <table className="w-full text-xs border-collapse">
+                            <table className="w-full text-sm border-collapse">
                               <thead>
                                 <tr>
                                   {(block.headers || ["Column 1", "Column 2"]).map((h, cIdx) => (
@@ -1291,7 +1291,7 @@ export function ProductWorksEditorWorkspace({
                                   )
                                 }))
                               }
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                              className="inline-flex items-center gap-1 text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                             >
                               <Plus className="h-3 w-3" /> Add Table Row
                             </button>
@@ -1312,14 +1312,14 @@ export function ProductWorksEditorWorkspace({
                             }
                             className={`w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 focus:outline-none focus:border-indigo-500 ${
                               block.type === "heading"
-                                ? "text-sm font-extrabold"
+                                ? "text-sm font-semibold"
                                 : block.type === "prompt"
-                                ? "text-xs font-mono"
+                                ? "text-sm font-mono"
                                 : "text-sm leading-relaxed"
                             }`}
                           />
                         ) : (
-                          <div className="text-center text-[11px] font-mono uppercase tracking-widest text-slate-400 py-1 border-y border-dashed border-slate-200 dark:border-zinc-700">
+                          <div className="text-center text-sm font-mono uppercase tracking-widest text-slate-400 py-1 border-y border-dashed border-slate-200 dark:border-zinc-700">
                             — Page Break —
                           </div>
                         )}
@@ -1330,7 +1330,7 @@ export function ProductWorksEditorWorkspace({
 
                 {/* Add Block Palette */}
                 <div className="rounded-2xl border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-900/40 p-4 space-y-2">
-                  <div className="text-xs font-bold text-slate-700 dark:text-zinc-300">
+                  <div className="text-sm font-bold text-slate-700 dark:text-zinc-300">
                     Insert Content Block
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1344,7 +1344,7 @@ export function ProductWorksEditorWorkspace({
                             blocks: [...sec.blocks, createEmptyBlock(opt.type)]
                           }))
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-semibold text-slate-700 dark:text-zinc-300 hover:border-indigo-400 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:border-indigo-400 cursor-pointer"
                       >
                         <Plus className="h-3 w-3" /> {opt.label}
                       </button>
@@ -1370,16 +1370,16 @@ export function ProductWorksEditorWorkspace({
           {/* Theme Controls */}
           <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4 h-fit">
             <div>
-              <h4 className="text-sm font-extrabold text-slate-950 dark:text-white">
+              <h4 className="text-sm font-semibold text-slate-950 dark:text-white">
                 Visual Theme & Branding
               </h4>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+              <p className="text-sm text-slate-500 dark:text-zinc-400 mt-0.5">
                 Change visual templates, colors, typography, and cover metadata instantly without regenerating your written content.
               </p>
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-700 dark:text-zinc-300">
+              <label className="text-sm font-bold text-slate-700 dark:text-zinc-300">
                 Template Preset
               </label>
               <div className="grid grid-cols-1 gap-2">
@@ -1398,10 +1398,10 @@ export function ProductWorksEditorWorkspace({
                       }`}
                     >
                       <div>
-                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white">
                           {preset.name}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        <div className="text-sm text-slate-500 dark:text-zinc-400">
                           {preset.headingFont} headings · {preset.coverStyle} cover
                         </div>
                       </div>
@@ -1423,7 +1423,7 @@ export function ProductWorksEditorWorkspace({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                <label className="block text-sm font-bold text-slate-600 dark:text-zinc-400 mb-1">
                   Primary Color
                 </label>
                 <input
@@ -1440,7 +1440,7 @@ export function ProductWorksEditorWorkspace({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                <label className="block text-sm font-bold text-slate-600 dark:text-zinc-400 mb-1">
                   Accent Color
                 </label>
                 <input
@@ -1460,18 +1460,18 @@ export function ProductWorksEditorWorkspace({
 
             <div className="space-y-2.5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                <label className="block text-sm font-bold text-slate-600 dark:text-zinc-400 mb-1">
                   Cover Title
                 </label>
                 <input
                   type="text"
                   value={draftProduct.title}
                   onChange={(e) => setDraftProduct((p) => ({ ...p, title: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                <label className="block text-sm font-bold text-slate-600 dark:text-zinc-400 mb-1">
                   Cover Subtitle
                 </label>
                 <input
@@ -1484,11 +1484,11 @@ export function ProductWorksEditorWorkspace({
                       theme: { ...p.theme, subtitle: e.target.value }
                     }))
                   }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-zinc-400 mb-1">
+                <label className="block text-sm font-bold text-slate-600 dark:text-zinc-400 mb-1">
                   Author / Brand Attribution
                 </label>
                 <input
@@ -1501,7 +1501,7 @@ export function ProductWorksEditorWorkspace({
                     }))
                   }
                   placeholder="Your name or business name"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
                 />
               </div>
               <button
@@ -1517,7 +1517,7 @@ export function ProductWorksEditorWorkspace({
                     { title: draftProduct.title, subtitle: draftProduct.subtitle }
                   )
                 }
-                className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
               >
                 Save Design Settings
               </button>
@@ -1538,13 +1538,13 @@ export function ProductWorksEditorWorkspace({
                   style={{ backgroundColor: draftProduct.theme.accentColor }}
                 />
                 <div
-                  className="text-xs font-bold uppercase tracking-widest"
+                  className="text-sm font-bold uppercase tracking-widest"
                   style={{ color: draftProduct.theme.accentColor }}
                 >
                   {formatDef.label}
                 </div>
                 <h1
-                  className={`text-2xl sm:text-3xl font-extrabold leading-tight ${
+                  className={`text-2xl sm:text-3xl font-semibold leading-tight ${
                     draftProduct.theme.headingFont === "serif" ? "font-serif" : ""
                   }`}
                   style={{ color: draftProduct.theme.primaryColor }}
@@ -1555,12 +1555,12 @@ export function ProductWorksEditorWorkspace({
                   <p className="text-sm text-slate-600 leading-relaxed">{draftProduct.subtitle}</p>
                 )}
                 <div
-                  className="p-4 rounded-lg bg-slate-50 border-l-4 space-y-2 text-xs text-slate-700"
+                  className="p-4 rounded-lg bg-slate-50 border-l-4 space-y-2 text-sm text-slate-700"
                   style={{ borderLeftColor: draftProduct.theme.accentColor }}
                 >
                   {draftProduct.targetAudience && (
                     <div>
-                      <span className="font-bold uppercase text-[10px] tracking-wider text-slate-500 block">
+                      <span className="font-bold uppercase text-sm tracking-wider text-slate-500 block">
                         Designed For
                       </span>
                       {draftProduct.targetAudience}
@@ -1568,14 +1568,14 @@ export function ProductWorksEditorWorkspace({
                   )}
                   {draftProduct.promisedOutcome && (
                     <div>
-                      <span className="font-bold uppercase text-[10px] tracking-wider text-slate-500 block">
+                      <span className="font-bold uppercase text-sm tracking-wider text-slate-500 block">
                         Key Outcome
                       </span>
                       {draftProduct.promisedOutcome}
                     </div>
                   )}
                 </div>
-                <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-sm text-slate-500">
                   <span>{draftProduct.theme.authorName || "Your Name / Brand"}</span>
                   <span>
                     v{draftProduct.currentVersion} · {draftProduct.sections.length} Sections
@@ -1593,20 +1593,20 @@ export function ProductWorksEditorWorkspace({
               >
                 <div className="border-b border-slate-200 pb-3">
                   <div
-                    className="text-[10px] font-bold uppercase tracking-widest"
+                    className="text-sm font-bold uppercase tracking-widest"
                     style={{ color: draftProduct.theme.accentColor }}
                   >
                     Section {sec.index + 1}
                   </div>
                   <h2
-                    className={`text-xl font-extrabold mt-1 ${
+                    className={`text-xl font-semibold mt-1 ${
                       draftProduct.theme.headingFont === "serif" ? "font-serif" : ""
                     }`}
                     style={{ color: draftProduct.theme.primaryColor }}
                   >
                     {sec.title}
                   </h2>
-                  {sec.summary && <p className="text-xs italic text-slate-500 mt-1">{sec.summary}</p>}
+                  {sec.summary && <p className="text-sm italic text-slate-500 mt-1">{sec.summary}</p>}
                 </div>
 
                 <div className="space-y-3 text-sm leading-relaxed text-slate-800">
@@ -1632,7 +1632,7 @@ export function ProductWorksEditorWorkspace({
                     if (b.type === "steps" || b.type === "list" || b.type === "checklist") {
                       return (
                         <div key={b.id} className="space-y-1.5">
-                          {b.label && <div className="font-bold text-xs uppercase text-slate-600">{b.label}</div>}
+                          {b.label && <div className="font-bold text-sm uppercase text-slate-600">{b.label}</div>}
                           <ul className="space-y-1.5 pl-1">
                             {(b.items || []).map((item, i) => (
                               <li key={i} className="flex items-start gap-2">
@@ -1652,7 +1652,7 @@ export function ProductWorksEditorWorkspace({
                     if (b.type === "table") {
                       return (
                         <div key={b.id} className="overflow-x-auto">
-                          <table className="w-full text-xs border-collapse border border-slate-200">
+                          <table className="w-full text-sm border-collapse border border-slate-200">
                             <thead>
                               <tr style={{ backgroundColor: draftProduct.theme.primaryColor, color: "#fff" }}>
                                 {(b.headers || []).map((h, i) => (
@@ -1685,10 +1685,10 @@ export function ProductWorksEditorWorkspace({
                           borderLeftColor: b.type === "warning" ? "#d97706" : draftProduct.theme.accentColor
                         }}
                       >
-                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                        <div className="text-sm font-semibold uppercase tracking-wider text-slate-500">
                           {b.label || b.type.replace("_", " ")}
                         </div>
-                        <div className={b.type === "prompt" ? "font-mono text-xs whitespace-pre-wrap" : "text-xs whitespace-pre-wrap"}>
+                        <div className={b.type === "prompt" ? "font-mono text-sm whitespace-pre-wrap" : "text-sm whitespace-pre-wrap"}>
                           {b.text}
                         </div>
                       </div>
@@ -1708,10 +1708,10 @@ export function ProductWorksEditorWorkspace({
         <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
+              <h4 className="text-base font-semibold text-slate-950 dark:text-white">
                 Independent Product Quality Validation
               </h4>
-              <p className="text-xs text-slate-600 dark:text-zinc-400">
+              <p className="text-sm text-slate-600 dark:text-zinc-400">
                 Evaluates accuracy grounding, practical usefulness, completeness, clarity, structure, audience fit, depth, and presentation readiness.
               </p>
             </div>
@@ -1719,7 +1719,7 @@ export function ProductWorksEditorWorkspace({
               type="button"
               disabled={validating}
               onClick={handleValidateNow}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-50 cursor-pointer shrink-0"
             >
               {validating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
               Run Quality Check
@@ -1736,13 +1736,13 @@ export function ProductWorksEditorWorkspace({
                 }`}
               >
                 <div className="space-y-1">
-                  <div className="text-sm font-extrabold text-slate-950 dark:text-white">
+                  <div className="text-sm font-semibold text-slate-950 dark:text-white">
                     Overall Score: {validation.overallScore} / 100 —{" "}
                     {validation.status === "passed" ? "Ready for Review & Export" : "Revision Required"}
                   </div>
-                  <p className="text-xs text-slate-700 dark:text-zinc-300">{validation.summary}</p>
+                  <p className="text-sm text-slate-700 dark:text-zinc-300">{validation.summary}</p>
                 </div>
-                <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                <span className="text-sm font-mono text-slate-500 dark:text-zinc-400">
                   Evaluated {new Date(validation.evaluatedAt).toLocaleTimeString()}
                 </span>
               </div>
@@ -1750,7 +1750,7 @@ export function ProductWorksEditorWorkspace({
               {/* Issues & Blocking Findings */}
               {validation.issues.length > 0 && (
                 <div className="space-y-2">
-                  <h5 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  <h5 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                     Findings ({validation.blockingIssues.length} Blocking · {validation.issues.length} Total)
                   </h5>
                   {validation.issues.map((issue) => (
@@ -1765,13 +1765,13 @@ export function ProductWorksEditorWorkspace({
                       }`}
                     >
                       <div className="space-y-0.5">
-                        <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                          <span className="uppercase text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/80 dark:bg-zinc-900">
+                        <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                          <span className="uppercase text-sm font-mono px-1.5 py-0.5 rounded bg-white/80 dark:bg-zinc-900">
                             {issue.severity}
                           </span>
                           <span>{issue.message}</span>
                         </div>
-                        <p className="text-xs text-slate-600 dark:text-zinc-400">
+                        <p className="text-sm text-slate-600 dark:text-zinc-400">
                           Recommended action: {issue.recommendedAction}
                         </p>
                       </div>
@@ -1782,7 +1782,7 @@ export function ProductWorksEditorWorkspace({
                             setSelectedSectionId(issue.sectionId!);
                             setActiveTab("edit");
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-indigo-600 dark:text-indigo-400 shrink-0 cursor-pointer"
+                          className="px-3 py-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-sm font-bold text-indigo-600 dark:text-indigo-400 shrink-0 cursor-pointer"
                         >
                           Open Section →
                         </button>
@@ -1799,7 +1799,7 @@ export function ProductWorksEditorWorkspace({
                     key={dim.dimension}
                     className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/40 space-y-1.5"
                   >
-                    <div className="flex items-center justify-between text-xs font-bold">
+                    <div className="flex items-center justify-between text-sm font-bold">
                       <span className="text-slate-900 dark:text-white">
                         {dim.label}{" "}
                         <span className="text-slate-400 font-normal">({dim.weight}%)</span>
@@ -1812,17 +1812,17 @@ export function ProductWorksEditorWorkspace({
                         style={{ width: `${Math.min(100, Math.max(0, dim.score))}%` }}
                       />
                     </div>
-                    <p className="text-[11px] text-slate-600 dark:text-zinc-400">{dim.notes}</p>
+                    <p className="text-sm text-slate-600 dark:text-zinc-400">{dim.notes}</p>
                   </div>
                 ))}
               </div>
 
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 border-t border-slate-100 dark:border-zinc-800 pt-3">
+              <p className="text-sm text-slate-500 dark:text-zinc-400 border-t border-slate-100 dark:border-zinc-800 pt-3">
                 {validation.disclaimer}
               </p>
             </>
           ) : (
-            <div className="text-center py-8 text-xs text-slate-500">
+            <div className="text-center py-8 text-sm text-slate-500">
               Click "Run Quality Check" to inspect completeness, grounding, and export readiness.
             </div>
           )}
@@ -1838,23 +1838,23 @@ export function ProductWorksEditorWorkspace({
           <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4 min-w-0">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
-                <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
+                <h4 className="text-base font-semibold text-slate-950 dark:text-white">
                   Verified Immutable Exports
                 </h4>
-                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
+                <p className="text-sm text-slate-600 dark:text-zinc-400 mt-0.5">
                   Every export is pinned to an immutable saved product version and verified with a SHA-256 integrity checksum on every download.
                 </p>
               </div>
               {versionsList.length > 0 && (
                 <div className="shrink-0 space-y-1">
-                  <label className="block text-[10px] font-mono uppercase font-bold text-slate-500 dark:text-zinc-400">
+                  <label className="block text-sm font-mono uppercase font-bold text-slate-500 dark:text-zinc-400">
                     Export Snapshot
                   </label>
                   <select
                     aria-label="Export snapshot version"
                     value={selectedExportVersionId}
                     onChange={(e) => setSelectedExportVersionId(e.target.value)}
-                    className="min-h-[36px] max-w-[230px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-xs font-semibold text-slate-900 dark:text-white"
+                    className="min-h-[36px] max-w-[230px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-sm font-semibold text-slate-900 dark:text-white"
                   >
                     <option value="">Current Draft (auto-pin v{draftProduct.currentVersion})</option>
                     {versionsList.map((ver) => (
@@ -1904,17 +1904,17 @@ export function ProductWorksEditorWorkspace({
                     className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/50 flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
                         <Icon className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                         <span>{item.title}</span>
                       </div>
-                      <p className="text-[11px] text-slate-600 dark:text-zinc-400">{item.desc}</p>
+                      <p className="text-sm text-slate-600 dark:text-zinc-400">{item.desc}</p>
                     </div>
                     <button
                       type="button"
                       disabled={Boolean(exportingFormat)}
                       onClick={() => handleExportDownload(item.format)}
-                      className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                      className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-50 cursor-pointer"
                     >
                       {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                       Download {item.format.toUpperCase()}
@@ -1926,25 +1926,25 @@ export function ProductWorksEditorWorkspace({
 
             {exportsList.length > 0 && (
               <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-2">
-                <h5 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                <h5 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                   Recent Verified Exports (Immutable)
                 </h5>
                 <div className="space-y-1.5">
                   {exportsList.slice(0, 6).map((exp) => (
                     <div
                       key={exp.id}
-                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 text-xs"
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 text-sm"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-bold text-slate-900 dark:text-white truncate">
                             {exp.filename}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-[10px] font-bold shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-sm font-bold shrink-0">
                             Pinned v{exp.versionNumber}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                        <div className="text-sm text-slate-500 dark:text-zinc-400 truncate">
                           {formatBytes(exp.sizeBytes)}
                           {exp.pageCount ? ` · ${exp.pageCount} pages` : ""} · SHA-256 {exp.sha256.slice(0, 10)}…
                           {exp.contentHash ? ` · Content ${exp.contentHash.slice(0, 8)}` : ""}
@@ -1953,7 +1953,7 @@ export function ProductWorksEditorWorkspace({
                       <button
                         type="button"
                         onClick={() => downloadExistingProductExport(exp)}
-                        className="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 shrink-0 cursor-pointer"
+                        className="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-zinc-700 text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 shrink-0 cursor-pointer"
                       >
                         Download Again
                       </button>
@@ -1967,16 +1967,16 @@ export function ProductWorksEditorWorkspace({
           {/* Ecosystem Handoff */}
           <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4 h-fit min-w-0">
             <div>
-              <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
+              <h4 className="text-base font-semibold text-slate-950 dark:text-white">
                 ContentPaysUs Ecosystem Handoff
               </h4>
-              <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
+              <p className="text-sm text-slate-600 dark:text-zinc-400 mt-0.5">
                 Transfer your persisted, version-pinned product into native ContentPaysUs draft records. ProductWorks never auto-publishes externally.
               </p>
             </div>
 
             {handoffResult && (
-              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 space-y-2">
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 text-sm text-emerald-800 dark:text-emerald-300 space-y-2">
                 <div className="font-bold">{handoffResult.summary}</div>
                 {handoffResult.targetApp === "threadsworks" && onNavigateToThreadsWorksLibrary && (
                   <button
@@ -2028,8 +2028,8 @@ export function ProductWorksEditorWorkspace({
                   className="w-full min-h-[44px] p-3 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-indigo-400 bg-slate-50/70 dark:bg-zinc-900/50 text-left flex items-center justify-between gap-3 cursor-pointer disabled:opacity-50"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">{item.label}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">{item.desc}</div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">{item.label}</div>
+                    <div className="text-sm text-slate-500 dark:text-zinc-400">{item.desc}</div>
                   </div>
                   {handoffBusy === item.app ? (
                     <Loader2 className="h-4 w-4 animate-spin text-indigo-600 shrink-0" />
@@ -2050,28 +2050,28 @@ export function ProductWorksEditorWorkspace({
         <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
+              <h4 className="text-base font-semibold text-slate-950 dark:text-white">
                 Version History
               </h4>
-              <p className="text-xs text-slate-600 dark:text-zinc-400">
+              <p className="text-sm text-slate-600 dark:text-zinc-400">
                 Restore any prior snapshot safely. Your current version is backed up automatically before restoring.
               </p>
             </div>
             <button
               type="button"
               onClick={handleSaveCheckpointNow}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" /> Create Snapshot Now
             </button>
           </div>
 
           {loadingVersions ? (
-            <div className="flex items-center gap-2 text-xs text-slate-500 py-6">
+            <div className="flex items-center gap-2 text-sm text-slate-500 py-6">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading version snapshots...
             </div>
           ) : versionsList.length === 0 ? (
-            <div className="text-xs text-slate-500 py-6">
+            <div className="text-sm text-slate-500 py-6">
               No saved version snapshots yet. Click "Create Snapshot Now" to save a checkpoint.
             </div>
           ) : (
@@ -2082,10 +2082,10 @@ export function ProductWorksEditorWorkspace({
                   className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                 >
                   <div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
                       v{ver.versionNumber} — {ver.label}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    <div className="text-sm text-slate-500 dark:text-zinc-400">
                       {new Date(ver.createdAt).toLocaleString()} · {ver.snapshot.sections.length} sections
                     </div>
                   </div>
@@ -2093,7 +2093,7 @@ export function ProductWorksEditorWorkspace({
                     type="button"
                     disabled={restoringVersionId === ver.id}
                     onClick={() => handleRestoreVersion(ver.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer shrink-0"
                   >
                     {restoringVersionId === ver.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
