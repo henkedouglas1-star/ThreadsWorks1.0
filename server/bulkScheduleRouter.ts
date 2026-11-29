@@ -15,8 +15,9 @@ export function validateBulkSlots(input: unknown, now = Date.now()) {
   const ids = new Set<string>();
   const minutes = new Set<number>();
   return input.map((item: any) => {
-    if (!item || typeof item.id !== "string" || !item.id || item.id.length > 1500 || item.id.includes("/") || item.id === "." || item.id === ".." || typeof item.updatedAt !== "string" || typeof item.scheduledFor !== "string") throw new ScheduleConflict("Invalid draft selection.");
+    if (!item || typeof item.id !== "string" || !item.id || item.id.length > 1500 || item.id.includes("/") || item.id === "." || item.id === ".." || typeof item.updatedAt !== "string" || !Number.isFinite(Date.parse(item.updatedAt)) || typeof item.scheduledFor !== "string") throw new ScheduleConflict("Invalid draft selection.");
     const date = new Date(item.scheduledFor);
+    if (!Number.isFinite(date.getTime()) || date.toISOString() !== item.scheduledFor) throw new ScheduleConflict("Use a valid ISO scheduling timestamp.");
     const minute = Math.floor(date.getTime() / 60000);
     if (!Number.isFinite(minute) || date.getTime() <= now || ids.has(item.id) || minutes.has(minute)) throw new ScheduleConflict("Duplicate draft, occupied minute or invalid scheduling time.");
     ids.add(item.id); minutes.add(minute);
@@ -62,10 +63,10 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
           counts.set(key,(counts.get(key)||0)+1);
         }
         const refs = slots.map(s=>db.collection("posts").doc(s.id));
-        const drafts = await tx.getAll(...refs);
+        const drafts = new Map((await tx.getAll(...refs)).map(snapshot => [snapshot.id, snapshot]));
         const now = new Date();
         for (let i=0;i<slots.length;i++) {
-          const slot = slots[i], data = drafts[i].data(), key = day(slot.date);
+          const slot = slots[i], data = drafts.get(slot.id)?.data(), key = day(slot.date);
           if (!data || data.userId !== uid || data.status !== "Draft" || (data.stage && data.stage !== "Draft") || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
           const parts = Array.isArray(data.threadParts) && data.threadParts.length ? data.threadParts : [data.singlePost];
           if (parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
