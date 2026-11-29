@@ -34,7 +34,19 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
     catch { return res.status(401).json({error:"Sign in again before scheduling."}); }
     const uid = caller.uid;
     try {
-      const slots = validateBulkSlots(req.body?.slots);
+      const single = req.body?.single;
+      if (single && req.body?.slots) throw new ScheduleConflict("Choose one scheduling mode.");
+      const newRef = single && !single.id ? db.collection("posts").doc() : null;
+      const slots = validateBulkSlots(single ? [{id: single.id || newRef?.id, updatedAt: new Date().toISOString(), scheduledFor: single.scheduledFor}] : req.body?.slots);
+      const edit = single ? {
+        title: single.title,
+        threadParts: single.threadParts,
+        topic: single.topic,
+        topics: single.topics,
+        pillarTitle: single.pillarTitle,
+        sourceIdeaId: single.sourceIdeaId
+      } : null;
+      if (edit && (typeof edit.title !== "string" || !edit.title.trim() || edit.title.length > 500 || !Array.isArray(edit.threadParts) || edit.threadParts.length < 1 || edit.threadParts.length > 15 || edit.threadParts.some((p: unknown) => typeof p !== "string" || !p.trim() || Array.from(p).length > 500))) throw new ScheduleConflict("Invalid thread content.");
       const zone = req.body?.timeZone;
       if (typeof zone !== "string" || zone.length > 100) throw new ScheduleConflict("Invalid calendar timezone.");
       let formatter: Intl.DateTimeFormat;
@@ -55,6 +67,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const occupied = new Set<number>();
         const counts = new Map<string, number>();
         for (const doc of current.docs) {
+          if (single && doc.id === slots[0].id) continue;
           const time = iso(doc.data().scheduledFor);
           if (!time) continue;
           const date = new Date(time);
@@ -67,15 +80,21 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const now = new Date();
         for (let i=0;i<slots.length;i++) {
           const slot = slots[i], data = drafts.get(slot.id)?.data(), key = day(slot.date);
-          if (!data || data.userId !== uid || data.status !== "Draft" || (data.stage && data.stage !== "Draft") || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
-          const parts = Array.isArray(data.threadParts) && data.threadParts.length ? data.threadParts : [data.singlePost];
+          if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken)) : (!data || data.userId !== uid || data.status !== "Draft" || (data.stage && data.stage !== "Draft") || data.scheduledFor || data.isPublished || (iso(data.updatedAt)||iso(data.createdAt)) !== slot.updatedAt)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
+          const parts = edit ? edit.threadParts : Array.isArray(data?.threadParts) && data.threadParts.length ? data.threadParts : [data?.singlePost];
           if (parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
           if (occupied.has(slot.minute) || (!pro && (counts.get(key)||0)>=5)) throw new ScheduleConflict("Calendar availability or plan limit changed. Preview again.");
           occupied.add(slot.minute); counts.set(key,(counts.get(key)||0)+1);
         }
         for (let i=0;i<slots.length;i++) {
           const slot=slots[i];
-          tx.update(refs[i],{status:"Scheduled",stage:"Scheduled",scheduledFor:Timestamp.fromDate(slot.date),scheduledAt:Timestamp.fromDate(now),plannedDate:day(slot.date),isIdea:false,isPublished:false,isCanceled:false,isCancelled:false,canceledAt:null,cancelledAt:null,cancelRequested:false,cancelRequestedAt:null,publishingClaimToken:null,updatedAt:now.toISOString()});
+          const schedule = {status:"Scheduled",stage:"Scheduled",scheduledFor:Timestamp.fromDate(slot.date),scheduledAt:Timestamp.fromDate(now),plannedDate:day(slot.date),isIdea:false,isPublished:false,isCanceled:false,isCancelled:false,canceledAt:null,cancelledAt:null,cancelRequested:false,cancelRequestedAt:null,publishingClaimToken:null,updatedAt:now.toISOString()};
+          if (edit) {
+            const metadata = Object.fromEntries(Object.entries(edit).filter(([key,value]) => key === "threadParts" || (key === "topics" ? Array.isArray(value) && value.length <= 50 && value.every(v => typeof v === "string" && v.length <= 500) : typeof value === "string" && value.length <= 500)));
+            const content = {...metadata, singlePost:edit.threadParts[0],hook:edit.threadParts[0].slice(0,100),userId:uid};
+            if (newRef) tx.create(refs[i],{...content,...schedule,createdAt:now.toISOString()});
+            else tx.update(refs[i],{...content,...schedule});
+          } else tx.update(refs[i],schedule);
         }
         tx.set(guard,{updatedAt:Timestamp.fromDate(now)});
         return {scheduled:slots.map(s=>({id:s.id,scheduledFor:s.date.toISOString()})),updatedAt:now.toISOString()};

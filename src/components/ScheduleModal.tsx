@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ArrowRight } from "lucide-react";
 import { db, auth, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
-import { collection, doc, setDoc, addDoc, Timestamp, query, where, getDocs, limit } from "firebase/firestore";
+import { collection, Timestamp, query, where, getDocs, limit } from "firebase/firestore";
 import { UserProfile } from "../types";
 import { canSchedulePostForDate, formatDateKey, isProUser, FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
 import {
@@ -187,7 +187,7 @@ export default function ScheduleModal({
               where("userId", "==", effectiveUserId),
               where("scheduledFor", ">=", Timestamp.fromDate(dayStart)),
               where("scheduledFor", "<=", Timestamp.fromDate(dayEnd)),
-              limit(2)
+              limit(6)
             );
             const snapshot = await withTimeout(getDocs(q), 2500, false).catch(() => null);
             if (snapshot && !snapshot.empty) {
@@ -322,24 +322,21 @@ export default function ScheduleModal({
 
       const sanitizedPayload = sanitizeForFirestore(payload);
 
-      if (isExistingCloudDoc && postId) {
-        const postRef = doc(db, "posts", postId);
-        // Direct setDoc with merge preserves existing createdAt and metadata without extra read
-        await withTimeout(
-          setDoc(postRef, sanitizedPayload, { merge: true }),
-          8000,
-          false
-        );
-      } else {
-        // Create a new post document
-        const collectionRef = collection(db, "posts");
-        const docRef = await withTimeout(
-          addDoc(collectionRef, sanitizedPayload),
-          8000,
-          false
-        );
-        savedDocId = docRef.id;
-      }
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error("Sign in before scheduling.");
+      const response = await fetch("/api/posts/bulk-schedule", {
+        method: "POST",
+        headers: {"Content-Type":"application/json", Authorization: `Bearer ${token}`},
+        body: JSON.stringify({
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          single: {id: isExistingCloudDoc ? postId : undefined, scheduledFor: selectedDate.toISOString(),
+            title: payload.title, threadParts: consolidatedThreadParts, topic: primaryTopic,
+            topics: normalizedTopics, pillarTitle, sourceIdeaId}
+        })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.scheduled?.[0]?.id) throw new Error(result.error || "Scheduling could not be confirmed. Refresh your calendar before retrying.");
+      savedDocId = result.scheduled[0].id;
 
       invalidateCanonicalCache(userId);
 
