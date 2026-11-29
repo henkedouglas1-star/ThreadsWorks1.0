@@ -5,6 +5,17 @@ import { ENTITLED_PRO_UIDS, ENTITLED_PRO_EMAILS } from "./generationLimitService
 import { readMembershipAccess } from "./membershipAccessService";
 
 class ScheduleConflict extends Error {}
+export function resolveScheduleTimeZone(requested: string, stored?: unknown): string {
+  const canonical = (zone: string) => new Intl.DateTimeFormat("en-US", {timeZone: zone}).resolvedOptions().timeZone;
+  try {
+    const zone = canonical(requested);
+    if (typeof stored === "string" && canonical(stored) !== zone) throw new ScheduleConflict("Calendar timezone differs from your saved scheduling timezone.");
+    return zone;
+  } catch (error) {
+    if (error instanceof ScheduleConflict) throw error;
+    throw new ScheduleConflict("Invalid calendar timezone.");
+  }
+}
 function iso(value: any): string | null {
   if (!value) return null;
   const date = typeof value.toDate === "function" ? value.toDate() : new Date(value);
@@ -59,7 +70,8 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
       const result = await db.runTransaction(async tx => {
         // All bulk requests for an account contend on this server-owned document.
         const guard = db.collection("bulk_schedule_guards").doc(uid);
-        await tx.get(guard);
+        const guardSnapshot = await tx.get(guard);
+        const canonicalZone = resolveScheduleTimeZone(zone, guardSnapshot.data()?.timeZone);
         const subs = await tx.get(db.collection("stripe_subscriptions").where("userId","==",uid).where("status","in",["active","trialing"]).limit(1));
         const membership = await readMembershipAccess(db, uid, tx);
         const pro = ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
@@ -96,7 +108,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
             else tx.update(refs[i],{...content,...schedule});
           } else tx.update(refs[i],schedule);
         }
-        tx.set(guard,{updatedAt:Timestamp.fromDate(now)});
+        tx.set(guard,{timeZone:canonicalZone,updatedAt:Timestamp.fromDate(now)},{merge:true});
         return {scheduled:slots.map(s=>({id:s.id,scheduledFor:s.date.toISOString()})),updatedAt:now.toISOString()};
       });
       return res.json(result);
