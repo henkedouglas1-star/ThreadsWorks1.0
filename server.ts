@@ -1,5 +1,6 @@
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
+import { createBulkScheduleRouter } from "./server/bulkScheduleRouter";
 import { createPostArtRouter } from "./server/postArtRouter";
 import { MAX_CONTENT_BATCH_SIZE, DEFAULT_CONTENT_BATCH_SIZE, CONTENT_BATCH_TARGET_MS } from "./contentBatchConfig";
 import { computeAdaptiveChunkSize, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo } from "./server/contentBatchContract";
@@ -342,6 +343,7 @@ const serverDb = getFirestore(adminApp, databaseId);
 contentGenerationJobStore.attachFirestore(serverDb);
 const serverAuth = getAuth(adminApp);
 app.use("/api/funnelworks", createFunnelworksRouter(serverDb, serverAuth));
+app.use("/api/posts/bulk-schedule", createBulkScheduleRouter(serverDb, serverAuth));
 app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
