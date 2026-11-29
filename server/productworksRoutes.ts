@@ -20,6 +20,9 @@ import {
   listProductVersions,
   listUserProducts,
   listUserProjects,
+  saveProductKnowledge,
+  listSavedKnowledge,
+  setKnowledgeApproval,
   ProductWorksAccessError,
   ProductWorksConflictError,
   ProductWorksEntitlementError,
@@ -126,6 +129,22 @@ export function createProductWorksRouter(
     } catch (err) {
       return handleRouteError(res, err, "Could not load ProductWorks entitlement status.");
     }
+  });
+
+  router.get("/knowledge", async (req, res) => {
+    try { return res.json({ success: true, knowledge: await listSavedKnowledge(db, (req as any).caller.uid) }); }
+    catch (err) { return handleRouteError(res, err, "Could not load knowledge."); }
+  });
+  router.post("/products/:id/knowledge", async (req, res) => {
+    try { return res.json({ success: true, knowledge: await saveProductKnowledge(db, (req as any).caller.uid, req.params.id) }); }
+    catch (err) { return handleRouteError(res, err, "Could not save knowledge."); }
+  });
+  router.patch("/knowledge/:id", async (req, res) => {
+    try {
+      if (typeof req.body?.approved !== "boolean") throw new ProductWorksValidationError("Approval must be a boolean.");
+      await setKnowledgeApproval(db, (req as any).caller.uid, req.params.id, req.body.approved);
+      return res.json({ success: true });
+    } catch (err) { return handleRouteError(res, err, "Could not update knowledge."); }
   });
 
   // GET /api/productworks/projects
