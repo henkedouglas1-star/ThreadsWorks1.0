@@ -1430,6 +1430,7 @@ export default function CalendarView({
       {/* ----------------------------------------------------------------- */}
       {subView === "weekly" && (
         <WeeklyPlannerWorkspace
+          subscriptionStatus={subscriptionStatus}
           records={canonicalRecords}
           userId={activeUserId}
           profile={profile}
