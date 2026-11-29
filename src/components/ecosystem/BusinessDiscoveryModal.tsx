@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { recoverDiscoveryJob, isRunningDiscoveryJob } from "../../services/discoveryRequestRecovery";
 import {
   AlertCircle,
   ArrowRight,
@@ -161,13 +162,15 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
   const [savingReview, setSavingReview] = useState<boolean>(false);
 
   const pollTimerRef = useRef<number | null>(null);
+  const submissionRef = useRef<{ startedAt: number; previousJobId: string | null; knownJobId: string | null } | null>(null);
+  const submittingRef = useRef(false);
 
   const threadsConn = discoveryData?.threadsConnection;
   const allowance = discoveryData?.allowance;
 
   // Hydrate modal mode & inputs whenever opened or discoveryData updates
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || submittingRef.current) return;
     setError(null);
     if (discoveryData?.state) {
       setState(discoveryData.state);
@@ -268,10 +271,16 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       try {
         const response = await fetchBusinessDiscoveryState(undefined, controller.signal);
         if (controller.signal.aborted) return;
-        const job = response.activeJob;
-        if (job && ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(job.status)) {
+        const attempt = submissionRef.current;
+        const job = attempt && recoverDiscoveryJob(response, attempt.knownJobId, attempt.previousJobId, attempt.startedAt);
+        if (job && attempt) {
+          attempt.knownJobId = job.id;
           setActiveJob(job);
           setState(response.state);
+          if (!isRunningDiscoveryJob(job)) {
+            if (["ready_for_review", "partially_completed", "completed"].includes(job.status)) { onStateUpdated(response.state); setMode("review"); }
+            else { setMode("input"); setError(job.errorMessage || "Analysis stopped. Please retry."); }
+          }
           return;
         }
       } catch { /* The start request remains authoritative for submission errors. */ }
@@ -297,10 +306,12 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
     if (!isRunning) return;
 
     const controller = new AbortController();
+    let failures = 0;
     const poll = async () => {
       try {
         const res = await pollDiscoveryJobApi(activeJob.id, controller.signal);
         if (controller.signal.aborted) return;
+        failures = 0;
         setError(null);
         setActiveJob(res.job);
         if (res.state) {
@@ -323,6 +334,10 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         pollTimerRef.current = window.setTimeout(poll, 1600);
       } catch {
         if (controller.signal.aborted) return;
+        if (++failures >= 4) {
+          setError("Connection interrupted. Close and reopen Business Discovery to check the saved job before retrying.");
+          return;
+        }
         setError("Unable to retrieve live analysis status. Retrying connection…");
         pollTimerRef.current = window.setTimeout(poll, 2600);
       }
@@ -364,7 +379,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
 
   const handleStartDiscovery = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current) return;
     setError(null);
 
     if (websiteUrl.trim() && !websiteValidation?.valid) {
@@ -380,7 +395,9 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       return;
     }
 
-    const previousJobId = activeJob?.id || discoveryData?.latestJob?.id;
+    submittingRef.current = true;
+    const attempt = { startedAt: Date.now(), previousJobId: state?.lastJobId || activeJob?.id || discoveryData?.latestJob?.id || null, knownJobId: null as string | null };
+    submissionRef.current = attempt;
     setSubmitting(true);
     setActiveJob(null);
     setMode("progress");
@@ -401,6 +418,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
         forceRescan: Boolean(state?.lastSuccessfulAnalysisAt)
       });
 
+      attempt.knownJobId = res.job.id;
       setActiveJob(res.job);
       setState(res.state);
       onStateUpdated(res.state);
@@ -418,26 +436,21 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       // A transport failure does not prove the server-side analysis failed.
       try {
         const recovered = await fetchBusinessDiscoveryState();
-        const job = recovered.activeJob || recovered.latestJob;
-        // Never present an earlier completed scan as the result of this submission.
-        if (job && job.id !== previousJobId && recovered.state.latestExtraction &&
-            ["ready_for_review", "partially_completed", "completed"].includes(job.status)) {
+        const job = recoverDiscoveryJob(recovered, attempt.knownJobId, attempt.previousJobId, attempt.startedAt);
+        if (job) {
           setActiveJob(job);
           setState(recovered.state);
           onStateUpdated(recovered.state);
-          setMode("review");
-          return;
-        }
-        if (job && ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(job.status)) {
-          setActiveJob(job);
-          setState(recovered.state);
-          setMode("progress");
+          if (isRunningDiscoveryJob(job)) setMode("progress");
+          else if (["ready_for_review", "partially_completed", "completed"].includes(job.status)) { setError(null); setMode("review"); }
+          else { setError(job.errorMessage || "Analysis stopped. Please retry."); setMode("input"); }
           return;
         }
       } catch { /* Keep the original request error visible. */ }
       setError(err?.message || "Could not start AI Business Discovery.");
       setMode("input");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
