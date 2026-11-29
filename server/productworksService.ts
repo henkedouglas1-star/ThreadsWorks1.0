@@ -3,7 +3,6 @@ import { randomUUID, createHash } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import { ThinkingLevel } from "@google/genai";
 import { callGenerateContentWithRetry, getAI } from "./geminiClient";
-import { checkFunnelPro } from "./funnelworksUsageService";
 import { readMembershipAccess } from "./membershipAccessService";
 import { getUserEntitlements } from "./entitlementService";
 import {
@@ -483,8 +482,7 @@ export async function getProductWorksEntitlementStatus(
   userId: string,
   email?: string
 ): Promise<ProductWorksEntitlementStatus> {
-  const [funnelPro, membership, universal, usageSnap] = await Promise.all([
-    checkFunnelPro(db, userId, email).catch(() => false),
+  const [membership, universal, usageSnap] = await Promise.all([
     readMembershipAccess(db, userId).catch(() => ({ planIds: [] as string[], appIds: [] as string[] })),
     getUserEntitlements(db, userId).catch(() => ({
       isBundleSubscriber: false,
@@ -496,12 +494,10 @@ export async function getProductWorksEntitlementStatus(
 
   const isBundle =
     membership.planIds.includes("contentpaysbundle") ||
-    universal.isBundleSubscriber ||
-    membership.appIds.includes("productworks");
+    universal.isBundleSubscriber;
   const isPro =
     isBundle ||
-    funnelPro ||
-    universal.isProSubscriber ||
+    membership.appIds.includes("productworks") ||
     universal.accessibleAppIds.includes("productworks");
 
   const usageData: Record<string, any> = (usageSnap.exists ? (usageSnap.data() as Record<string, any>) : {}) || {};
