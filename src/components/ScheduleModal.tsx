@@ -143,6 +143,7 @@ export default function ScheduleModal({
   useEffect(() => {
     if (!isOpen || !scheduledTime) return;
 
+    let active = true;
     const checkCount = async () => {
       const targetDateKey = formatDateKey(scheduledTime);
       let count = 0;
@@ -201,10 +202,11 @@ export default function ScheduleModal({
         }
       }
 
-      setScheduledCountForDate(count);
+      if (active) setScheduledCountForDate(count);
     };
 
     checkCount();
+    return () => { active = false; };
   }, [isOpen, scheduledTime, effectiveUserId, postId, isPro]);
 
   if (!isOpen) return null;
