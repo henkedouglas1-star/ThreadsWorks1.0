@@ -380,6 +380,7 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       return;
     }
 
+    const previousJobId = activeJob?.id || discoveryData?.latestJob?.id;
     setSubmitting(true);
     setActiveJob(null);
     setMode("progress");
@@ -417,7 +418,16 @@ export const BusinessDiscoveryModal: React.FC<BusinessDiscoveryModalProps> = ({
       // A transport failure does not prove the server-side analysis failed.
       try {
         const recovered = await fetchBusinessDiscoveryState();
-        const job = recovered.activeJob;
+        const job = recovered.activeJob || recovered.latestJob;
+        // Never present an earlier completed scan as the result of this submission.
+        if (job && job.id !== previousJobId && recovered.state.latestExtraction &&
+            ["ready_for_review", "partially_completed", "completed"].includes(job.status)) {
+          setActiveJob(job);
+          setState(recovered.state);
+          onStateUpdated(recovered.state);
+          setMode("review");
+          return;
+        }
         if (job && ["pending", "discovering_pages", "extracting_information", "analyzing_business", "saving_intelligence"].includes(job.status)) {
           setActiveJob(job);
           setState(recovered.state);
