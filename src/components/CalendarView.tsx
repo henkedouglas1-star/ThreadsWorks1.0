@@ -1006,7 +1006,8 @@ export default function CalendarView({
           title: newTitle,
           hook: newHook,
           singlePost: newSinglePost,
-          threadParts: newThreadParts
+          threadParts: newThreadParts,
+          updatedAt: new Date().toISOString()
         });
       }
 
@@ -1078,7 +1079,8 @@ export default function CalendarView({
           title: editTitle,
           singlePost: mainPost,
           threadParts: parts,
-          hook: displayHook
+          hook: displayHook,
+          updatedAt: new Date().toISOString()
         });
       }
 
@@ -1779,6 +1781,7 @@ export default function CalendarView({
         <div className="space-y-4" id="library-integrated-view">
           <ContentPortability existing={canonicalRecords.map(r => ({title: r.title || "Untitled", parts: r.threadParts?.length ? r.threadParts : [r.singlePost || ""]})).filter(r => r.parts.every(p => p.trim()))} onImport={async p => { if (!auth.currentUser) throw new Error("Sign in to import."); await handleCanonicalCreate({title:p.title, body:p.parts[0], parts:p.parts, stage:"Draft"}); }} />
           <ContentLibraryWorkspace
+            subscriptionStatus={subscriptionStatus}
             records={canonicalRecords}
             userId={activeUserId}
             profile={profile}
