@@ -1,3 +1,4 @@
+import { getAuth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import { getBillingRegistry, resolvePlanAccess } from "./billingRegistry";
 import { getAdminFirestore } from "./firebaseAdmin";
@@ -59,6 +60,19 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
     activePlanIds = Array.from(planIdsSet).sort();
   } catch (err) {
     console.error(`[ENTITLEMENTS] Error querying subscriptions for user ${userId}:`, err);
+  }
+
+  // Complimentary founder access is based only on the authoritative Auth record.
+  const founderEmail = (process.env.CONTENTPAYS_FOUNDER_EMAIL || "").trim().toLowerCase();
+  if (founderEmail) {
+    try {
+      const account = await getAuth().getUser(userId);
+      if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
+        activePlanIds = Array.from(new Set([...activePlanIds, "contentpaysbundle"])).sort();
+      }
+    } catch {
+      // Fail closed: an unavailable or unverified identity never grants founder access.
+    }
   }
 
   const accessibleAppIds = resolvePlanAccess(activePlanIds);
