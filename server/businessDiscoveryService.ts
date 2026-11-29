@@ -220,7 +220,7 @@ export function buildDeterministicWebsiteBase(crawl: WebsiteCrawlResult): Websit
     for (const l of page.logoUrls) logoUrls.add(l);
     for (const img of page.brandImageryUrls) imageryUrls.add(img);
     for (const soc of page.socialLinks) {
-      if (!socialLinksMap.has(soc.url)) socialLinksMap.set(soc.url, soc);
+      if (soc?.url && !socialLinksMap.has(soc.url)) socialLinksMap.set(soc.url, soc);
     }
     for (const cta of page.ctas) ctasSet.add(cta);
 
@@ -264,8 +264,8 @@ export function buildDeterministicWebsiteBase(crawl: WebsiteCrawlResult): Websit
             billingFrequency: "one_time",
             benefits: "",
             customerOutcomes: "",
-            productUrl: isSafeHttpUrl(String((ld as any).url || "")) ? String((ld as any).url) : page.finalUrl,
-            purchaseUrl: isSafeHttpUrl(String(offers?.url || "")) ? String(offers.url) : "",
+            productUrl: typeof (ld as any).url === "string" && (ld as any).url.trim() && isSafeHttpUrl((ld as any).url) ? (ld as any).url.trim() : page.finalUrl,
+            purchaseUrl: typeof offers?.url === "string" && offers.url.trim() && isSafeHttpUrl(offers.url) ? offers.url.trim() : "",
             freeTrialInfo: "",
             availabilityStatus: "available",
             sourceUrl: page.finalUrl,
@@ -690,7 +690,7 @@ function hydrateWebsiteIntelligence(
         billingFrequency: freq as any,
         benefits: cleanStr(rawProd?.benefits, 600),
         customerOutcomes: cleanStr(rawProd?.customerOutcomes, 600),
-        productUrl: isSafeHttpUrl(String(rawProd?.productUrl || "")) ? String(rawProd.productUrl) : srcUrl,
+        productUrl: typeof rawProd?.productUrl === "string" && rawProd.productUrl.trim() && isSafeHttpUrl(rawProd.productUrl) ? rawProd.productUrl.trim() : srcUrl,
         purchaseUrl: isSafeHttpUrl(String(rawProd?.purchaseUrl || "")) ? String(rawProd.purchaseUrl) : "",
         freeTrialInfo: cleanStr(rawProd?.freeTrialInfo, 160),
         availabilityStatus: "available",

@@ -20,6 +20,7 @@ import {
 } from "../server/websiteRetrievalService";
 import { retrieveSocialIntelligence } from "../server/socialIntelligenceService";
 import {
+  buildDeterministicWebsiteBase,
   DiscoveryAccessError,
   applyBusinessDiscoveryReview,
   clearDiscoveryDerivedIntelligence,
@@ -679,4 +680,16 @@ test("Interrupted discovery jobs expire only while running, not after completion
   assert.equal(isStaleDiscoveryJob(stale, now), true);
   assert.equal(isStaleDiscoveryJob({ ...stale, status: "ready_for_review" }, now), false);
   assert.equal(isStaleDiscoveryJob({ ...stale, updatedAt: new Date(now - 1000).toISOString() }, now), false);
+});
+
+
+test("website discovery retains products with missing optional offers and URLs", () => {
+  const url = "https://example.com";
+  const page = parseHtmlPageSnapshot(`<html><head><title>Creator Tools</title><script type="application/ld+json">[{"@type":"SoftwareApplication","name":"Creator App"},{"@type":"Product","name":"Playbook","offers":null},{"@type":"Course","name":"Course","offers":{"url":"https://example.com/buy"}}]</script></head><body><main>Creator tools and courses</main></body></html>`, url, url, 200);
+  const result = buildDeterministicWebsiteBase({ normalizedUrl: url, pages: [page], retrievedAt: new Date().toISOString(), pagesAnalyzed: 1, pagesDiscovered: 1, warnings: [], partialSuccess: false } as Parameters<typeof buildDeterministicWebsiteBase>[0]);
+  assert.equal(result.productsAndServices.length, 3);
+  assert.equal(result.productsAndServices[0].purchaseUrl, "");
+  assert.equal(result.productsAndServices[0].productUrl, url);
+  assert.equal(result.productsAndServices[1].purchaseUrl, "");
+  assert.equal(result.productsAndServices[2].purchaseUrl, "https://example.com/buy");
 });
