@@ -1754,6 +1754,7 @@ export async function runProductWorksWorkerSweep(
   const claimedIds: string[] = [];
 
   for (const candidate of eligible.slice(0, maxJobs)) {
+    // Await recovery inside the sweep request rather than relying on CPU after response.
     const claim = await claimProductGenerationJob(db, candidate.id, workerId, { nowMs });
     if (!claim.claimed) continue;
     claimedIds.push(candidate.id);
@@ -1766,15 +1767,7 @@ export async function runProductWorksWorkerSweep(
         alreadyClaimed: true
       });
 
-    if (options?.runInline) {
-      await run();
-    } else {
-      setImmediate(() => {
-        run().catch((err) => {
-          console.error(`[PRODUCTWORKS_WORKER] Sweep execution failed for ${candidate.id}:`, err?.message || err);
-        });
-      });
-    }
+    await run();
   }
 
   return {
