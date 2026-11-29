@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { BulkSchedulePanel } from "./BulkSchedulePanel";
 import {
   Calendar,
   ChevronLeft,
@@ -464,6 +465,8 @@ export default function WeeklyPlannerWorkspace({
           </div>
         )}
       </div>
+
+      <BulkSchedulePanel key={userId+":"+weekOffset} records={records} visible={weekSlots.flatMap(s=>s.allItems)} userId={userId} profile={profile} weekly />
 
       {/* 7-Day Grid */}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-7">
