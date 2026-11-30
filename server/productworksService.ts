@@ -3381,6 +3381,7 @@ export async function handoffProductToEcosystem(
   }
 
   const product = await getProduct(db, ownerId, productId);
+  const productProject = await getProject(db, ownerId, product.projectId);
   const completedSections = product.sections.filter((s) => s.status === "completed" && s.blocks.length > 0);
   if (completedSections.length === 0) {
     throw new ProductWorksConflictError(
@@ -3590,6 +3591,8 @@ export async function handoffProductToEcosystem(
     toolId: isOfferWorks ? "core_offer_builder" : "productworks_handoff",
     title: `${product.title} (${formatDef.label})`,
     projectId: product.projectId,
+    sourceProjectId: productProject.id,
+    businessId: productProject.businessId,
     sourceProductId: product.id,
     sourceVersionId: pinnedVersion.id,
     inputs: receiverInputs,

@@ -710,6 +710,8 @@ test("Cancellation, stale-job detection, cross-user ownership isolation, and dra
   assert.equal(createdAssetSnap.data().appId, "offerworks");
   assert.equal(createdAssetSnap.data().toolId, "core_offer_builder");
   assert.equal(createdAssetSnap.data().status, "draft");
+  assert.equal(createdAssetSnap.data().sourceProjectId, created.product.projectId);
+  assert.equal(createdAssetSnap.data().businessId, db._store.get("productworks_projects")?.get(created.product.projectId)?.businessId);
   assert.equal(createdAssetSnap.data().sections.offerNameOptions, created.product.title);
   assert.ok(createdAssetSnap.data().sections.corePromise.includes(created.product.promisedOutcome));
   assert.match(createdAssetSnap.data().sections.deliverables, /Included content:/);
@@ -969,6 +971,8 @@ test("ProductWorks OfferWorks receiver can load, edit, save, and reopen its exac
     assert.equal(offer.toolId, "core_offer_builder");
     assert.equal(offer.sourceProductId, product.product.id);
     assert.equal(offer.sourceVersionId, handoff.versionId);
+    assert.equal(offer.sourceProjectId, product.product.projectId);
+    assert.equal(offer.businessId, db._store.get("productworks_projects")?.get(product.product.projectId)?.businessId);
     assert.ok(offer.sections.offerNameOptions);
     assert.ok(offer.sections.corePromise);
     assert.ok(offer.sections.deliverables);
