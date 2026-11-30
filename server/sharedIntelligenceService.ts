@@ -1003,7 +1003,7 @@ export async function contributeSharedIntelligence(
   // Enforce project ownership if projectId is supplied
   if (contribution.projectId) {
     const projectSnap = await db.collection("projects").doc(contribution.projectId).get();
-    if (projectSnap.exists && projectSnap.data()?.userId !== contribution.userId) {
+    if (!projectSnap.exists || projectSnap.data()?.userId !== contribution.userId) {
       throw new ProjectOwnershipError();
     }
   }
@@ -1012,7 +1012,7 @@ export async function contributeSharedIntelligence(
     contribution.userId,
     contribution.category,
     contribution.factType,
-    contribution.data
+    { data: contribution.data, sourceAppId: contribution.sourceAppId || "workspace", projectId: contribution.projectId || null, provenance: contribution.provenance || (contribution.sourceAppId === "projectz" ? "ai_hypothesis" : "user_provided_fact") }
   );
 
   // Check for existing identical contribution for this user (deduplication)
