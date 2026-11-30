@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getHistoricalContentBackfillStatus, runHistoricalContentBackfill } from "../server/historicalContentBackfillService";
+
+function memoryFirestore(seed: Record<string, Record<string, any>>) {
+  const data = new Map<string, Map<string, any>>();
+  for (const [collection, docs] of Object.entries(seed)) data.set(collection, new Map(Object.entries(docs)));
+  const collectionMap = (name: string) => {
+    if (!data.has(name)) data.set(name, new Map());
+    return data.get(name)!;
+  };
+  const db: any = {
+    collection(name: string) {
+      return {
+        doc(id: string) {
+          return {
+            async get() {
+              const value = collectionMap(name).get(id);
+              return { id, exists: value !== undefined, data: () => value ? { ...value } : undefined };
+            },
+            async set(value: any, options?: { merge?: boolean }) {
+              const prior = collectionMap(name).get(id);
+              collectionMap(name).set(id, options?.merge && prior ? { ...prior, ...value } : { ...value });
+            }
+          };
+        },
+        where(field: string, _operator: string, value: unknown) {
+          let size = 50;
+          let cursor: string | null = null;
+          const query: any = {
+            orderBy() { return query; },
+            startAfter(id: string) { cursor = id; return query; },
+            limit(n: number) { size = n; return query; },
+            async get() {
+              const entries = Array.from(collectionMap(name).entries())
+                .filter(([, item]) => item[field] === value)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .filter(([id]) => !cursor || id > cursor)
+                .slice(0, size);
+              const docs = entries.map(([id, item]) => ({ id, data: () => ({ ...item }) }));
+              return { docs, size: docs.length, empty: docs.length === 0 };
+            }
+          };
+          return query;
+        }
+      };
+    }
+  };
+  return { db, data };
+}
+
+test("historical Content Library backfill dry-runs, paginates, resumes, and is idempotent", async () => {
+  const posts: Record<string, any> = {};
+  for (let i = 1; i <= 5; i++) posts[`post-${i}`] = {
+    userId: "owner-a", isPublished: true, publishedPostId: `threads-${i}`,
+    singlePost: `A useful historical post ${i}`, threadParts: [`part ${i}`, "next part"], isFavorite: i === 3
+  };
+  const { db, data } = memoryFirestore({ posts });
+  const dry = await runHistoricalContentBackfill(db, "owner-a", undefined, { pageSize: 2, dryRun: true });
+  assert.equal(dry.page.scanned, 2);
+  assert.equal(data.get("shared_intelligence_historical_content")?.size || 0, 0);
+  assert.equal((await getHistoricalContentBackfillStatus(db, "owner-a")).counts.posts, 0);
+
+  for (let i = 0; i < 4; i++) await runHistoricalContentBackfill(db, "owner-a", undefined, { pageSize: 2 });
+  const projectionMap = data.get("shared_intelligence_historical_content")!;
+  assert.equal(Array.from(projectionMap.values()).filter((item) => item.sourceCollection === "posts").length, 5);
+  const starred = Array.from(projectionMap.values()).find((item) => item.sourceId === "post-3");
+  assert.equal(starred?.isFavorite, true);
+  assert.equal(starred?.threadPartCount, 2);
+  assert.equal((await getHistoricalContentBackfillStatus(db, "owner-a")).nextSource, "analytics_posts");
+
+  await runHistoricalContentBackfill(db, "owner-a", undefined, { pageSize: 2 });
+  await runHistoricalContentBackfill(db, "owner-a", undefined, { pageSize: 2 });
+  assert.equal(Array.from(projectionMap.values()).filter((item) => item.sourceCollection === "posts").length, 5);
+  assert.equal((await getHistoricalContentBackfillStatus(db, "owner-a")).status, "complete");
+});
+
+test("analytics linkage is owner-scoped, published-only, and omits unavailable or draft metrics", async () => {
+  const { db, data } = memoryFirestore({
+    posts: {
+      "published-a": { userId: "owner-a", isPublished: true, publishedPostId: "platform-a", singlePost: "Published" },
+      "draft-a": { userId: "owner-a", isPublished: false, publishedPostId: "platform-draft", singlePost: "Draft" },
+      "published-b": { userId: "owner-b", isPublished: true, publishedPostId: "platform-b" },
+      "other-business": { userId: "owner-a", businessId: "other", isPublished: true, publishedPostId: "platform-other" }
+    },
+    analytics_posts: {
+      "metric-a": { userId: "owner-a", matchedContentPostId: "published-a", mediaId: "platform-a", metricsAvailable: true, metrics: { views: 42, likes: 3 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
+      "metric-draft": { userId: "owner-a", matchedContentPostId: "draft-a", mediaId: "platform-draft", metricsAvailable: true, metrics: { views: 200 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
+      "metric-unknown": { userId: "owner-a", matchedContentPostId: "published-a", mediaId: "platform-a", metricsAvailable: false, metrics: { views: 0 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
+      "metric-unmatched": { userId: "owner-a", mediaId: "unmatched", metricsAvailable: true, metrics: { views: 80 } },
+      "metric-other-owner": { userId: "owner-b", matchedContentPostId: "published-b", mediaId: "platform-b", metricsAvailable: true, metrics: { views: 500 } }
+    }
+  });
+  for (let i = 0; i < 7; i++) await runHistoricalContentBackfill(db, "owner-a", undefined, { pageSize: 2 });
+  const indexed = Array.from(data.get("shared_intelligence_historical_content")!.values());
+  const publishedMetric = indexed.find((item) => item.sourceId === "metric-a");
+  const draftMetric = indexed.find((item) => item.sourceId === "metric-draft");
+  const unavailableMetric = indexed.find((item) => item.sourceId === "metric-unknown");
+  assert.deepEqual(publishedMetric?.metrics, { views: 42, likes: 3 });
+  assert.equal(publishedMetric?.metricsAvailable, true);
+  assert.equal(draftMetric?.metricsAvailable, false);
+  assert.equal("metrics" in draftMetric!, false);
+  assert.equal(unavailableMetric?.metricsAvailable, false);
+  assert.equal("metrics" in unavailableMetric!, false);
+  assert.equal(indexed.some((item) => item.sourceId === "metric-other-owner"), false);
+  assert.equal(indexed.some((item) => item.sourceId === "other-business"), false);
+  assert.equal((await getHistoricalContentBackfillStatus(db, "owner-a")).counts.unmatchedMetrics, 1);
+});
