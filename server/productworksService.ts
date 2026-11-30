@@ -1,3 +1,4 @@
+import { syncHistoricalPostFromCanonicalStore } from "./historicalContentBackfillService";
 import { GoogleAuth } from "google-auth-library";
 import { randomUUID, createHash } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
@@ -72,7 +73,8 @@ export const PRODUCTWORKS_COLLECTIONS = {
   EXPORTS: "productworks_exports",
   USAGE: "productworks_usage",
   EVENTS: "productworks_events",
-  KNOWLEDGE: "productworks_knowledge"
+  KNOWLEDGE: "productworks_knowledge",
+  CAMPAIGNS: "productworks_campaigns"
 } as const;
 
 export const FREE_GENERATION_LIMIT = 1;
@@ -5076,4 +5078,80 @@ export async function handoffProductToEcosystem(
     versionId: pinnedVersion.id,
     summary: `Transferred saved product blueprint (v${pinnedVersion.versionNumber}) as a draft asset to ${targetApp}.`
   };
+}
+
+export interface ProductCampaignDraftInput {
+  requestId: string;
+  objective: string;
+  requestedCount: number;
+  posts: Array<{ title?: string; hook?: string; singlePost?: string; threadParts?: string[]; category?: string }>;
+}
+
+/** Persist generated campaign drafts atomically in the native ThreadsWorks library. */
+export async function createProductCampaignDrafts(
+  db: Firestore,
+  ownerId: string,
+  productId: string,
+  rawInput: ProductCampaignDraftInput
+): Promise<{ campaign: Record<string, any>; posts: Array<Record<string, any>>; reused: boolean; intelligenceSynced: boolean }> {
+  const requestId = typeof rawInput.requestId === "string" ? rawInput.requestId.trim().slice(0, 120) : "";
+  const objective = typeof rawInput.objective === "string" ? rawInput.objective.trim().slice(0, 280) : "";
+  const requestedCount = Number(rawInput.requestedCount);
+  if (!requestId || !objective || !Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 7 || !Array.isArray(rawInput.posts) || rawInput.posts.length !== requestedCount) {
+    throw new ProductWorksValidationError("A campaign needs a request key, objective, and the complete selected set of 1, 4, or 7 posts.");
+  }
+  if (![1, 4, 7].includes(requestedCount)) throw new ProductWorksValidationError("Choose 1, 4, or 7 campaign posts.");
+
+  const product = await getProduct(db, ownerId, productId);
+  const project = await getProject(db, ownerId, product.projectId);
+  const businessId = project.businessId || "default";
+  const completedSections = product.sections.filter((section) => section.status === "completed" && section.blocks.length > 0);
+  if (completedSections.length === 0) throw new ProductWorksConflictError("Finish and save at least one product section before creating a campaign.");
+  const version = await ensureImmutableVersionForProduct(db, product, `Campaign source v${product.currentVersion}`, "product_content_campaign");
+  const posts = rawInput.posts.map((post, index) => {
+    const text = String(post?.singlePost || post?.threadParts?.[0] || "").trim();
+    if (!text || text.length > 500) throw new ProductWorksValidationError(`Campaign post ${index + 1} must contain 1–500 characters.`);
+    const hook = String(post?.hook || text.split(/\n|[.!?]/, 1)[0] || "").trim().slice(0, 260);
+    return { title: String(post?.title || `${product.title} — Campaign ${index + 1}`).trim().slice(0, 140), hook, singlePost: text, category: ["attention", "trust", "sales"].includes(String(post?.category)) ? String(post.category) : "trust" };
+  });
+  const campaignId = `pwc_${createHash("sha256").update([ownerId, businessId, product.id, version.id, requestId].join("\u0000")).digest("hex").slice(0, 36)}`;
+  const campaignRef = db.collection(PRODUCTWORKS_COLLECTIONS.CAMPAIGNS).doc(campaignId);
+  const now = new Date().toISOString();
+  const postRefs = posts.map((_, index) => db.collection("posts").doc(`pwcpost_${createHash("sha256").update(`${campaignId}\u0000${index}`).digest("hex").slice(0, 32)}`));
+  const campaign = {
+    id: campaignId, ownerId, businessId: businessId, projectId: project.id, productId: product.id,
+    productVersionId: version.id, sourceAppId: "productworks", targetAppId: "threadsworks", objective,
+    cadence: "daily", status: "drafts_created", postIds: postRefs.map((ref) => ref.id), requestedCount,
+    createdAt: now, updatedAt: now
+  };
+  let reused = false;
+  await db.runTransaction(async (tx: any) => {
+    const existing = await tx.get(campaignRef);
+    if (existing.exists) {
+      const stored = existing.data() || {};
+      if (stored.ownerId !== ownerId || stored.businessId !== businessId || stored.productId !== product.id || stored.productVersionId !== version.id) throw new ProductWorksAccessError();
+      reused = true;
+      return;
+    }
+    const existingPosts = await Promise.all(postRefs.map((ref) => tx.get(ref)));
+    if (existingPosts.some((snap: any) => snap.exists)) throw new ProductWorksConflictError("A campaign draft already uses this idempotency key but has no matching campaign receipt.");
+    tx.set(campaignRef, campaign);
+    postRefs.forEach((ref, index) => tx.set(ref, {
+      id: ref.id, userId: ownerId, businessId: businessId, projectId: project.id,
+      title: posts[index].title, hook: posts[index].hook, singlePost: posts[index].singlePost,
+      threadParts: [posts[index].singlePost], topic: product.title, pillarTitle: "ProductWorks Campaign",
+      category: posts[index].category, stage: "Draft", status: "draft", isPublished: false,
+      scheduledFor: null, format: "single", sourceProductId: product.id, sourceVersionId: version.id,
+      sourceCampaignId: campaignId, notes: `Editable draft from ProductWorks campaign (product version ${version.versionNumber}). Review before scheduling or publishing.`,
+      createdAt: now, updatedAt: now, isFavorite: false
+    }));
+  });
+
+  if (!reused) recordProductWorksEvent(db, ownerId, "product_content_campaign_created", { campaignId, productId: product.id, productVersionId: version.id, postCount: requestedCount }).catch(() => {});
+  const postSnapshots = await Promise.all(postRefs.map((ref) => ref.get()));
+  const savedPosts = postSnapshots.map((snap: any) => snap.data()).filter(Boolean);
+  if (savedPosts.length !== requestedCount) throw new ProductWorksConflictError("Campaign drafts were not fully saved. Retry safely to reconcile the saved campaign.");
+  const syncResults = await Promise.all(savedPosts.map((post: any) => syncHistoricalPostFromCanonicalStore(db, ownerId, post.id)));
+  const storedCampaign = await campaignRef.get();
+  return { campaign: storedCampaign.data() || campaign, posts: savedPosts, reused, intelligenceSynced: syncResults.every((result) => result.indexed) };
 }
