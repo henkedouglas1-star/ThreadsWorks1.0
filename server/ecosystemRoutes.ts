@@ -680,6 +680,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       sourceAssetId: sourceAssetId || null,
       provenance: safeProvenance,
       isolatedExperiment: cleanAppId === "projectz",
+      contributeToIntelligence: contributeToIntelligence !== false && cleanAppId !== "projectz",
       version: 1,
       versions: [{ version: 1, savedAt: now, sections, inputs: inputs || {} }],
       createdAt: now,
@@ -706,35 +707,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       });
     }
 
-    // Optional Shared Intelligence contribution (never leaks Project Z into production apps)
-    if (contributeToIntelligence !== false && cleanAppId !== "projectz") {
-      await contributeSharedIntelligence(
-        {
-          userId: caller.uid,
-          sourceAppId: cleanAppId,
-          projectId: assetProjectId || undefined,
-          category:
-            cleanAppId === "creatorworks"
-              ? "identity"
-              : cleanAppId === "demandworks"
-              ? "research"
-              : cleanAppId === "offerworks"
-              ? "offer"
-              : cleanAppId === "productworks"
-              ? "product"
-              : "business",
-          factType: cleanToolId,
-          provenance: safeProvenance,
-          data: { title: cleanTitle, summary: Object.values(sections).join(" ").slice(0, 500) },
-          confidence: "high"
-        },
-        db
-      ).catch((err) => {
-        if (err instanceof IntelligenceIntegrityError) {
-          console.warn("[ECOSYSTEM_ASSETS] Blocked invalid provenance contribution:", err.message);
-        }
-      });
-    }
+    // Canonical asset is the memory source; do not create a stale independent copy.
 
     return res.json({ asset: record });
   });
@@ -764,6 +737,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
         inputs,
         version: nextVersion,
         versions: nextVersions,
+        ...(typeof req.body?.contributeToIntelligence === "boolean" ? { contributeToIntelligence: req.body.contributeToIntelligence && existing.appId !== "projectz" } : {}),
         updatedAt: now
       },
       { merge: true }
