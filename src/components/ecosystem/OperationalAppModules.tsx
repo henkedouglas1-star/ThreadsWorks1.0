@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -262,7 +262,7 @@ export function SalesWorksCrmModule({
 // =========================================================================
 // 2. STOREWORKS LISTINGS & DISCOUNTS (Stripe Connect Honestly Gated)
 // =========================================================================
-export function StoreWorksModule() {
+export function StoreWorksModule({ initialListingId, onInitialListingOpened }: { initialListingId?: string | null; onInitialListingOpened?: () => void } = {}) {
   const [listings, setListings] = useState<any[]>([]);
   const [stripeConnectConfigured, setStripeConnectConfigured] = useState(false);
   const [statusNote, setStatusNote] = useState("");
@@ -275,48 +275,82 @@ export function StoreWorksModule() {
   const [discountPercent, setDiscountPercent] = useState("0");
   const [isBundle, setIsBundle] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editingListingId, setEditingListingId] = useState<string | null>(null);
+  const onInitialListingOpenedRef = useRef(onInitialListingOpened);
+  onInitialListingOpenedRef.current = onInitialListingOpened;
 
   useEffect(() => {
     ecosystemFetch<{ listings: any[]; stripeConnectConfigured: boolean; marketplaceStatusNote: string }>(
       "/api/ecosystem/store/listings"
     )
       .then((d) => {
-        setListings(d.listings || []);
+        const loadedListings = d.listings || [];
+        setListings(loadedListings);
         setStripeConnectConfigured(Boolean(d.stripeConnectConfigured));
         setStatusNote(d.marketplaceStatusNote || "");
+        if (initialListingId) {
+          const transferred = loadedListings.find((listing) => listing.id === initialListingId);
+          if (transferred) {
+            setEditingListingId(transferred.id);
+            setTitle(transferred.title || "");
+            setDescription(transferred.description || "");
+            setPriceDollars(String((Number(transferred.priceCents) || 0) / 100));
+            onInitialListingOpenedRef.current?.();
+          } else {
+            setError("The transferred StoreWorks listing is not available in this account.");
+          }
+        }
       })
       .catch((e) => setError(e?.message || "Failed to load StoreWorks catalog."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialListingId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
     setError(null);
+    const priceCents = Math.round((Number(priceDollars) || 0) * 100);
     try {
-      const data = await ecosystemFetch<{ listing: any }>("/api/ecosystem/store/listings", {
-        method: "POST",
-        body: {
-          title: title.trim(),
-          description: description.trim(),
-          priceCents: Math.round((Number(priceDollars) || 0) * 100),
-          discountCode: discountCode.trim(),
-          discountPercent: Number(discountPercent) || 0,
-          isBundle,
-          status: "published"
-        }
-      });
-      setListings((prev) => [data.listing, ...prev]);
+      if (editingListingId) {
+        const data = await ecosystemFetch<{ listing: any }>(`/api/ecosystem/store/listings/${editingListingId}`, {
+          method: "PUT",
+          body: { title: title.trim(), description: description.trim(), priceCents }
+        });
+        setListings((prev) => prev.map((listing) => listing.id === editingListingId ? data.listing : listing));
+        setEditingListingId(null);
+      } else {
+        const data = await ecosystemFetch<{ listing: any }>("/api/ecosystem/store/listings", {
+          method: "POST",
+          body: {
+            title: title.trim(),
+            description: description.trim(),
+            priceCents,
+            discountCode: discountCode.trim(),
+            discountPercent: Number(discountPercent) || 0,
+            isBundle,
+            status: "published"
+          }
+        });
+        setListings((prev) => [data.listing, ...prev]);
+        setDiscountCode("");
+        setDiscountPercent("0");
+      }
       setTitle("");
       setDescription("");
-      setDiscountCode("");
-      setDiscountPercent("0");
+      setPriceDollars("29");
     } catch (err: any) {
       setError(err?.message || "Failed to save listing.");
     } finally {
       setSaving(false);
     }
+  };
+
+  const edit = (listing: any) => {
+    setEditingListingId(listing.id);
+    setTitle(listing.title || "");
+    setDescription(listing.description || "");
+    setPriceDollars(String((Number(listing.priceCents) || 0) / 100));
   };
 
   const remove = async (id: string) => {
@@ -373,7 +407,7 @@ export function StoreWorksModule() {
           </label>
           <button type="submit" disabled={saving} className={BTN_PRIMARY}>
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            Save Listing
+            {editingListingId ? "Save Listing Changes" : "Save Listing"}
           </button>
         </div>
       </form>
@@ -387,7 +421,7 @@ export function StoreWorksModule() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {listings.map((item) => (
-            <div key={item.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col justify-between gap-3">
+            <div key={item.id} className={`rounded-xl border ${item.id === editingListingId ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-900" : "border-slate-200 dark:border-zinc-800"} bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col justify-between gap-3`}>
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-slate-950 dark:text-white">{item.title}</span>
@@ -400,7 +434,10 @@ export function StoreWorksModule() {
                   <span>CHECKOUT: {stripeConnectConfigured ? "LIVE" : "AWAITING STRIPE CONNECT"}</span>
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => edit(item)} className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
+                  Edit listing
+                </button>
                 <button type="button" onClick={() => remove(item.id)} className="text-xs text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer">
                   <Trash2 className="h-3.5 w-3.5" /> Remove
                 </button>
@@ -416,7 +453,7 @@ export function StoreWorksModule() {
 // =========================================================================
 // 3. DELIVERYWORKS DIGITAL PORTAL & COURSE HOSTING
 // =========================================================================
-export function DeliveryWorksModule() {
+export function DeliveryWorksModule({ initialItemId, onInitialItemOpened }: { initialItemId?: string | null; onInitialItemOpened?: () => void } = {}) {
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -425,13 +462,32 @@ export function DeliveryWorksModule() {
   const [welcomeNote, setWelcomeNote] = useState("");
   const [accessInstructions, setAccessInstructions] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const onInitialItemOpenedRef = useRef(onInitialItemOpened);
+  onInitialItemOpenedRef.current = onInitialItemOpened;
 
   useEffect(() => {
     ecosystemFetch<{ items: any[] }>("/api/ecosystem/delivery/items")
-      .then((d) => setItems(d.items || []))
+      .then((d) => {
+        const loadedItems = d.items || [];
+        setItems(loadedItems);
+        if (initialItemId) {
+          const transferred = loadedItems.find((item) => item.id === initialItemId);
+          if (transferred) {
+            setEditingItemId(transferred.id);
+            setTitle(transferred.title || "");
+            setDeliveryType(transferred.deliveryType === "course" ? "course" : "digital_download");
+            setWelcomeNote(transferred.welcomeNote || "");
+            setAccessInstructions(transferred.accessInstructions || "");
+            onInitialItemOpenedRef.current?.();
+          } else {
+            setError("The transferred DeliveryWorks draft is not available in this account.");
+          }
+        }
+      })
       .catch((e) => setError(e?.message || "Failed to load delivery items."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialItemId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -439,14 +495,24 @@ export function DeliveryWorksModule() {
     setSaving(true);
     setError(null);
     try {
-      const data = await ecosystemFetch<{ item: any }>("/api/ecosystem/delivery/items", {
-        method: "POST",
-        body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
-      });
-      setItems((prev) => [data.item, ...prev]);
+      if (editingItemId) {
+        const data = await ecosystemFetch<{ item: any }>(`/api/ecosystem/delivery/items/${editingItemId}`, {
+          method: "PUT",
+          body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
+        });
+        setItems((prev) => prev.map((item) => item.id === editingItemId ? data.item : item));
+        setEditingItemId(null);
+      } else {
+        const data = await ecosystemFetch<{ item: any }>("/api/ecosystem/delivery/items", {
+          method: "POST",
+          body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
+        });
+        setItems((prev) => [data.item, ...prev]);
+      }
       setTitle("");
       setWelcomeNote("");
       setAccessInstructions("");
+      setDeliveryType("digital_download");
     } catch (err: any) {
       setError(err?.message || "Failed to save delivery package.");
     } finally {
@@ -454,9 +520,22 @@ export function DeliveryWorksModule() {
     }
   };
 
+  const edit = (item: any) => {
+    setEditingItemId(item.id);
+    setTitle(item.title || "");
+    setDeliveryType(item.deliveryType === "course" ? "course" : "digital_download");
+    setWelcomeNote(item.welcomeNote || "");
+    setAccessInstructions(item.accessInstructions || "");
+  };
+
   const remove = async (id: string) => {
-    await ecosystemFetch(`/api/ecosystem/delivery/items/${id}`, { method: "DELETE" });
-    setItems((prev) => prev.filter((i) => i.id !== id));
+    try {
+      await ecosystemFetch(`/api/ecosystem/delivery/items/${id}`, { method: "DELETE" });
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      if (editingItemId === id) setEditingItemId(null);
+    } catch (err: any) {
+      setError(err?.message || "Failed to remove delivery package.");
+    }
   };
 
   return (
@@ -484,7 +563,7 @@ export function DeliveryWorksModule() {
         <div className="md:col-span-2 flex justify-end">
           <button type="submit" disabled={saving} className={BTN_PRIMARY}>
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            Create Delivery Package
+            {editingItemId ? "Save Delivery Changes" : "Create Delivery Package"}
           </button>
         </div>
       </form>
@@ -498,7 +577,7 @@ export function DeliveryWorksModule() {
       ) : (
         <div className="space-y-3">
           {items.map((item) => (
-            <div key={item.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div key={item.id} className={`rounded-xl border ${item.id === editingItemId ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-900" : "border-slate-200 dark:border-zinc-800"} bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3`}>
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-slate-950 dark:text-white">{item.title}</span>
@@ -526,6 +605,9 @@ export function DeliveryWorksModule() {
                   className={BTN_SECONDARY}
                 >
                   <Download className="h-3.5 w-3.5" /> Portal HTML
+                </button>
+                <button type="button" onClick={() => edit(item)} className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
+                  Edit
                 </button>
                 <button type="button" onClick={() => remove(item.id)} className="p-2 text-rose-600 dark:text-rose-400 cursor-pointer">
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1590,6 +1672,7 @@ export function SharedIntelligenceMemoryPanel() {
           Inspect and delete facts saved across ContentPaysUs applications. Project Z sandbox experiments are strictly isolated and never pollute your production memory.
         </p>
       </div>
+      <HistoricalContentIndexControls />
       {error && <div className="text-xs text-rose-600">{error}</div>}
       {loading ? (
         <div className="text-xs text-slate-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading shared memory...</div>
@@ -1617,5 +1700,100 @@ export function SharedIntelligenceMemoryPanel() {
         </div>
       )}
     </div>
+  );
+}
+
+function HistoricalContentIndexControls() {
+  const [audit, setAudit] = useState<any>(null);
+  const [backfill, setBackfill] = useState<any>(null);
+  const [lastPage, setLastPage] = useState<any>(null);
+  const [busy, setBusy] = useState<"audit" | "index" | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const refresh = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [coverage, index] = await Promise.all([
+        ecosystemFetch<{ audit: any }>("/api/intelligence/content-backfill/audit"),
+        ecosystemFetch<{ status: any }>("/api/intelligence/content-backfill")
+      ]);
+      setAudit(coverage.audit);
+      setBackfill(index.status);
+    } catch (err: any) {
+      setError(err?.message || "Could not load historical content index status.");
+    } finally { setLoading(false); }
+  };
+
+  useEffect(() => { void refresh(); }, []);
+
+  const runAudit = async (restart = false) => {
+    setBusy("audit"); setError(""); setNotice("");
+    try {
+      const result = await ecosystemFetch<{ state: any; page: any; coveragePercent: number; dryRun: boolean }>("/api/intelligence/content-backfill/audit", {
+        method: "POST", body: { pageSize: 100, restart }
+      });
+      setAudit(result.state); setLastPage(result.page);
+      setNotice(result.state.status === "complete" ? `Coverage audit complete: ${result.coveragePercent}% indexed.` : `Audited ${result.page.scanned} ${result.page.source || ""} records; continue to resume.`);
+    } catch (err: any) { setError(err?.message || "Coverage audit page failed. Retry to resume safely."); }
+    finally { setBusy(null); }
+  };
+
+  const indexNextPage = async () => {
+    setBusy("index"); setError(""); setNotice("");
+    try {
+      const result = await ecosystemFetch<{ state: any; page: any }>("/api/intelligence/content-backfill", {
+        method: "POST", body: { pageSize: 50 }
+      });
+      setBackfill(result.state); setLastPage(result.page);
+      setNotice(result.state.status === "complete" ? "Historical index is complete for this business." : `Indexed ${result.page.indexed} ${result.page.source || ""} records; continue to resume.`);
+    } catch (err: any) { setError(err?.message || "Index page failed. Retry to resume safely."); }
+    finally { setBusy(null); }
+  };
+
+  const counts = audit?.counts || {};
+  const eligible = Number(counts.postsEligible || 0) + Number(counts.analyticsEligible || 0);
+  const indexed = Number(counts.postsIndexed || 0) + Number(counts.analyticsIndexed || 0);
+  const percent = eligible ? Math.round(indexed * 100 / eligible) : audit?.status === "complete" ? 100 : 0;
+
+  return (
+    <section className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/20 p-4 space-y-3" aria-labelledby="historical-index-heading">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h4 id="historical-index-heading" className="text-sm font-bold text-slate-950 dark:text-white">Historical Content Intelligence</h4>
+          <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-1">Default business workspace (primary). The audit is read-only; indexing adds shared memory projections while original posts remain canonical.</p>
+        </div>
+        <button type="button" className={BTN_SECONDARY} onClick={() => void refresh()} disabled={loading || Boolean(busy)}>
+          {loading ? "Loading…" : "Refresh status"}
+        </button>
+      </div>
+      {loading ? <div className="text-xs text-slate-500">Loading index status…</div> : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Coverage audit</span><span className="text-[10px] uppercase font-bold text-indigo-700 dark:text-indigo-300">{audit?.status || "ready"}</span></div>
+            <div className="text-xl font-bold">{percent}%</div>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-400">{indexed} indexed of {eligible} eligible · {counts.postsMissing || 0} posts and {counts.analyticsMissing || 0} analytics records missing</p>
+            <p className="text-[10px] text-slate-500">{counts.metricsAvailable || 0} with available metrics · {counts.metricsUnavailable || 0} unavailable · {counts.matchedMetrics || 0} matched to published posts</p>
+            <p className="text-[10px] text-slate-500">{counts.favorites || 0} favorites · {counts.skippedWrongBusiness || 0} records excluded from other businesses</p>
+            <button type="button" className={BTN_SECONDARY} onClick={() => void runAudit(audit?.status === "complete")} disabled={Boolean(busy)}>
+              {busy === "audit" ? "Auditing next page…" : audit?.status === "complete" ? "Run audit again" : "Audit next page"}
+            </button>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Index backfill</span><span className="text-[10px] uppercase font-bold text-indigo-700 dark:text-indigo-300">{backfill?.status || "ready"}</span></div>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-400">{backfill?.counts?.posts || 0} posts · {backfill?.counts?.analytics || 0} analytics · {backfill?.counts?.matchedMetrics || 0} matched metrics</p>
+            <p className="text-[10px] text-slate-500">Pages are resumable. Review audit coverage before deciding whether to continue indexing.</p>
+            <button type="button" className={BTN_PRIMARY} onClick={() => void indexNextPage()} disabled={Boolean(busy) || backfill?.status === "complete"}>
+              {busy === "index" ? "Indexing next page…" : backfill?.status === "complete" ? "Backfill complete" : "Index next page"}
+            </button>
+          </div>
+        </div>
+      )}
+      {lastPage && <p className="text-[10px] text-slate-500">Last page: {lastPage.scanned || 0} scanned, {lastPage.indexed ?? lastPage.eligible ?? 0} indexed/covered.</p>}
+      {notice && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</p>}
+      {error && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{error}</p>}
+    </section>
   );
 }
