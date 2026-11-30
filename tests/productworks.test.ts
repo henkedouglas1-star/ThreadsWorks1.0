@@ -936,18 +936,18 @@ test("ecosystem asset persistence enforces project existence and owner-scoped cr
   }
 });
 
-test("ProductWorks OfferWorks receiver can load, edit, save, and reopen its exact version-pinned draft", async () => {
+test("ProductWorks FunnelWorks receiver can load, edit, save, and reopen its exact version-pinned draft", async () => {
   const db = createMockFirestore();
   const product = await startProductGenerationJob(db, {
-    ownerId: "offer_owner",
+    ownerId: "funnel_owner",
     input: { idea: "A practical guide to first-time creator offer design.", format: "guide" },
     aiProvider: createStubAiProvider(),
     runInline: true
   });
-  const handoff = await handoffProductToEcosystem(db, "offer_owner", product.product.id, "offerworks");
+  const handoff = await handoffProductToEcosystem(db, "funnel_owner", product.product.id, "funnelworks");
   const auth = {
     async verifyIdToken(token: string) {
-      if (token === "offer_owner_token") return { uid: "offer_owner" };
+      if (token === "funnel_owner_token") return { uid: "funnel_owner" };
       if (token === "other_owner_token") return { uid: "other_owner" };
       throw new Error("Invalid token");
     }
@@ -963,20 +963,21 @@ test("ProductWorks OfferWorks receiver can load, edit, save, and reopen its exac
   });
 
   try {
-    const loaded = await getAssets("offer_owner_token");
+    const loaded = await getAssets("funnel_owner_token");
     assert.equal(loaded.status, 200);
     const payload = await loaded.json() as { assets: Array<any> };
     const offer = payload.assets.find((asset) => asset.id === handoff.createdId);
     assert.ok(offer, "receiver lists the exact transferred record");
-    assert.equal(offer.toolId, "core_offer_builder");
+    assert.equal(offer.toolId, "landing_page_copy");
     assert.equal(offer.sourceProductId, product.product.id);
     assert.equal(offer.sourceVersionId, handoff.versionId);
     assert.equal(offer.sourceProjectId, product.product.projectId);
     assert.equal(offer.businessId, db._store.get("productworks_projects")?.get(product.product.projectId)?.businessId);
-    assert.ok(offer.sections.offerNameOptions);
-    assert.ok(offer.sections.corePromise);
-    assert.ok(offer.sections.deliverables);
-    assert.ok(offer.sections.fitCriteria);
+    assert.ok(offer.sections.heroSection);
+    assert.ok(offer.sections.valueBullets);
+    assert.ok(offer.sections.ctaCopy);
+    assert.equal(offer.sections.ctaCopy.includes("http"), false);
+    assert.equal(offer.sections.ctaCopy.includes("$"), false);
 
     const forbidden = await fetch(`${baseUrl}/${handoff.createdId}`, {
       method: "PUT",
@@ -990,19 +991,19 @@ test("ProductWorks OfferWorks receiver can load, edit, save, and reopen its exac
       headers: { Authorization: "Bearer offer_owner_token", "Content-Type": "application/json" },
       body: JSON.stringify({
         title: offer.title,
-        inputs: { ...offer.inputs, offerIdea: "Reviewed offer title" },
-        sections: { ...offer.sections, corePromise: "Reviewed and edited offer promise." }
+        inputs: { ...offer.inputs, offerName: "Reviewed landing page title" },
+        sections: { ...offer.sections, corePromise: "Reviewed landing page value copy." }
       })
     });
     assert.equal(save.status, 200);
     const saved = await save.json() as { asset: { version: number; versions: Array<any> } };
     assert.equal(saved.asset.version, offer.version + 1);
-    assert.equal(saved.asset.versions[saved.asset.versions.length - 1].sections.corePromise, "Reviewed and edited offer promise.");
+    assert.equal(saved.asset.versions[saved.asset.versions.length - 1].sections.valueBullets, "Reviewed landing page value copy.");
 
-    const reopened = await getAssets("offer_owner_token");
+    const reopened = await getAssets("funnel_owner_token");
     const reopenedAsset = ((await reopened.json()) as { assets: Array<any> }).assets.find((asset) => asset.id === handoff.createdId);
-    assert.equal(reopenedAsset.sections.corePromise, "Reviewed and edited offer promise.");
-    assert.equal(reopenedAsset.inputs.offerIdea, "Reviewed offer title");
+    assert.equal(reopenedAsset.sections.valueBullets, "Reviewed landing page value copy.");
+    assert.equal(reopenedAsset.inputs.offerName, "Reviewed landing page title");
     assert.equal(reopenedAsset.sourceVersionId, handoff.versionId);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
