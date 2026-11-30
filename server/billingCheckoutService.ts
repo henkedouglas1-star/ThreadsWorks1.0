@@ -31,16 +31,10 @@ export async function createBillingCheckoutSession(
     }
   }
 
-  // Check if customer already exists for this user in Firestore
-  let customerId: string | undefined;
-  try {
-    const userDoc = await db.collection("users").doc(userId).get();
-    if (userDoc.exists) {
-      customerId = userDoc.data()?.stripeCustomerId;
-    }
-  } catch (err) {
-    console.warn(`[CHECKOUT] Could not fetch customer ID for user ${userId}:`, err);
-  }
+  // Never trust customer IDs from client-writable user profiles.
+  const customerRecord = await db.collection("stripe_customers_by_user").doc(userId).get();
+  const customerData = customerRecord.data();
+  const customerId = typeof customerData?.customerId === "string" && customerData.customerId.startsWith("cus_") ? customerData.customerId : undefined;
 
   const sessionParams: any = {
     payment_method_types: ["card"],
@@ -103,13 +97,13 @@ export async function createBillingCustomerPortalSession(
   returnUrl: string
 ): Promise<{ url: string }> {
   const stripe = getStripe();
-  const userDoc = await db.collection("users").doc(userId).get();
+  const userDoc = await db.collection("stripe_customers_by_user").doc(userId).get();
   
-  if (!userDoc.exists || !userDoc.data()?.stripeCustomerId) {
+  if (!userDoc.exists || !userDoc.data()?.customerId) {
     throw new Error("No active Stripe customer found for this user account.");
   }
 
-  const customerId = userDoc.data()?.stripeCustomerId;
+  const customerId = userDoc.data()?.customerId;
   const session = await stripe.billingPortal.sessions.create({
     customer: customerId,
     return_url: returnUrl,
