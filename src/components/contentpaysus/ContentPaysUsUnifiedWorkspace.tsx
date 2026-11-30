@@ -115,6 +115,7 @@ export function ContentPaysUsUnifiedWorkspace({
     Record<string, { toolId: string; inputs: Record<string, string>; sections: Record<string, string>; title: string }>
   >({});
   const [incomingTransfer, setIncomingTransfer] = useState<ToolTransferPayload | null>(null);
+  const [pendingSavedAsset, setPendingSavedAsset] = useState<{ appId: string; assetId: string } | null>(null);
 
   // Shared projects state (strictly separates empty collection from permission / load errors)
   const [projects, setProjects] = useState<EcosystemProject[]>([]);
@@ -183,6 +184,7 @@ export function ContentPaysUsUnifiedWorkspace({
     setSubmittingProject(false);
     setActiveEcosystemAppId(null);
     setDraftCache({});
+    setPendingSavedAsset(null);
     setIncomingTransfer(null);
     setActiveSubTab("applications");
 
@@ -237,6 +239,11 @@ export function ContentPaysUsUnifiedWorkspace({
     }
     setActiveSubTab("applications");
     setActiveEcosystemAppId(appId);
+  };
+
+  const handleOpenEcosystemDraft = (appId: string, assetId: string) => {
+    setPendingSavedAsset({ appId, assetId });
+    handleLaunchApp(appId);
   };
 
   const handleTransferToApp = (payload: ToolTransferPayload) => {
@@ -433,9 +440,9 @@ export function ContentPaysUsUnifiedWorkspace({
       case "salesworks":
         return <SalesWorksCrmModule onTransferToApp={handleTransferToApp} />;
       case "storeworks":
-        return <StoreWorksModule />;
+        return <StoreWorksModule initialListingId={pendingSavedAsset?.appId === "storeworks" ? pendingSavedAsset.assetId : null} onInitialListingOpened={() => setPendingSavedAsset(null)} />;
       case "deliveryworks":
-        return <DeliveryWorksModule />;
+        return <DeliveryWorksModule initialItemId={pendingSavedAsset?.appId === "deliveryworks" ? pendingSavedAsset.assetId : null} onInitialItemOpened={() => setPendingSavedAsset(null)} />;
       case "communityworks":
         return <CommunityWorksModule currentUid={user?.uid} />;
       case "meetingworks":
@@ -648,6 +655,7 @@ export function ContentPaysUsUnifiedWorkspace({
               {activeAppObj.id === "productworks" && (
                 <ProductWorksStudio
                   onNavigateToThreadsWorksLibrary={() => onNavigateToTab("calendar")}
+                  onOpenEcosystemDraft={handleOpenEcosystemDraft}
                   onOpenOriginalStudio={onOpenProductWorksStudio}
                 />
               )}
@@ -674,6 +682,8 @@ export function ContentPaysUsUnifiedWorkspace({
                   onTransferToApp={handleTransferToApp}
                   onSendBriefToThreadsWorks={handleSendBriefToThreadsWorks}
                   onProfileSynced={onRefreshProfile}
+                  pendingSavedAssetId={pendingSavedAsset?.appId === activeAppObj.id && activeAppObj.id !== "storeworks" && activeAppObj.id !== "deliveryworks" ? pendingSavedAsset.assetId : null}
+                  onConsumePendingSavedAsset={() => setPendingSavedAsset(null)}
                 />
               )}
             </div>
