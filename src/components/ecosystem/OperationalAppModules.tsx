@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 21510)
-Total output lines: 1717
-
 import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
@@ -854,7 +851,122 @@ export function MeetingWorksModule({
       body: { newChatMessage: msg }
     });
     setMeetings((prev) => prev.map((m) => (m.id === meetingId ? data.meeting : m)));
-    setChatByMeeting((prev) => ({ ...prev, [me…1510 tokens truncated…oad proof library."))
+    setChatByMeeting((prev) => ({ ...prev, [meetingId]: "" }));
+  };
+
+  return (
+    <div className={CARD_CLS}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
+            <Video className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            MeetingWorks Rooms, Appointments & In-Room Chat
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-zinc-400">
+            Schedule discovery calls and workshops with persistent agendas, shareable invite codes, product links, and chat notes.
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+          In Development · Live Audio/Video Gated
+        </span>
+      </div>
+
+      <div className="rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-950/25 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+        <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+        <span>
+          {mediaNote ||
+            "Persistent rooms, scheduling, invitations, agendas, in-room chat, and AI post-call summaries are live. Browser-native live audio/video/screen sharing requires external WebRTC SFU/TURN infrastructure."}
+        </span>
+      </div>
+
+      {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}
+
+      <form onSubmit={createMeeting} className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
+        <input className={INPUT_CLS} placeholder="Meeting / Workshop title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
+        <input className={INPUT_CLS} type="datetime-local" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} />
+        <input className={INPUT_CLS} placeholder="Meeting agenda" value={agenda} onChange={(e) => setAgenda(e.target.value)} />
+        <input className={INPUT_CLS} placeholder="Optional product / offer link to share in-room" value={productLink} onChange={(e) => setProductLink(e.target.value)} />
+        <div className="md:col-span-2 flex justify-end">
+          <button type="submit" className={BTN_PRIMARY}>
+            <Calendar className="h-3.5 w-3.5" /> Create Persistent Room
+          </button>
+        </div>
+      </form>
+
+      {loading ? (
+        <div className="text-xs text-slate-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading rooms...</div>
+      ) : (
+        <div className="space-y-3">
+          {meetings.map((m) => (
+            <div key={m.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-slate-950 dark:text-white">{m.title}</div>
+                  <div className="text-[11px] font-mono text-slate-500">Invite Code: {m.inviteCode} · {m.scheduledFor}</div>
+                </div>
+                {onTransferToApp && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onTransferToApp({
+                        sourceAppId: "meetingworks",
+                        targetAppId: "meetingworks",
+                        title: `Summary: ${m.title}`,
+                        content: `Agenda: ${m.agenda}\nChat Notes:\n${(m.chatMessages || []).map((c: any) => `${c.sender}: ${c.text}`).join("\n")}`
+                      })
+                    }
+                    className={BTN_SECONDARY}
+                  >
+                    Send Notes to AI Summary <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              {m.agenda && <p className="text-xs text-slate-700 dark:text-zinc-300">Agenda: {m.agenda}</p>}
+              {(m.chatMessages || []).length > 0 && (
+                <div className="rounded-lg bg-white dark:bg-[#09090b] border border-slate-200 dark:border-zinc-800 p-2.5 space-y-1 max-h-36 overflow-y-auto">
+                  {m.chatMessages.map((msg: any) => (
+                    <div key={msg.id} className="text-xs text-slate-700 dark:text-zinc-300">
+                      <span className="font-semibold text-indigo-700 dark:text-indigo-400">{msg.sender}:</span> {msg.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <input
+                  className={INPUT_CLS}
+                  placeholder="Log meeting note or in-room chat message..."
+                  value={chatByMeeting[m.id] || ""}
+                  onChange={(e) => setChatByMeeting((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                />
+                <button type="button" onClick={() => sendRoomChat(m.id)} className={BTN_SECONDARY}>
+                  Send
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// =========================================================================
+// 6. PROOFWORKS EVIDENCE LIBRARY
+// =========================================================================
+export function ProofWorksModule() {
+  const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [customerName, setCustomerName] = useState("");
+  const [outcomeSummary, setOutcomeSummary] = useState("");
+  const [quote, setQuote] = useState("");
+  const [verificationTier, setVerificationTier] = useState("self_reported");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    ecosystemFetch<{ items: any[] }>("/api/ecosystem/proof")
+      .then((d) => setItems(d.items || []))
+      .catch((e) => setError(e?.message || "Failed to load proof library."))
       .finally(() => setLoading(false));
   }, []);
 
