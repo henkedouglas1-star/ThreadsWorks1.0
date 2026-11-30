@@ -4810,6 +4810,21 @@ export async function handoffProductToEcosystem(
 
   const now = new Date().toISOString();
   const formatDef = getFormatDefinition(product.format);
+  const handoffId = "pwh_" + createHash("sha256").update(JSON.stringify([ownerId, product.id, pinnedVersion.id, targetApp])).digest("hex").slice(0, 40);
+  async function saveDraftOnce(ref: import("firebase-admin/firestore").DocumentReference, data: Record<string, any>) {
+    await db.runTransaction(async tx => {
+      const existing = await tx.get(ref);
+      if (existing.exists) {
+        const stored = existing.data() || {};
+        if (stored.userId !== ownerId || stored.sourceProductId !== product.id || stored.sourceVersionId !== pinnedVersion.id) {
+          throw new ProductWorksConflictError("Existing handoff does not match this product version.");
+        }
+        return;
+      }
+      tx.set(ref, data);
+    });
+  }
+
 
   if (targetApp === "threadsworks") {
     // Strictly creates an editable DRAFT in ThreadsWorks library — NEVER auto-publishes or schedules
@@ -4826,8 +4841,8 @@ export async function handoffProductToEcosystem(
       "Reply or check my links if you'd like the full breakdown."
     ].join("\n");
 
-    const postRef = db.collection("posts").doc();
-    await postRef.set({
+    const postRef = db.collection("posts").doc(handoffId);
+    await saveDraftOnce(postRef, {
       id: postRef.id,
       userId: ownerId,
       title: `Launch Draft: ${product.title}`.slice(0, 140),
@@ -4873,7 +4888,7 @@ export async function handoffProductToEcosystem(
 
   if (targetApp === "storeworks") {
     // Creates a native StoreWorks DRAFT listing (status: "draft", priceCents: 0 — never auto-published)
-    const listingRef = db.collection("store_listings").doc();
+    const listingRef = db.collection("store_listings").doc(handoffId);
     const description = [
       product.subtitle || product.promisedOutcome,
       "",
@@ -4894,7 +4909,7 @@ export async function handoffProductToEcosystem(
       description,
       priceCents: 0
     };
-    await listingRef.set({
+    await saveDraftOnce(listingRef, {
       id: listingRef.id,
       userId: ownerId,
       businessId: productProject.businessId || "default",
@@ -4936,7 +4951,7 @@ export async function handoffProductToEcosystem(
 
   if (targetApp === "deliveryworks") {
     // Creates a native DeliveryWorks DRAFT item populated with modules from actual product sections
-    const deliveryRef = db.collection("delivery_items").doc();
+    const deliveryRef = db.collection("delivery_items").doc(handoffId);
     const modules = completedSections.slice(0, 20).map((s, idx) => ({
       id: s.id,
       title: `${idx + 1}. ${s.title}`,
@@ -4948,7 +4963,7 @@ export async function handoffProductToEcosystem(
     const deliveryType = product.format === "course" ? "course" : "digital_download";
     const welcomeNote = `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000);
     const accessInstructions = `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000);
-    await deliveryRef.set({
+    await saveDraftOnce(deliveryRef, {
       id: deliveryRef.id,
       userId: ownerId,
       businessId: productProject.businessId || "default",
@@ -4988,7 +5003,7 @@ export async function handoffProductToEcosystem(
   }
 
   // Structured draft asset handoff to OfferWorks / FunnelWorks
-  const assetRef = db.collection("ecosystem_assets").doc();
+  const assetRef = db.collection("ecosystem_assets").doc(handoffId);
   const tableOfContents = completedSections
     .map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`)
     .join("\n");
@@ -5035,7 +5050,7 @@ export async function handoffProductToEcosystem(
         qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
         pinnedVersionId: pinnedVersion.id
       };
-  await assetRef.set({
+  await saveDraftOnce(assetRef, {
     id: assetRef.id,
     userId: ownerId,
     appId: targetApp,
