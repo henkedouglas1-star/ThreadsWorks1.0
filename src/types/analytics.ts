@@ -194,6 +194,7 @@ export interface AnalyticsSyncSummary {
   hasInsightsPermission: boolean;
   error?: string | null;
   syncDurationMs?: number;
+  historicalIndexSync?: { status: "success" | "partial" | "failed" | "unavailable"; synced: number; failed: number; lastAttemptAt: string };
 }
 
 /**

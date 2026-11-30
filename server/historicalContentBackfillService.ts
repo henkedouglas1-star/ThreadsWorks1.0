@@ -344,3 +344,98 @@ export async function reconcileDeletedHistoricalPosts(db: Firestore, userId: str
   }
   return { posts: postProjections.length, analytics: deletedAnalytics, aliases: aliasCount };
 }
+
+/** Refresh one canonical post projection after an authenticated native-record save. */
+export async function syncHistoricalPostFromCanonicalStore(db: Firestore, userId: string, postId: string): Promise<{ indexed: boolean; businessId: string }> {
+  const snap = await db.collection("posts").doc(postId).get();
+  if (!snap.exists) {
+    await reconcileDeletedHistoricalPosts(db, userId, [postId]);
+    return { indexed: false, businessId: DEFAULT_BUSINESS_ID };
+  }
+  const raw = (snap.data() || {}) as Record<string, any>;
+  if (raw.userId !== userId) throw new Error("CONTENT_OWNER_MISMATCH");
+  const businessId = String(raw.businessId || raw.businessProfileId || DEFAULT_BUSINESS_ID);
+  if (!allowedBusiness(raw, businessId)) return { indexed: false, businessId };
+  const now = new Date().toISOString();
+  const projectionId = stableId(userId, businessId, "post", postId);
+  const projection = {
+    id: projectionId,
+    schemaVersion: 2,
+    ownerId: userId,
+    businessId,
+    sourceCollection: "posts",
+    sourceId: postId,
+    title: typeof raw.title === "string" ? raw.title.slice(0, 300) : null,
+    textSummary: String(raw.singlePost || raw.hook || raw.title || "").slice(0, 1200),
+    topic: typeof raw.topic === "string" ? raw.topic.slice(0, 200) : null,
+    status: publishedState(raw),
+    publishedAt: raw.publishedAt || raw.published_at || null,
+    createdAt: raw.createdAt || raw.created_at || null,
+    threadPartCount: Array.isArray(raw.threadParts) ? raw.threadParts.length : 1,
+    isFavorite: raw.isFavorite === true,
+    platformIds: platformIds(raw, postId),
+    indexedAt: now
+  };
+  await db.collection("shared_intelligence_historical_content").doc(projectionId).set(projection, { merge: true });
+  for (const platformId of projection.platformIds) {
+    const aliasRef = db.collection("shared_intelligence_content_aliases").doc(stableId(userId, businessId, platformId));
+    const alias = await aliasRef.get();
+    if (alias.exists && (alias.data()?.ownerId !== userId || alias.data()?.businessId !== businessId)) throw new Error("CONTENT_ALIAS_SCOPE_MISMATCH");
+    const priorIds = Array.isArray(alias.data()?.postSourceIds)
+      ? alias.data()!.postSourceIds.filter((id: unknown): id is string => typeof id === "string")
+      : typeof alias.data()?.postSourceId === "string" ? [alias.data()!.postSourceId] : [];
+    const postSourceIds = Array.from(new Set([...priorIds, postId])).sort();
+    await aliasRef.set({ ownerId: userId, businessId, platformId, postSourceIds, postSourceId: postSourceIds[0], updatedAt: now }, { merge: true });
+  }
+  return { indexed: true, businessId };
+}
+
+/** Refresh one verified Meta analytics record after a successful Threads analytics sync. */
+export async function syncHistoricalAnalyticsRecord(db: Firestore, userId: string, raw: Record<string, any>, businessId: string = DEFAULT_BUSINESS_ID): Promise<boolean> {
+  if (!userId || raw.userId !== userId || typeof raw.id !== "string" || !raw.id) return false;
+  const candidateIds = Array.from(new Set([raw.matchedContentPostId, raw.mediaId].filter((id): id is string => typeof id === "string" && id.length > 0)));
+  let linkedPostId: string | null = null;
+  let linkedStatus: string | null = null;
+  for (const candidateId of candidateIds) {
+    const alias = await db.collection("shared_intelligence_content_aliases").doc(stableId(userId, businessId, candidateId)).get();
+    const aliasData = alias.data();
+    if (!alias.exists || aliasData?.ownerId !== userId || aliasData?.businessId !== businessId || typeof aliasData?.postSourceId !== "string") continue;
+    const postProjection = await db.collection("shared_intelligence_historical_content").doc(stableId(userId, businessId, "post", aliasData.postSourceId)).get();
+    const postData = postProjection.data();
+    if (postProjection.exists && postData?.ownerId === userId && postData?.businessId === businessId && postData?.sourceCollection === "posts") {
+      linkedPostId = aliasData.postSourceId;
+      linkedStatus = String(postData.status || "unknown");
+      break;
+    }
+  }
+  const metricFieldAvailability = raw.metricFieldAvailability && typeof raw.metricFieldAvailability === "object" ? raw.metricFieldAvailability : {};
+  const sourceMetrics = raw.metrics && typeof raw.metrics === "object" ? raw.metrics : {};
+  const metrics: Record<string, number> = {};
+  for (const key of ["views", "likes", "replies", "reposts", "quotes"]) {
+    if (metricFieldAvailability[key] === true && typeof sourceMetrics[key] === "number" && Number.isFinite(sourceMetrics[key]) && sourceMetrics[key] >= 0) metrics[key] = sourceMetrics[key];
+  }
+  const metricsAvailable = raw.metricsAvailable === true && linkedStatus === "published" && Object.keys(metrics).length > 0;
+  const observedAt = raw.lastSyncedAt || raw.syncedAt || null;
+  const observedTime = typeof observedAt === "string" ? Date.parse(observedAt) : NaN;
+  const projectionId = stableId(userId, businessId, "analytics", raw.id);
+  await db.collection("shared_intelligence_historical_content").doc(projectionId).set({
+    id: projectionId,
+    schemaVersion: 2,
+    ownerId: userId,
+    businessId,
+    sourceCollection: "analytics_posts",
+    sourceId: raw.id,
+    platformPostId: typeof raw.mediaId === "string" ? raw.mediaId : null,
+    linkedPostId,
+    status: linkedStatus || "unknown",
+    metricsAvailable,
+    metrics: metricsAvailable ? metrics : null,
+    metricFieldAvailability: metricsAvailable ? Object.fromEntries(Object.keys(metrics).map((key) => [key, true])) : {},
+    metricsSource: Object.keys(metrics).length ? "meta_threads_api" : raw.metricsAvailable ? "legacy_field_availability_unknown" : "unavailable",
+    metricFreshness: Number.isFinite(observedTime) && Date.now() - observedTime > 7 * 24 * 60 * 60 * 1000 ? "stale" : Number.isFinite(observedTime) ? "current" : "unknown",
+    observedAt,
+    publishedAt: raw.publishedAt || null,
+    indexedAt: new Date().toISOString()
+  }, { merge: true });
+  return true;
+}

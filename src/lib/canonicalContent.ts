@@ -578,6 +578,17 @@ export async function saveCanonicalRecord(
         upsertLocalCanonicalRecord(activeUid, record, previousTempId);
       }
       invalidateCanonicalCache(activeUid);
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        const syncResponse = await fetch(`/api/posts/${encodeURIComponent(record.id)}/intelligence-sync`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
+          body: JSON.stringify({ userId: activeUid }),
+        });
+        if (!syncResponse.ok) console.warn("[CanonicalContent] Shared historical index sync is pending; it will retry on the next save or analytics sync.");
+      } catch (syncError) {
+        console.warn("[CanonicalContent] Shared historical index sync is pending; it will retry on the next save or analytics sync.", syncError);
+      }
     } catch (err) {
       console.warn("[CanonicalContent] Firestore save warning (local-first copy preserved):", err);
     }

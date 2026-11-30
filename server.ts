@@ -49,7 +49,7 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import compression from "compression";
 import { createAnalyticsService } from "./server/analyticsService";
-import { reconcileDeletedHistoricalPosts } from "./server/historicalContentBackfillService";
+import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
 import { createPerformanceIntelligenceService, buildViralFlywheelPromptContext } from "./server/performanceIntelligenceService";
 import { createPerformanceRecommendationService } from "./server/performanceRecommendationService";
 import { createStrategyIntelligenceService } from "./server/strategyIntelligenceService";
@@ -11362,6 +11362,28 @@ const handleSinglePostCancel = async (req: express.Request, res: express.Respons
 
 app.post("/api/posts/:postId/cancel", handleSinglePostCancel);
 app.post("/api/posts/cancel", handleSinglePostCancel);
+
+app.post("/api/posts/:postId/intelligence-sync", async (req: express.Request, res: express.Response) => {
+  const userId = String(req.body?.userId || "").trim();
+  const postId = String(req.params?.postId || "").trim();
+  if (!userId || userId === "anonymous" || !postId || postId.length > 200) {
+    return res.status(400).json({ success: false, error: "A valid userId and postId are required." });
+  }
+  try {
+    await verifyAuthUser(req, userId);
+  } catch (authErr: any) {
+    return res.status(authErr?.message === "FORBIDDEN_USER_MISMATCH" ? 403 : 401).json({ success: false, error: "Authentication failed." });
+  }
+  if (!serverDb) return res.status(503).json({ success: false, error: "Persistent content storage is unavailable." });
+  try {
+    const result = await syncHistoricalPostFromCanonicalStore(serverDb, userId, postId);
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    if (error?.message === "CONTENT_OWNER_MISMATCH") return res.status(403).json({ success: false, error: "This content record is not owned by the authenticated user." });
+    console.error("[HISTORICAL_CONTENT_SYNC_ERROR]", error);
+    return res.status(500).json({ success: false, error: "Historical content could not be synchronized." });
+  }
+});
 
 app.post("/api/posts/delete-library-records", async (req: express.Request, res: express.Response) => {
   try {

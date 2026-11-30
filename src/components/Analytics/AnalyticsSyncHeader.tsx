@@ -186,6 +186,18 @@ export default function AnalyticsSyncHeader({
         </div>
       )}
 
+      {syncSummary?.historicalIndexSync && syncSummary.historicalIndexSync.status !== "success" && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3.5 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-100 animate-fade-in">
+          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+          <div className="space-y-0.5">
+            <p className="font-bold">Shared Intelligence index needs attention</p>
+            <p className="text-[11px] leading-snug">
+              {syncSummary.historicalIndexSync.synced} records refreshed; {syncSummary.historicalIndexSync.failed} failed. Retry with Sync Latest Analytics.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Permission Upgrade Notice Card */}
       {connected && !hasInsightsPermission && (
         <div className="rounded-xl border border-status-warning-border bg-status-warning-bg p-4 space-y-2" id="insights-auth-required-banner">
