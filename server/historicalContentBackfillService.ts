@@ -525,6 +525,10 @@ export async function syncHistoricalPostFromCanonicalStore(db: Firestore, userId
     createdAt: raw.createdAt || raw.created_at || null,
     threadPartCount: Array.isArray(raw.threadParts) ? raw.threadParts.length : 1,
     isFavorite: raw.isFavorite === true,
+    sourceAppId: raw.sourceAppId || (raw.sourceProductId ? "productworks" : null),
+    sourceProductId: typeof raw.sourceProductId === "string" ? raw.sourceProductId : null,
+    sourceVersionId: typeof raw.sourceVersionId === "string" ? raw.sourceVersionId : null,
+    sourceCampaignId: typeof raw.sourceCampaignId === "string" ? raw.sourceCampaignId : null,
     platformIds: platformIds(raw, postId),
     indexedAt: now
   };
