@@ -26,6 +26,8 @@ import { buildRobotsTxt, buildSitemapXml, getPublicMarketingRoute } from "./src/
 import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
 import { renderAcademyRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
+import { createProductWorksRouter, createProductWorksWorkerRouter } from "./server/productworksRoutes";
+import { runProductWorksWorkerSweep } from "./server/productworksService";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
 import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
 import { createBillingRouter } from "./server/billingRoutes";
@@ -342,6 +344,22 @@ const serverDb = getFirestore(adminApp, databaseId);
 contentGenerationJobStore.attachFirestore(serverDb);
 const serverAuth = getAuth(adminApp);
 app.use("/api/funnelworks", createFunnelworksRouter(serverDb, serverAuth));
+app.use(
+  "/api/productworks/worker",
+  createProductWorksWorkerRouter(serverDb, {
+    verifyOidcToken: async (token: string) => {
+      const audience = (process.env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "").trim();
+      if (!audience) return false;
+      const ticket = await oidcClient.verifyIdToken({ idToken: token, audience });
+      const payload = ticket.getPayload();
+      if (!payload?.email || payload.email_verified !== true) return false;
+      const authorizedSa = (process.env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL || process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL || "").trim();
+      if (!authorizedSa) return false;
+      return payload.email.toLowerCase() === authorizedSa.toLowerCase();
+    }
+  })
+);
+app.use("/api/productworks", createProductWorksRouter(serverDb, serverAuth));
 app.use("/api/posts/bulk-schedule", createBulkScheduleRouter(serverDb, serverAuth));
 app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth));
@@ -12726,6 +12744,11 @@ async function main() {
     console.error("[STARTUP_SCHEDULER_ERROR] Failed to run initial scheduled post dispatcher:", err);
   });
 
+  // Recover any queued or lease-expired ProductWorks generation jobs left behind by restarts or Cloud Run termination
+  runProductWorksWorkerSweep(serverDb).catch((err) => {
+    console.error("[PRODUCTWORKS_WORKER_STARTUP] Initial recovery sweep failed:", err?.message || err);
+  });
+
   // Start background scheduled post dispatcher interval (every 60 seconds / 60,000ms) for reliable automated execution
   setInterval(() => {
     // If active quota cooldown is in effect, do not spam Firestore
@@ -12736,6 +12759,16 @@ async function main() {
       console.error("[BACKGROUND_SCHEDULER_ERROR] Failed to run scheduled post dispatcher:", err);
     });
   }, 60000);
+
+  // Start ProductWorks durable worker recovery sweep (every 30 seconds) to resume orphaned/queued jobs
+  setInterval(() => {
+    if (Date.now() < scheduledPostDispatcherCooldownUntil) {
+      return;
+    }
+    runProductWorksWorkerSweep(serverDb).catch((err) => {
+      console.error("[PRODUCTWORKS_WORKER_SWEEP] Periodic recovery sweep failed:", err?.message || err);
+    });
+  }, 30000);
 
   // Dynamic XML sitemap route with correct application/xml content-type (public indexable routes only)
   app.get("/sitemap.xml", (req, res) => {

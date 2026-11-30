@@ -602,6 +602,142 @@
         "metadata": "object",
         "createdAt": "string"
       }
+    },
+    "productworks_projects": {
+      "description": "User-owned ProductWorks digital product project briefs, source inputs, format preferences, and generation links.",
+      "schema": {
+        "id": "string",
+        "ownerId": "string",
+        "businessId": "string",
+        "title": "string",
+        "idea": "string",
+        "sourceNotes": "string",
+        "targetAudience": "string",
+        "desiredOutcome": "string",
+        "tone": "string",
+        "format": "string",
+        "requestedFormat": "string",
+        "mode": "string",
+        "useSharedIntelligence": "boolean",
+        "activeProductId": "string",
+        "latestJobId": "string",
+        "status": "string",
+        "createdAt": "string",
+        "updatedAt": "string"
+      }
+    },
+    "productworks_products": {
+      "description": "Structured digital product documents storing blueprint, extracted knowledge units, editable semantic content blocks, visual brand theme, and quality validation reports.",
+      "schema": {
+        "id": "string",
+        "projectId": "string",
+        "ownerId": "string",
+        "title": "string",
+        "subtitle": "string",
+        "format": "string",
+        "targetAudience": "string",
+        "promisedOutcome": "string",
+        "tone": "string",
+        "status": "string",
+        "currentVersion": "number",
+        "blueprint": "object",
+        "knowledgeUnits": "array",
+        "sections": "array",
+        "theme": "object",
+        "validationReport": "object",
+        "totalWordCount": "number",
+        "createdAt": "string",
+        "updatedAt": "string"
+      }
+    },
+    "productworks_versions": {
+      "description": "Immutable ProductWorks document version snapshots pinned by contentHash for exports, restores, and ecosystem handoffs.",
+      "schema": {
+        "id": "string",
+        "productId": "string",
+        "ownerId": "string",
+        "versionNumber": "number",
+        "label": "string",
+        "reason": "string",
+        "contentHash": "string",
+        "snapshot": "object",
+        "createdAt": "string"
+      }
+    },
+    "productworks_jobs": {
+      "description": "Durable asynchronous ProductWorks generation jobs with atomic worker leases, per-section checkpoints, idempotency keys, cost telemetry, and cancellation tracking.",
+      "schema": {
+        "id": "string",
+        "ownerId": "string",
+        "projectId": "string",
+        "productId": "string",
+        "idempotencyKey": "string",
+        "status": "string",
+        "currentStageLabel": "string",
+        "progressPercent": "number",
+        "totalSections": "number",
+        "completedSections": "number",
+        "failedSections": "number",
+        "sectionStates": "array",
+        "attempts": "number",
+        "maxAttempts": "number",
+        "workerInstanceId": "string",
+        "lastHeartbeatAt": "string",
+        "leaseExpiresAt": "number",
+        "cancelRequested": "boolean",
+        "entitlementCharged": "boolean",
+        "costTelemetry": "object",
+        "warnings": "array",
+        "errorMessage": "string",
+        "createdAt": "string",
+        "updatedAt": "string",
+        "completedAt": "string"
+      }
+    },
+    "productworks_exports": {
+      "description": "Verified ProductWorks export metadata records pinned to immutable versionIds with SHA-256 checksums, contentHashes, and authorized download references.",
+      "schema": {
+        "id": "string",
+        "productId": "string",
+        "projectId": "string",
+        "ownerId": "string",
+        "versionId": "string",
+        "versionNumber": "number",
+        "contentHash": "string",
+        "format": "string",
+        "filename": "string",
+        "mimeType": "string",
+        "sizeBytes": "number",
+        "sha256": "string",
+        "verified": "boolean",
+        "pageCount": "number",
+        "warnings": "array",
+        "createdAt": "string"
+      }
+    },
+    "productworks_usage": {
+      "description": "Server-authoritative ProductWorks generation usage counters, daily fair-use abuse counters, and in-flight job reservations.",
+      "schema": {
+        "userId": "string",
+        "completedCount": "number",
+        "chargedJobIds": "array",
+        "activeReservation": "object",
+        "dailyDate": "string",
+        "dailyGenerations": "number",
+        "dailyRevisions": "number",
+        "lastGeneratedAt": "string",
+        "updatedAt": "string"
+      }
+    },
+    "productworks_events": {
+      "description": "Server-only privacy-safe ProductWorks operational and AI cost telemetry analytics events.",
+      "schema": {
+        "id": "string",
+        "userId": "string",
+        "eventName": "string",
+        "metadata": "object",
+        "createdAt": "string"
+      }
     }
   }
 }

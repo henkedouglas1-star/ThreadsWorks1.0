@@ -48,7 +48,7 @@ import { MembershipPanel } from "./MembershipPanel";
 import { PermanentCategoryBar } from "./PermanentCategoryBar";
 import { ContentPaysUsAcademyView } from "./ContentPaysUsAcademyView";
 import { FirstSaleEnginePanel } from "../ecosystem/FirstSaleEnginePanel";
-import { ProductWorksEnhancedPanel } from "../ecosystem/ProductWorksEnhancedPanel";
+import { ProductWorksStudio } from "../ecosystem/ProductWorksStudio";
 import { DemandResearchPanel } from "../ecosystem/DemandResearchPanel";
 import {
   ToolTransferPayload,
@@ -644,9 +644,9 @@ export function ContentPaysUsUnifiedWorkspace({
 
               {activeAppObj.id === "demandworks" && <DemandResearchPanel projects={projects} />}
 
-              {/* ProductWorks Special Full Studio */}
+              {/* ProductWorks Full Digital Product Studio (includes preserved Quick-Launch Carousel Kit) */}
               {activeAppObj.id === "productworks" && (
-                <ProductWorksEnhancedPanel
+                <ProductWorksStudio
                   onNavigateToThreadsWorksLibrary={() => onNavigateToTab("calendar")}
                   onOpenOriginalStudio={onOpenProductWorksStudio}
                 />

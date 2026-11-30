@@ -414,5 +414,37 @@ service cloud.firestore {
     match /business_discovery_events/{eventId} {
       allow read, write: if false;
     }
+
+    // ProductWorks Digital Product Studio (strict owner-only read, server-authoritative writes via /api/productworks)
+    match /productworks_knowledge/{knowledgeId} {
+      allow read, write: if false;
+    }
+    match /productworks_projects/{projectId} {
+      allow read: if request.auth != null && resource != null && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+    match /productworks_products/{productId} {
+      allow read: if request.auth != null && resource != null && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+    match /productworks_versions/{versionId} {
+      allow read: if request.auth != null && resource != null && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+    match /productworks_jobs/{jobId} {
+      allow read: if request.auth != null && resource != null && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+    match /productworks_exports/{exportId} {
+      allow read: if request.auth != null && resource != null && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+    match /productworks_usage/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+    match /productworks_events/{eventId} {
+      allow read, write: if false;
+    }
   }
 }

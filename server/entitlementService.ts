@@ -1,6 +1,8 @@
+import { getAuth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import { getBillingRegistry, resolvePlanAccess } from "./billingRegistry";
 import { getAdminFirestore } from "./firebaseAdmin";
+import { readMembershipAccess } from "./membershipAccessService";
 
 export interface UserEntitlements {
   userId: string;
@@ -39,26 +41,35 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
     const planIdsSet = new Set<string>();
     subSnapshot.docs.forEach(doc => {
       const data = doc.data();
-      if (data.planId && (data.livemode === isLive || mode !== "live")) {
+      if (data.planId && data.livemode === isLive && (mode === "live" || mode === "test")) {
         planIdsSet.add(data.planId);
       }
     });
 
-    // Also check user doc for legacy plan flags
-    const userDoc = await db.collection("users").doc(userId).get();
-    if (userDoc.exists) {
-      const userData = userDoc.data();
-      if (userData?.subscriptionActive || userData?.subscriptionTier === "pro") {
-        planIdsSet.add("threadsworks-pro");
-      }
-      if (userData?.activePlanIds && Array.isArray(userData.activePlanIds)) {
-        userData.activePlanIds.forEach((p: string) => planIdsSet.add(p));
-      }
-    }
-
     activePlanIds = Array.from(planIdsSet).sort();
   } catch (err) {
     console.error(`[ENTITLEMENTS] Error querying subscriptions for user ${userId}:`, err);
+  }
+
+  // Existing Club and Bundle subscribers use a separate server-owned ledger.
+  try {
+    const membership = await readMembershipAccess(db, userId);
+    activePlanIds = Array.from(new Set([...activePlanIds, ...membership.planIds])).sort();
+  } catch {
+    // A failed membership lookup must not grant access.
+  }
+
+  // Complimentary founder access is based only on the authoritative Auth record.
+  const founderEmail = (process.env.CONTENTPAYS_FOUNDER_EMAIL || "").trim().toLowerCase();
+  if (founderEmail) {
+    try {
+      const account = await getAuth().getUser(userId);
+      if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
+        activePlanIds = Array.from(new Set([...activePlanIds, "contentpaysbundle"])).sort();
+      }
+    } catch {
+      // Fail closed: an unavailable or unverified identity never grants founder access.
+    }
   }
 
   const accessibleAppIds = resolvePlanAccess(activePlanIds);
@@ -99,7 +110,7 @@ export async function checkFeatureAccess(userId: string, appId: string): Promise
     const allowed = await verifyAppAccess(db, userId, appId);
     return { allowed, isExempt: allowed, reason: allowed ? undefined : "Access required." };
   } catch (err) {
-    return { allowed: true, isExempt: true };
+    return { allowed: false, isExempt: false, reason: "Access verification unavailable." };
   }
 }
 
