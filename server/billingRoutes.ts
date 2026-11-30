@@ -3,7 +3,7 @@ import { getAuth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import { getBillingRegistry } from "./billingRegistry";
 import { getUserEntitlements } from "./entitlementService";
-import { createBillingCheckoutSession, createBillingCustomerPortalSession } from "./billingCheckoutService";
+import { BillingCheckoutError, createBillingCheckoutSession, createBillingCustomerPortalSession } from "./billingCheckoutService";
 
 export function createBillingRouter(db: Firestore): express.Router {
   const router = express.Router();
@@ -51,56 +51,45 @@ export function createBillingRouter(db: Firestore): express.Router {
   // 3. Create Stripe Checkout Session
   router.post("/checkout", async (req: Request, res: Response) => {
     try {
-      const { planId, successUrl, cancelUrl } = req.body;
+      const { planId } = req.body;
       const { uid: userId, email: userEmail } = res.locals.billingCaller;
-      if (!userId || !planId) {
-        return res.status(400).json({ success: false, error: "userId and planId are required." });
+      if (!planId) {
+        return res.status(400).json({ success: false, error: "planId is required." });
       }
-
-      const host = req.get("host") || "localhost:3000";
-      const proto = req.protocol || "http";
-      const defaultSuccess = `${proto}://${host}/workspace?checkout=success`;
-      const defaultCancel = `${proto}://${host}/workspace?checkout=cancel`;
 
       const result = await createBillingCheckoutSession(
         db,
         userId,
-        userEmail || "creator@contentpaysus.com",
+        userEmail || "",
         planId,
-        successUrl || defaultSuccess,
-        cancelUrl || defaultCancel
+        req.headers.origin
       );
 
       res.json({ success: true, ...result });
     } catch (err: any) {
       console.error("[BILLING_CHECKOUT_ROUTE_ERROR]:", err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(err instanceof BillingCheckoutError ? err.status : 500).json({ success: false, error: err.message });
     }
   });
 
   // 4. Create Stripe Customer Portal Session
   router.post("/portal", async (req: Request, res: Response) => {
     try {
-      const { returnUrl } = req.body;
       const userId = res.locals.billingCaller.uid;
       if (!userId) {
         return res.status(400).json({ success: false, error: "userId is required." });
       }
 
-      const host = req.get("host") || "localhost:3000";
-      const proto = req.protocol || "http";
-      const defaultReturn = `${proto}://${host}/workspace`;
-
       const result = await createBillingCustomerPortalSession(
         db,
         userId,
-        returnUrl || defaultReturn
+        req.headers.origin
       );
 
       res.json({ success: true, ...result });
     } catch (err: any) {
       console.error("[BILLING_PORTAL_ROUTE_ERROR]:", err);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(err instanceof BillingCheckoutError ? err.status : 500).json({ success: false, error: err.message });
     }
   });
 
