@@ -12739,36 +12739,40 @@ async function main() {
   // Run startup type safety assertion
   await runStartupAssertions();
 
-  // Run initial scheduled post dispatcher check immediately on startup
-  runScheduledPostDispatcher().catch((err) => {
-    console.error("[STARTUP_SCHEDULER_ERROR] Failed to run initial scheduled post dispatcher:", err);
-  });
-
-  // Recover any queued or lease-expired ProductWorks generation jobs left behind by restarts or Cloud Run termination
-  runProductWorksWorkerSweep(serverDb).catch((err) => {
-    console.error("[PRODUCTWORKS_WORKER_STARTUP] Initial recovery sweep failed:", err?.message || err);
-  });
-
-  // Start background scheduled post dispatcher interval (every 60 seconds / 60,000ms) for reliable automated execution
-  setInterval(() => {
-    // If active quota cooldown is in effect, do not spam Firestore
-    if (Date.now() < scheduledPostDispatcherCooldownUntil) {
-      return;
-    }
+  if (process.env.THREADSWORKS_DISABLE_BACKGROUND_WORKERS !== "1") {
+    // Run initial scheduled post dispatcher check immediately on startup
     runScheduledPostDispatcher().catch((err) => {
-      console.error("[BACKGROUND_SCHEDULER_ERROR] Failed to run scheduled post dispatcher:", err);
+      console.error("[STARTUP_SCHEDULER_ERROR] Failed to run initial scheduled post dispatcher:", err);
     });
-  }, 60000);
 
-  // Start ProductWorks durable worker recovery sweep (every 30 seconds) to resume orphaned/queued jobs
-  setInterval(() => {
-    if (Date.now() < scheduledPostDispatcherCooldownUntil) {
-      return;
-    }
+    // Recover any queued or lease-expired ProductWorks generation jobs left behind by restarts or Cloud Run termination
     runProductWorksWorkerSweep(serverDb).catch((err) => {
-      console.error("[PRODUCTWORKS_WORKER_SWEEP] Periodic recovery sweep failed:", err?.message || err);
+      console.error("[PRODUCTWORKS_WORKER_STARTUP] Initial recovery sweep failed:", err?.message || err);
     });
-  }, 30000);
+
+    // Start background scheduled post dispatcher interval (every 60 seconds / 60,000ms) for reliable automated execution
+    setInterval(() => {
+      // If active quota cooldown is in effect, do not spam Firestore
+      if (Date.now() < scheduledPostDispatcherCooldownUntil) {
+        return;
+      }
+      runScheduledPostDispatcher().catch((err) => {
+        console.error("[BACKGROUND_SCHEDULER_ERROR] Failed to run scheduled post dispatcher:", err);
+      });
+    }, 60000);
+
+    // Start ProductWorks durable worker recovery sweep (every 30 seconds) to resume orphaned/queued jobs
+    setInterval(() => {
+      if (Date.now() < scheduledPostDispatcherCooldownUntil) {
+        return;
+      }
+      runProductWorksWorkerSweep(serverDb).catch((err) => {
+        console.error("[PRODUCTWORKS_WORKER_SWEEP] Periodic recovery sweep failed:", err?.message || err);
+      });
+    }, 30000);
+  } else {
+    console.log("[STARTUP] Background workers disabled for release smoke testing.");
+  }
 
   // Dynamic XML sitemap route with correct application/xml content-type (public indexable routes only)
   app.get("/sitemap.xml", (req, res) => {
