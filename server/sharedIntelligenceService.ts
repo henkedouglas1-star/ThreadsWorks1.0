@@ -934,6 +934,25 @@ export async function retrieveSharedIntelligenceContext(
       else response.provenanceSummary.recommendationCount += 1;
     });
 
+    // Read current canonical app assets, not stale copies of their generated text.
+    const assetSnap = await db.collection("ecosystem_assets").where("userId", "==", userId).limit(50).get();
+    for (const doc of assetSnap.docs) {
+      const asset = doc.data();
+      if (asset.userId !== userId || asset.appId === "projectz" || asset.isolatedExperiment === true) continue;
+      if (asset.projectId && asset.projectId !== projectId) continue;
+      if ((asset.businessId || DEFAULT_BUSINESS_ID) !== businessId) continue;
+      if (asset.contributeToIntelligence !== true) continue;
+      contributions.push({
+        id: doc.id, category: "business", factType: String(asset.toolId || "asset"),
+        sourceAppId: String(asset.appId || "workspace"),
+        provenance: asset.provenance === "user_provided_fact" ? "user_provided_fact" : "recommendation",
+        confidence: "medium",
+        data: { title: String(asset.title || ""), sections: asset.sections, version: asset.version },
+        updatedAt: String(asset.updatedAt || "")
+      });
+      if (asset.provenance === "user_provided_fact") response.provenanceSummary.userProvidedFactCount += 1;
+      else response.provenanceSummary.recommendationCount += 1;
+    }
     response.savedContributions = contributions;
   } catch (err) {
     console.warn("[SHARED_INTELLIGENCE] Failed reading intelligence_contributions:", err);
