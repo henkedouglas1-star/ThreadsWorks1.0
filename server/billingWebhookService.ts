@@ -144,3 +144,42 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
     }
   }
 }
+
+/** Scoped ProductWorks reconciliation, called after Stripe signature verification. */
+export async function handleProductWorksBillingEvent(db: Firestore, stripe: any, event: any): Promise<boolean> {
+  const obj = event.data?.object;
+  const checkout = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed"].includes(event.type);
+  const lifecycle = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "invoice.paid", "invoice.payment_failed"].includes(event.type);
+  if (!checkout && !lifecycle) return false;
+  const id = event.type.startsWith("customer.subscription.") ? obj?.id : obj?.subscription;
+  if (typeof id !== "string" || !/^sub_[a-zA-Z0-9_]+$/.test(id)) return false;
+  const ref = db.collection("stripe_subscriptions").doc(id);
+  const existing = (await ref.get()).data();
+  const sub = await stripe.subscriptions.retrieve(id);
+  const scoped = existing?.planId === "app-productworks" || sub.metadata?.planId === "app-productworks" || obj.metadata?.planId === "app-productworks";
+  if (!scoped) return false;
+  const mode = process.env.MEMBERSHIP_STRIPE_MODE;
+  if ((mode !== "live" && mode !== "test") || event.livemode !== (mode === "live") || sub.livemode !== event.livemode) return true;
+  const price = process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID?.trim();
+  const items = sub.items?.data || [];
+  const validPrice = !!price && items.length === 1 && items[0]?.price?.id === price && items[0]?.quantity === 1;
+  const customerId = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+  const intentRef = checkout ? db.collection("stripe_checkout_intents").doc(obj.id) : null;
+  await db.runTransaction(async tx => {
+    const record = (await tx.get(ref)).data();
+    const intent = intentRef ? (await tx.get(intentRef)).data() : undefined;
+    const userId = record?.planId === "app-productworks" ? record.userId : intent?.userId;
+    if (!userId || typeof userId !== "string" || userId.includes("/") || !customerId) return;
+    if (record && (record.userId !== userId || record.customerId !== customerId || record.livemode !== event.livemode)) return;
+    if (!record && (!checkout || intent?.planId !== "app-productworks" || intent?.livemode !== event.livemode || obj.client_reference_id !== userId || obj.customer !== customerId || obj.payment_status !== "paid" || sub.metadata?.userId !== userId || !validPrice)) return;
+    if (record?.eventCreated > event.created) return;
+    const active = validPrice && sub.status === "active" && event.type !== "customer.subscription.deleted";
+    const customerRef = db.collection("stripe_customers_by_user").doc(userId);
+    const customerRecord = (await tx.get(customerRef)).data();
+    if (customerRecord?.customerId && customerRecord.customerId !== customerId) throw new Error("Stripe customer association conflict.");
+    tx.set(ref, { subscriptionId: id, userId, customerId, planId: "app-productworks", appId: "productworks", active, status: sub.status, livemode: event.livemode, eventCreated: event.created, updatedAt: new Date().toISOString() }, {merge:true});
+    tx.set(customerRef, {customerId, userId, livemode: event.livemode}, {merge:true});
+    if (intentRef && intent) tx.set(intentRef, {status:"consumed", subscriptionId:id}, {merge:true});
+  });
+  return true;
+}
