@@ -997,7 +997,7 @@ test("PDF transliterates accented Unicode cleanly with accurate TOC page numbers
 test("Cost telemetry aggregates token usage and abuse rate limiter returns HTTP 429 with Retry-After", async () => {
   resetProductWorksRateLimitsForTesting();
   const db = createMockFirestore();
-  await db.collection("users").doc("founder_1").set({ activePlanIds: ["app-productworks"] });
+  await db.collection("stripe_subscriptions").doc("sub_productworks_test").set({ userId: "founder_1", planId: "app-productworks", active: true, livemode: false, status: "active" });
   const aiProvider = createStubAiProvider();
 
   // Grant founder/pro access so entitlement allows multiple calls and hits the abuse rate limiter cleanly
