@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getHistoricalContentBackfillStatus, reconcileDeletedHistoricalPosts, runHistoricalContentBackfill } from "../server/historicalContentBackfillService";
+import { getHistoricalContentBackfillStatus, reconcileDeletedHistoricalPosts, runHistoricalContentBackfill, syncHistoricalAnalyticsRecord, syncHistoricalPostFromCanonicalStore } from "../server/historicalContentBackfillService";
 import { normalizePostInsights } from "../server/analyticsService";
 
 function memoryFirestore(seed: Record<string, Record<string, any>>) {
@@ -133,6 +133,36 @@ test("deleting an owner post reconciles duplicate aliases, linked metrics, and b
   assert.equal(data.get("shared_intelligence_content_aliases")?.has("other_alias"), true);
   assert.deepEqual(data.get("shared_intelligence_backfill_runs")?.get("run")?.counts, { posts: 1, analytics: 1, matchedMetrics: 1, unmatchedMetrics: 0, skippedWrongBusiness: 0 });
   assert.deepEqual(await reconcileDeletedHistoricalPosts(db, "owner-a", ["post-a"]), { posts: 0, analytics: 0, aliases: 0 });
+});
+
+test("ongoing canonical saves refresh historical content and analytics projections with verified linkage", async () => {
+  const { db, data } = memoryFirestore({ posts: {
+    "post-live": { userId: "owner-a", businessId: "default", status: "Published", isPublished: true, publishedPostId: "threads-live", singlePost: "Original copy", threadParts: ["one", "two"], isFavorite: true }
+  } });
+  const synced = await syncHistoricalPostFromCanonicalStore(db, "owner-a", "post-live");
+  assert.deepEqual(synced, { indexed: true, businessId: "default" });
+  let projections = data.get("shared_intelligence_historical_content")!;
+  const postProjection = Array.from(projections.values()).find((record) => record.sourceCollection === "posts");
+  assert.equal(postProjection?.textSummary, "Original copy");
+  assert.equal(postProjection?.isFavorite, true);
+  assert.equal(postProjection?.threadPartCount, 2);
+
+  data.get("posts")!.set("post-live", { ...data.get("posts")!.get("post-live"), singlePost: "Edited copy", isFavorite: false });
+  await syncHistoricalPostFromCanonicalStore(db, "owner-a", "post-live");
+  projections = data.get("shared_intelligence_historical_content")!;
+  const updatedPost = Array.from(projections.values()).find((record) => record.sourceCollection === "posts");
+  assert.equal(updatedPost?.textSummary, "Edited copy");
+  assert.equal(updatedPost?.isFavorite, false);
+
+  const analyticsSynced = await syncHistoricalAnalyticsRecord(db, "owner-a", {
+    id: "owner-a_threads-live", userId: "owner-a", mediaId: "threads-live", matchedContentPostId: "post-live",
+    metricsAvailable: true, metricFieldAvailability: { views: true, replies: true }, metrics: { views: 81, replies: 4 }, lastSyncedAt: "2026-11-30T00:00:00.000Z"
+  }, "default");
+  assert.equal(analyticsSynced, true);
+  const metricProjection = Array.from(projections.values()).find((record) => record.sourceCollection === "analytics_posts");
+  assert.equal(metricProjection?.linkedPostId, "post-live");
+  assert.equal(metricProjection?.metricsAvailable, true);
+  assert.deepEqual(metricProjection?.metrics, { views: 81, replies: 4 });
 });
 
 test("analytics linkage is owner-scoped, published-only, and omits unavailable or draft metrics", async () => {

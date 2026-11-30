@@ -14,6 +14,7 @@ import {
   PostContentMemoryContext
 } from "../src/types/analytics";
 import { updateGenerationIntelligenceSnapshot } from "./generationIntelligenceService";
+import { syncHistoricalAnalyticsRecord, syncHistoricalPostFromCanonicalStore } from "./historicalContentBackfillService";
 
 /** Use only mature posts with actual Meta insights when labeling performance leaders. */
 export function selectVerifiedPerformanceSignals(posts: PostAnalyticsRecord[]) {
@@ -1106,6 +1107,29 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
           error: null,
           syncDurationMs: Date.now() - startTime
         };
+
+        if (serverDb) {
+          const results = await Promise.all(normalizedPosts.map(async (postRecord) => {
+            try {
+              const businessId = postRecord.matchedContentPostId
+                ? (await syncHistoricalPostFromCanonicalStore(serverDb, userId, postRecord.matchedContentPostId)).businessId
+                : undefined;
+              await syncHistoricalAnalyticsRecord(serverDb, userId, postRecord as unknown as Record<string, any>, businessId);
+              return true;
+            } catch (error) {
+              console.warn("[AnalyticsService] Historical intelligence sync failed for analytics record:", postRecord.id, (error as any)?.message || error);
+              return false;
+            }
+          }));
+          syncSummary.historicalIndexSync = {
+            status: results.every(Boolean) ? "success" : results.some(Boolean) ? "partial" : "failed",
+            synced: results.filter(Boolean).length,
+            failed: results.filter((ok) => !ok).length,
+            lastAttemptAt: new Date().toISOString()
+          };
+        } else {
+          syncSummary.historicalIndexSync = { status: "unavailable", synced: 0, failed: normalizedPosts.length, lastAttemptAt: new Date().toISOString() };
+        }
 
         // Prepare Account & Sync State Docs for Batched Commit
         const todayDateKey = new Date().toISOString().split("T")[0];
