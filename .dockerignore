@@ -1,0 +1,9 @@
+.git
+node_modules
+dist
+.env*
+**/.env*
+**/gha-creds-*.json
+.scheduled_posts_registry.json
+.threads_credentials_cache.json
+npm-debug.log*

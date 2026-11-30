@@ -1,0 +1,48 @@
+name: Cloud Run release image
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/cloud-run-build.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and validate production container
+        run: docker build --tag threadsworks-candidate .
+      - name: Verify packaged server
+        run: docker run --rm --entrypoint node threadsworks-candidate --check dist/server.cjs
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build before cloud authentication
+        run: docker build --tag threadsworks-candidate .
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Publish reviewed image without deploying
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker us-west1-docker.pkg.dev --quiet
+          image="us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed:$GITHUB_SHA"
+          docker tag threadsworks-candidate "$image"
+          docker push "$image"
+          docker inspect --format='{{index .RepoDigests 0}}' "$image" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Image uploaded; production traffic unchanged.' >> "$GITHUB_STEP_SUMMARY"
