@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { getAuth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import { getBillingRegistry } from "./billingRegistry";
 import { getUserEntitlements } from "./entitlementService";
@@ -21,10 +22,22 @@ export function createBillingRouter(db: Firestore): express.Router {
     }
   });
 
+  router.use(async (req, res, next) => {
+    const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) return res.status(401).json({ success: false, error: "Authentication required." });
+    try {
+      const caller = await getAuth().verifyIdToken(token, true);
+      res.locals.billingCaller = caller;
+      next();
+    } catch {
+      return res.status(401).json({ success: false, error: "Invalid authentication." });
+    }
+  });
+
   // 2. Get user entitlements (active subscriptions and accessible apps)
   router.get("/entitlements", async (req: Request, res: Response) => {
     try {
-      const userId = (req.query.userId as string) || req.headers["x-user-id"] || "anonymous";
+      const userId = res.locals.billingCaller.uid;
       const entitlements = await getUserEntitlements(db, String(userId));
       res.json({ success: true, entitlements });
     } catch (err: any) {
@@ -35,7 +48,8 @@ export function createBillingRouter(db: Firestore): express.Router {
   // 3. Create Stripe Checkout Session
   router.post("/checkout", async (req: Request, res: Response) => {
     try {
-      const { userId, userEmail, planId, successUrl, cancelUrl } = req.body;
+      const { planId, successUrl, cancelUrl } = req.body;
+      const { uid: userId, email: userEmail } = res.locals.billingCaller;
       if (!userId || !planId) {
         return res.status(400).json({ success: false, error: "userId and planId are required." });
       }
@@ -64,7 +78,8 @@ export function createBillingRouter(db: Firestore): express.Router {
   // 4. Create Stripe Customer Portal Session
   router.post("/portal", async (req: Request, res: Response) => {
     try {
-      const { userId, returnUrl } = req.body;
+      const { returnUrl } = req.body;
+      const userId = res.locals.billingCaller.uid;
       if (!userId) {
         return res.status(400).json({ success: false, error: "userId is required." });
       }
@@ -89,6 +104,11 @@ export function createBillingRouter(db: Firestore): express.Router {
   // 5. Founder Monetization Dashboard Stats
   router.get("/founder-stats", async (_req: Request, res: Response) => {
     try {
+      const caller = res.locals.billingCaller;
+      const founderEmail = (process.env.CONTENTPAYS_FOUNDER_EMAIL || "").trim().toLowerCase();
+      if (!founderEmail || !caller.email_verified || caller.email?.toLowerCase() !== founderEmail) {
+        return res.status(403).json({ success: false, error: "Founder access required." });
+      }
       const subSnapshot = await db.collection("stripe_subscriptions").where("active", "==", true).get();
       const subscriptions = subSnapshot.docs.map(doc => doc.data());
 

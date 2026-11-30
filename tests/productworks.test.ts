@@ -997,6 +997,7 @@ test("PDF transliterates accented Unicode cleanly with accurate TOC page numbers
 test("Cost telemetry aggregates token usage and abuse rate limiter returns HTTP 429 with Retry-After", async () => {
   resetProductWorksRateLimitsForTesting();
   const db = createMockFirestore();
+  await db.collection("stripe_subscriptions").doc("sub_productworks_test").set({ userId: "founder_1", planId: "app-productworks", active: true, livemode: false, status: "active" });
   const aiProvider = createStubAiProvider();
 
   // Grant founder/pro access so entitlement allows multiple calls and hits the abuse rate limiter cleanly
@@ -1162,4 +1163,66 @@ test("Cloud Tasks dispatch uses stable attempt name and explicit OIDC audience",
   }), true);
   assert.equal(await dispatchProductWorksTask(job, env, async () => { throw { response: { status: 409 } }; }), true);
   await assert.rejects(dispatchProductWorksTask(job, env, async () => { throw new Error("dispatch failed"); }));
+});
+
+test("ProductWorks webhook requires paid checkout intent and isolates cancellation", async () => {
+  const { handleProductWorksBillingEvent } = await import("../server/billingWebhookService");
+  const { getUserEntitlements } = await import("../server/entitlementService");
+  const db = createMockFirestore();
+  const oldMode = process.env.MEMBERSHIP_STRIPE_MODE;
+  const oldPrice = process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID;
+  process.env.MEMBERSHIP_STRIPE_MODE = "test";
+  process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID = "price_pw_test";
+  try {
+    const sub = { id:"sub_pw", customer:"cus_pw", livemode:false, status:"active", metadata:{planId:"app-productworks",userId:"buyer"}, items:{data:[{price:{id:"price_pw_test"},quantity:1}]} };
+    const stripe = {subscriptions:{retrieve:async()=>sub}};
+    const obj = {id:"cs_pw", subscription:"sub_pw", customer:"cus_pw", client_reference_id:"buyer", payment_status:"paid"};
+    const event = {type:"checkout.session.completed",livemode:false,created:100,data:{object:obj}};
+    await db.collection("users").doc("buyer").set({activePlanIds:["contentpaysbundle"],subscriptionActive:true});
+    assert.equal((await getUserEntitlements(db,"buyer")).isBundleSubscriber,false);
+    assert.equal(await handleProductWorksBillingEvent(db,stripe,event),true);
+    assert.equal((await db.collection("stripe_subscriptions").doc("sub_pw").get()).exists,false);
+    await db.collection("stripe_checkout_intents").doc("cs_pw").set({userId:"buyer",planId:"app-productworks",livemode:false});
+    await handleProductWorksBillingEvent(db,stripe,{...event,livemode:true});
+    assert.equal((await db.collection("stripe_subscriptions").doc("sub_pw").get()).exists,false);
+    await handleProductWorksBillingEvent(db,stripe,event);
+    await handleProductWorksBillingEvent(db,stripe,event);
+    const access = await getUserEntitlements(db,"buyer");
+    assert.ok(access.accessibleAppIds.includes("productworks"));
+    assert.equal(access.isProSubscriber,false);
+    assert.equal(access.isBundleSubscriber,false);
+    sub.status="canceled";
+    await handleProductWorksBillingEvent(db,stripe,{type:"customer.subscription.deleted",livemode:false,created:101,data:{object:sub}});
+    assert.equal((await getUserEntitlements(db,"buyer")).accessibleAppIds.includes("productworks"),false);
+    await handleProductWorksBillingEvent(db,stripe,event);
+    assert.equal((await getUserEntitlements(db,"buyer")).accessibleAppIds.includes("productworks"),false);
+  } finally {
+    if(oldMode===undefined) delete process.env.MEMBERSHIP_STRIPE_MODE; else process.env.MEMBERSHIP_STRIPE_MODE=oldMode;
+    if(oldPrice===undefined) delete process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID; else process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID=oldPrice;
+  }
+});
+
+test("Universal entitlements preserve verified membership access and isolate payment modes", async () => {
+  const { getUserEntitlements } = await import("../server/entitlementService");
+  const db = createMockFirestore();
+  const previous = process.env.MEMBERSHIP_STRIPE_MODE;
+  process.env.MEMBERSHIP_STRIPE_MODE = "test";
+  try {
+    const record = (userId:string, planId:string, extra:Record<string,unknown>={}) => ({userId,planId,active:true,status:"active",livemode:false,...extra});
+    await db.collection("membership_subscriptions").doc("bundle").set(record("bundle_buyer","contentpaysbundle"));
+    await db.collection("membership_subscriptions").doc("club").set(record("club_buyer","contentpaysclub"));
+    await db.collection("membership_subscriptions").doc("live").set(record("wrong_mode","contentpaysbundle",{livemode:true}));
+    await db.collection("membership_subscriptions").doc("canceled").set(record("canceled_buyer","contentpaysbundle",{active:false,status:"canceled"}));
+    const bundle = await getUserEntitlements(db,"bundle_buyer");
+    assert.equal(bundle.isBundleSubscriber,true);
+    assert.ok(bundle.accessibleAppIds.includes("productworks"));
+    const club = await getUserEntitlements(db,"club_buyer");
+    assert.equal(club.isClubSubscriber,true);
+    assert.equal(club.isBundleSubscriber,false);
+    assert.equal((await getUserEntitlements(db,"wrong_mode")).isBundleSubscriber,false);
+    assert.equal((await getUserEntitlements(db,"canceled_buyer")).isBundleSubscriber,false);
+    assert.equal((await getUserEntitlements(db,"unrelated_buyer")).isBundleSubscriber,false);
+  } finally {
+    if(previous===undefined) delete process.env.MEMBERSHIP_STRIPE_MODE; else process.env.MEMBERSHIP_STRIPE_MODE=previous;
+  }
 });

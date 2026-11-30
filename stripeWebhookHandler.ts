@@ -6,7 +6,7 @@ import fs from "fs";
 import path from "path";
 import { processStripeInvoiceCommission, handleSubscriptionStatusChange } from "./server/partnerService";
 import { handleMembershipEvent } from "./server/membershipWebhookService";
-import { handleBillingWebhookEvent } from "./server/billingWebhookService";
+import { handleBillingWebhookEvent, handleProductWorksBillingEvent } from "./server/billingWebhookService";
 
 // ---------------------------------------------------------
 // Firestore database setup for the Webhook Handler
@@ -205,6 +205,11 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
     });
 
     const dataObject = event.data.object;
+
+    if (await handleProductWorksBillingEvent(db, getStripe(), event)) {
+      await processedRef.set({id:eventId,type:eventType,processedAt:timestamp,status:"success",handler:"scoped_productworks"});
+      return res.status(200).json({status:"success",eventId});
+    }
 
     // New membership events are reconciled separately and never enter the
     // legacy global-Pro subscription sync. Signature verification above is mandatory.

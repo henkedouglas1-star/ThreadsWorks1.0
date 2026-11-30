@@ -1,9 +1,20 @@
+import { getAuth } from "firebase-admin/auth";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { resolveMembershipAccess } from "../src/data/membershipCatalog";
 import { MEMBERSHIP_SUBSCRIPTIONS } from "./membershipWebhookService";
 
 export async function readMembershipAccess(db: Firestore, userId: string, transaction?: Transaction) {
   if (!userId || userId.includes("/") || userId === "anonymous") throw new Error("Authentication required.");
+  const founderEmail = process.env.CONTENTPAYS_FOUNDER_EMAIL?.trim().toLowerCase();
+  if (founderEmail) {
+    try {
+      const account = await getAuth().getUser(userId);
+      if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
+        const planIds = ["contentpaysbundle"];
+        return { planIds, appIds: resolveMembershipAccess(planIds) };
+      }
+    } catch { /* Identity lookup failure never grants founder access. */ }
+  }
   const mode = process.env.MEMBERSHIP_STRIPE_MODE;
   if (mode !== "live" && mode !== "test") return { planIds: [] as string[], appIds: [] as string[] };
   // Query only the authenticated owner's server-written records.

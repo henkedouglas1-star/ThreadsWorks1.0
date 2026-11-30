@@ -61,9 +61,9 @@ export function getBillingRegistry(): readonly BillingPlanDefinition[] {
       name: `${app.name} Pro`,
       type: "app_subscription",
       appId: app.id,
-      monthlyCents: 700,
+      monthlyCents: app.id === "productworks" ? 900 : 700,
       stripePriceIdEnv: `STRIPE_APP_${app.id.toUpperCase()}_PRICE_ID`,
-      defaultPriceId: `price_app_${app.id}`,
+      defaultPriceId: app.id === "productworks" ? "" : `price_app_${app.id}`,
       includesApps: [app.id],
       description: app.problemSolved
     });
