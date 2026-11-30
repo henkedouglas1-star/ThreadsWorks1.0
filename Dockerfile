@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN npm run validate
+RUN THREADSWORKS_TEST_OFFLINE=1 npm run validate
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
