@@ -162,6 +162,8 @@ export interface PostAnalyticsRecord {
     quotes: number;
   };
   metricsAvailable?: boolean;
+  /** Per-field provider availability; missing fields must not be treated as zero. */
+  metricFieldAvailability?: Partial<Record<"views" | "likes" | "replies" | "reposts" | "quotes", boolean>>;
   observationAgeHours?: number;
   maturationStatus?: "maturing" | "mature";
   isHistoricalImport?: boolean;

@@ -5,6 +5,7 @@ import { DEFAULT_BUSINESS_ID } from "../src/types/businessProfile";
 type SourceKind = "posts" | "analytics_posts";
 
 interface BackfillState {
+  schemaVersion: 2;
   userId: string;
   businessId: string;
   status: "running" | "complete";
@@ -40,6 +41,7 @@ function platformIds(record: Record<string, any>, sourceId: string): string[] {
 
 function makeInitialState(userId: string, businessId: string): BackfillState {
   return {
+    schemaVersion: 2,
     userId,
     businessId,
     status: "running",
@@ -50,7 +52,7 @@ function makeInitialState(userId: string, businessId: string): BackfillState {
 }
 
 function normalizeState(raw: any, userId: string, businessId: string): BackfillState {
-  if (!raw || raw.userId !== userId || raw.businessId !== businessId) return makeInitialState(userId, businessId);
+  if (!raw || raw.userId !== userId || raw.businessId !== businessId || raw.schemaVersion !== 2) return makeInitialState(userId, businessId);
   return {
     ...makeInitialState(userId, businessId),
     ...raw,
@@ -103,7 +105,6 @@ export async function runHistoricalContentBackfill(
 
   const now = new Date().toISOString();
   const projectionWrites: Array<Promise<unknown>> = [];
-  const aliasWrites: Array<Promise<unknown>> = [];
   let lastDocId = cursor;
 
   for (const doc of snapshot.docs) {
@@ -120,6 +121,7 @@ export async function runHistoricalContentBackfill(
       const projectionId = stableId(userId, businessId, "post", doc.id);
       const projection = {
         id: projectionId,
+        schemaVersion: 2,
         ownerId: userId,
         businessId,
         sourceCollection: "posts",
@@ -139,17 +141,26 @@ export async function runHistoricalContentBackfill(
         projectionWrites.push(db.collection("shared_intelligence_historical_content").doc(projectionId).set(projection, { merge: true }));
         for (const platformId of ids) {
           const aliasId = stableId(userId, businessId, platformId);
-          aliasWrites.push(db.collection("shared_intelligence_content_aliases").doc(aliasId).set({ ownerId: userId, businessId, platformId, postSourceId: doc.id, updatedAt: now }, { merge: true }));
+          const aliasRef = db.collection("shared_intelligence_content_aliases").doc(aliasId);
+          const prior = await aliasRef.get();
+          const priorSources = Array.isArray(prior.data()?.postSourceIds)
+            ? prior.data()!.postSourceIds.filter((id: unknown): id is string => typeof id === "string")
+            : typeof prior.data()?.postSourceId === "string" ? [prior.data()!.postSourceId] : [];
+          const postSourceIds = Array.from(new Set([...priorSources, doc.id])).sort();
+          await aliasRef.set({ ownerId: userId, businessId, platformId, postSourceIds, postSourceId: postSourceIds[0], updatedAt: now }, { merge: true });
         }
       }
       page.indexed++;
     } else {
       // Analytics with unavailable insights remain explicitly unavailable, not fabricated zeros.
+      const metricFieldAvailability = raw.metricFieldAvailability && typeof raw.metricFieldAvailability === "object"
+        ? raw.metricFieldAvailability as Record<string, boolean>
+        : {};
       const metricsAvailable = raw.metricsAvailable === true;
       const rawMetrics = metricsAvailable && raw.metrics && typeof raw.metrics === "object" ? raw.metrics : {};
       const metrics: Record<string, number> = {};
       for (const key of ["views", "likes", "replies", "reposts", "quotes"]) {
-        if (typeof rawMetrics[key] === "number" && Number.isFinite(rawMetrics[key]) && rawMetrics[key] >= 0) metrics[key] = rawMetrics[key];
+        if (metricFieldAvailability[key] === true && typeof rawMetrics[key] === "number" && Number.isFinite(rawMetrics[key]) && rawMetrics[key] >= 0) metrics[key] = rawMetrics[key];
       }
       const matchedSourceId = typeof raw.matchedContentPostId === "string" && raw.matchedContentPostId ? raw.matchedContentPostId : null;
       const explicitMatch = matchedSourceId
@@ -168,6 +179,7 @@ export async function runHistoricalContentBackfill(
       const observedTime = typeof observedAt === "string" ? Date.parse(observedAt) : NaN;
       const projection = {
         id: projectionId,
+        schemaVersion: 2,
         ownerId: userId,
         businessId,
         sourceCollection: "analytics_posts",
@@ -176,8 +188,9 @@ export async function runHistoricalContentBackfill(
         linkedPostId,
         status: linkedStatus || "unknown",
         metricsAvailable: metricsAvailable && linkedStatus === "published" && Object.keys(metrics).length > 0,
-        ...(metricsAvailable && linkedStatus === "published" && Object.keys(metrics).length > 0 ? { metrics } : {}),
-        metricsSource: metricsAvailable ? "meta_threads_api" : "unavailable",
+        metrics: metricsAvailable && linkedStatus === "published" && Object.keys(metrics).length > 0 ? metrics : null,
+        metricFieldAvailability: linkedStatus === "published" ? Object.fromEntries(Object.keys(metrics).map((key) => [key, true])) : {},
+        metricsSource: Object.keys(metrics).length ? "meta_threads_api" : metricsAvailable ? "legacy_field_availability_unknown" : "unavailable",
         metricFreshness: Number.isFinite(observedTime) && Date.now() - observedTime > 7 * 24 * 60 * 60 * 1000 ? "stale" : Number.isFinite(observedTime) ? "current" : "unknown",
         observedAt,
         publishedAt: raw.publishedAt || null,
@@ -191,7 +204,7 @@ export async function runHistoricalContentBackfill(
   }
 
   if (dryRun) return { state, page, dryRun };
-  await Promise.all([...projectionWrites, ...aliasWrites]);
+  await Promise.all(projectionWrites);
   const nextSource: SourceKind = source === "posts" ? "analytics_posts" : "posts";
   const counts = {
     ...state.counts,

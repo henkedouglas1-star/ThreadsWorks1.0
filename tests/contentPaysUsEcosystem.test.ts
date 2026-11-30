@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { DEFAULT_BUSINESS_ID } from "../src/types/businessProfile";
 import {
   CONTENT_PAYS_US_ACADEMY,
   CONTENT_PAYS_US_APPS,
@@ -48,22 +50,25 @@ function createMockFirestore(initialCollections: Record<string, Record<string, a
     return store.get(name)!;
   };
 
-  function makeQuery(colName: string, filters: Array<{ field: string; value: any }> = [], maxLimit?: number) {
+  function makeQuery(colName: string, filters: Array<{ field: string; value: any }> = [], maxLimit?: number, cursor?: string | null) {
     return {
       where(field: string, _op: string, value: any) {
-        return makeQuery(colName, [...filters, { field, value }], maxLimit);
+        return makeQuery(colName, [...filters, { field, value }], maxLimit, cursor);
       },
       orderBy() {
-        return makeQuery(colName, filters, maxLimit);
+        return makeQuery(colName, filters, maxLimit, cursor);
+      },
+      startAfter(id: string) {
+        return makeQuery(colName, filters, maxLimit, id);
       },
       limit(n: number) {
-        return makeQuery(colName, filters, n);
+        return makeQuery(colName, filters, n, cursor);
       },
       async get() {
         const col = getColMap(colName);
         let entries = Array.from(col.entries()).filter(([, data]) =>
           filters.every((f) => data[f.field] === f.value)
-        );
+        ).sort(([a], [b]) => a.localeCompare(b)).filter(([id]) => !cursor || id > cursor);
         if (typeof maxLimit === "number") entries = entries.slice(0, maxLimit);
         const docs = entries.map(([id, data]) => ({
           id,
@@ -515,4 +520,92 @@ test("AffiliateWorks referral validation strictly blocks self-referrals by UID o
     validateAffiliateReferral("uid_1", "uid_2", "partner@example.com", "buyer@example.com").valid,
     true
   );
+});
+
+test("Shared Intelligence consumes the complete paginated historical index beyond legacy 15/30-row samples", async () => {
+  const userId = "history-owner";
+  const businessId = DEFAULT_BUSINESS_ID;
+  const backfillId = createHash("sha256").update(`${userId}\u0000${businessId}`).digest("hex");
+  const index: Record<string, any> = {};
+  for (let i = 1; i <= 35; i++) {
+    index[`post-${String(i).padStart(2, "0")}`] = {
+      schemaVersion: 2,
+      ownerId: userId,
+      businessId,
+      sourceCollection: "posts",
+      sourceId: `source-${i}`,
+      platformIds: [`source-${i}`, `platform-${i}`],
+      topic: `Topic ${i}`,
+      publishedAt: `2026-11-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`
+    };
+  }
+  index["duplicate-import"] = {
+    schemaVersion: 2,
+    ownerId: userId,
+    businessId,
+    sourceCollection: "posts",
+    sourceId: "duplicate-source",
+    platformIds: ["duplicate-source", "platform-1"],
+    topic: "Duplicate import topic",
+    publishedAt: "2026-11-30T00:00:00Z"
+  };
+  for (let i = 1; i <= 34; i++) {
+    index[`metric-${String(i).padStart(2, "0")}`] = {
+      schemaVersion: 2,
+      ownerId: userId,
+      businessId,
+      sourceCollection: "analytics_posts",
+      sourceId: `metric-source-${i}`,
+      linkedPostId: `source-${i}`,
+      status: "published",
+      metricsAvailable: true,
+      metrics: { views: i, likes: 2, replies: 1, reposts: 1, quotes: 0 },
+      metricFieldAvailability: { views: true, likes: true, replies: true, reposts: true, quotes: true },
+      observedAt: i === 2 ? "2026-11-01T00:00:00Z" : "2026-11-29T00:00:00Z",
+      metricFreshness: i === 2 ? "stale" : "current"
+    };
+  }
+  index["metric-duplicate-latest"] = {
+    schemaVersion: 2,
+    ownerId: userId,
+    businessId,
+    sourceCollection: "analytics_posts",
+    sourceId: "metric-source-duplicate",
+    linkedPostId: "source-1",
+    status: "published",
+    metricsAvailable: true,
+    metrics: { views: 10000, likes: 2, replies: 1, reposts: 1, quotes: 0 },
+    metricFieldAvailability: { views: true, likes: true, replies: true, reposts: true, quotes: true },
+    observedAt: "2026-11-30T00:00:00Z"
+  };
+  index["foreign-business"] = {
+    schemaVersion: 2,
+    ownerId: userId,
+    businessId: "another-business",
+    sourceCollection: "posts",
+    sourceId: "private-to-other-business",
+    topic: "Must not leak"
+  };
+  const db = createMockFirestore({
+    shared_intelligence_backfill_runs: {
+      [backfillId]: { userId, businessId, schemaVersion: 2, status: "complete" }
+    },
+    shared_intelligence_historical_content: index
+  });
+  const result = await retrieveSharedIntelligenceContext({
+    userId,
+    appId: "threadsworks",
+    businessId,
+    taskType: "write a post",
+    domains: ["content", "performance"]
+  }, db);
+
+  assert.equal(result.contentContext?.historySource, "complete_historical_index");
+  assert.equal(result.contentContext?.totalSavedPosts, 35);
+  assert.equal(result.contentContext?.recentTopics.includes("Must not leak"), false);
+  assert.equal(result.performanceSignals?.analyzedPostsCount, 34);
+  assert.equal(result.performanceSignals?.medianViews, 19);
+  assert.equal(result.performanceSignals?.topPerformingTopics.length, 3);
+  assert.equal(result.performanceSignals?.staleMetricsCount, 1);
+  assert.equal(result.performanceSignals?.historySource, "complete_historical_index");
 });
