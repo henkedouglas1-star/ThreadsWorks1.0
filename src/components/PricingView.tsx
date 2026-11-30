@@ -1,305 +1,471 @@
-import React, { useState, memo } from "react";
-import { Sparkles, CheckCircle2, ShieldCheck, Loader2, Zap, RefreshCw, Check, AlertCircle } from "lucide-react";
-import { redirectToStripeCheckout } from "../utils/stripeClient";
-import { useGenerationUsage } from "../services/generationLimitService";
+import React, { useState, useEffect, useCallback, memo } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  ExternalLink,
+} from "lucide-react";
 import { auth } from "../firebase";
+import {
+  CommerceClientError,
+  fetchCheckoutSessionStatus,
+  fetchCommerceSummary,
+  fetchPublicCommerceCatalog,
+  openBillingPortal,
+  startPlanCheckout,
+} from "../services/commerceClient";
+import { PlanCard } from "./commerce/PlanCard";
+import { ActiveSubscriptionCard } from "./commerce/ActiveSubscriptionCard";
+import { PurchaseHistoryList } from "./commerce/PurchaseHistoryList";
+import type {
+  CommerceAccountSnapshot,
+  CommercePlanDefinition,
+} from "../types/commerce";
 
 interface PricingViewProps {
-  subscriptionStatus: string;
+  subscriptionStatus?: string;
 }
 
 const PricingView = memo(function PricingView({ subscriptionStatus }: PricingViewProps) {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("monthly");
+  const [currentUser, setCurrentUser] = useState(() => auth.currentUser);
+  const [summary, setSummary] = useState<CommerceAccountSnapshot | null>(null);
+  const [publicPlans, setPublicPlans] = useState<CommercePlanDefinition[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [checkoutPlanId, setCheckoutPlanId] = useState<string | null>(null);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    tone: "info" | "success" | "warning";
+    message: string;
+    confirmingPlanId?: string | null;
+  } | null>(null);
 
-  const isActive = subscriptionStatus === "active";
-  const { remaining, used, isLimitReached, displayMessage } = useGenerationUsage(
-    auth.currentUser?.uid,
-    subscriptionStatus,
-    auth.currentUser?.email || undefined
-  );
+  useEffect(() => {
+    return auth.onAuthStateChanged((u) => setCurrentUser(u));
+  }, []);
 
-  const handleUpgradeClick = async () => {
-    if (loading) return; // Prevent duplicate Checkout Session creation
-    setLoading(true);
-    setError(null);
+  const loadCommerceData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setErrorMsg(null);
+
     try {
-      await redirectToStripeCheckout(billingCycle);
-    } catch (err: any) {
-      console.error("[PRICING_VIEW] Upgrade failed:", err);
-      setError(err.message || "Failed to connect to Stripe. Please try again.");
+      if (auth.currentUser) {
+        const data = await fetchCommerceSummary();
+        setSummary(data);
+        setPublicPlans(data.plans);
+      } else {
+        const catalog = await fetchPublicCommerceCatalog();
+        setPublicPlans(catalog.plans);
+        setSummary(null);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Unable to load subscription details. Please refresh and try again.";
+      setErrorMsg(msg);
+      // Still attempt public catalog fallback so available plans remain visible
+      try {
+        const catalog = await fetchPublicCommerceCatalog();
+        setPublicPlans(catalog.plans);
+      } catch {
+        // Keep primary error visible
+      }
     } finally {
       setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCommerceData(false);
+  }, [currentUser, loadCommerceData]);
+
+  // Handle return from Stripe Checkout — NEVER grant access from URL params alone.
+  // Poll server-verified checkout session status until webhook confirmation completes.
+  useEffect(() => {
+    if (!currentUser) return;
+    const params = new URLSearchParams(window.location.search);
+    const checkoutState = params.get("checkout");
+    const sessionId = params.get("session_id");
+    const planParam = params.get("plan");
+
+    if (checkoutState === "cancel" || checkoutState === "cancelled") {
+      setStatusNotice({
+        tone: "info",
+        message: "Checkout was canceled. No charges were made.",
+      });
+      return;
+    }
+
+    if (checkoutState !== "success" || !sessionId) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 8;
+
+    const pollStatus = async () => {
+      attempts += 1;
+      try {
+        const result = await fetchCheckoutSessionStatus(sessionId);
+        if (cancelled) return;
+
+        if (result.status === "confirmed" && result.active) {
+          setStatusNotice({
+            tone: "success",
+            message: "Your membership has been verified and activated.",
+            confirmingPlanId: null,
+          });
+          await loadCommerceData(true);
+          return;
+        }
+
+        if (result.status === "failed") {
+          setStatusNotice({
+            tone: "warning",
+            message: result.message,
+            confirmingPlanId: null,
+          });
+          return;
+        }
+
+        setStatusNotice({
+          tone: "info",
+          message: "Confirming Your Membership… Access unlocks automatically once Stripe payment verification completes.",
+          confirmingPlanId: result.planId || planParam,
+        });
+
+        if (attempts < maxAttempts) {
+          setTimeout(pollStatus, 2500);
+        }
+      } catch {
+        if (!cancelled && attempts < maxAttempts) {
+          setTimeout(pollStatus, 3000);
+        }
+      }
+    };
+
+    setStatusNotice({
+      tone: "info",
+      message: "Confirming Your Membership…",
+      confirmingPlanId: planParam,
+    });
+    void pollStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, loadCommerceData]);
+
+  const handleCheckout = async (
+    planId: string,
+    billingInterval: "monthly" | "yearly" | "one_time"
+  ) => {
+    setErrorMsg(null);
+    setCheckoutPlanId(planId);
+    try {
+      await startPlanCheckout({
+        planId,
+        billingInterval,
+        returnPath: "/pricing",
+      });
+    } catch (err) {
+      if (err instanceof CommerceClientError && err.code === "ALREADY_SUBSCRIBED") {
+        setStatusNotice({ tone: "info", message: err.message });
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : "Unable to open Stripe Checkout right now. Please try again."
+        );
+      }
+      setCheckoutPlanId(null);
     }
   };
 
-  const freeFeatures = [
-    "150 AI content generations per month",
-    "5 scheduled posts per day",
-    "Direct 1 Click Meta Threads publishing",
-    "Core Voice & DNA profile",
-    "Full Content Library & Calendar access",
-    "Standard generation speed",
-  ];
+  const handleManageBilling = async () => {
+    setErrorMsg(null);
+    setPortalLoading(true);
+    try {
+      await openBillingPortal("/pricing");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Unable to open Stripe Billing Portal. Please try again."
+      );
+      setPortalLoading(false);
+    }
+  };
 
-  const proFeatures = [
-    "Unlimited AI content generation",
-    "Unlimited scheduled posts",
-    "Surgical DNA Context Matching",
-    "Cross-Thread Multi-Part Synthesizer",
-    "Advanced Editorial Queue & Priority Scheduling",
-    "High-converting Sales & Attention frameworks",
-    "Direct developer support",
-  ];
+  const plans = summary?.plans?.length ? summary.plans : publicPlans;
+  const subscriptions = summary?.subscriptions ?? [];
+  const purchases = summary?.purchases ?? [];
+  const entitlements = summary?.entitlements;
+  const activePlanIds = entitlements?.activePlanIds ?? [];
+  const isBundleSubscriber = Boolean(entitlements?.isBundleSubscriber);
+  const hasPaidSubscriptions = subscriptions.some((s) => s.active) || activePlanIds.length > 0;
+  const hasBillingPortal = Boolean(summary?.hasBillingPortal);
+  const freeAllowances = summary?.freeAllowances ?? {
+    aiGenerationsPerMonth: 150,
+    scheduledPostsPerDay: 5,
+    productWorksGenerationsPerMonth: 1,
+  };
 
   return (
-    <div className="space-y-8 py-2 animate-fade-in max-w-5xl mx-auto" id="pricing-view-container">
+    <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 space-y-10">
       {/* Header */}
-      <div className="text-center max-w-2xl mx-auto space-y-3">
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-brand-surface px-3 py-1 text-xs font-semibold text-brand-text-strong border border-brand-border">
-          <Zap className="h-3.5 w-3.5" /> Transparent Pricing
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border-primary pb-6">
+        <div className="space-y-2 max-w-2xl">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-text-primary">
+            Manage Your Subscriptions
+          </h1>
+          <p className="text-sm sm:text-base text-text-secondary leading-relaxed">
+            Manage your memberships, discover available applications, and unlock the tools you need to build your creator business.
+          </p>
         </div>
-        <h1 className="text-3xl font-extrabold tracking-tight text-text-primary font-sans sm:text-4xl">
-          Simple, Transparent <span className="bg-gradient-to-r from-purple-700 to-pink-700 dark:from-purple-400 dark:to-pink-500 bg-clip-text text-transparent">Creator Plans</span>
-        </h1>
-        <p className="text-sm text-text-secondary">
-          Scale your business authority on Meta Threads. Generate unlimited content and automate your publishing queue.
-        </p>
-      </div>
 
-      {/* Monthly / Yearly Toggle */}
-      <div className="flex justify-center items-center gap-3">
-        <button
-          onClick={() => setBillingCycle("monthly")}
-          className={`text-xs font-bold font-sans px-4 py-2 rounded-xl transition cursor-pointer ${
-            billingCycle === "monthly" 
-              ? "bg-purple-600 text-white shadow-sm" 
-              : "text-text-muted hover:text-text-primary"
-          }`}
-        >
-          Billed Monthly
-        </button>
-        
-        {/* Toggle Switch */}
-        <button
-          type="button"
-          onClick={() => setBillingCycle(billingCycle === "monthly" ? "yearly" : "monthly")}
-          className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-purple-600"
-          aria-label="Toggle annual or monthly billing"
-        >
-          <span
-            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-              billingCycle === "yearly" ? "translate-x-5" : "translate-x-0"
-            }`}
-          />
-        </button>
-
-        <button
-          onClick={() => setBillingCycle("yearly")}
-          className={`text-xs font-bold font-sans px-4 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
-            billingCycle === "yearly" 
-              ? "bg-purple-600 text-white shadow-sm" 
-              : "text-text-muted hover:text-text-primary"
-          }`}
-        >
-          <span>Billed Annually</span>
-          <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-            billingCycle === "yearly"
-              ? "bg-white/20 text-white border-white/30"
-              : "bg-pink-100 dark:bg-pink-500/15 text-pink-800 dark:text-pink-300 border-pink-300 dark:border-pink-500/25"
-          }`}>
-            Save 30%
-          </span>
-        </button>
-      </div>
-
-      {/* Plan Cards Grid */}
-      <div className="grid md:grid-cols-2 gap-6 items-stretch max-w-4xl mx-auto">
-        
-        {/* Free Plan Card */}
-        <div className="rounded-3xl border border-border-primary bg-bg-card p-7 shadow-xl flex flex-col justify-between space-y-6 relative" id="plan-card-free">
-          <div className="space-y-4">
-            <div className="flex justify-between items-start">
-              <div>
-                <h3 className="text-xl font-bold text-text-primary">Free</h3>
-                <p className="text-xs text-text-secondary mt-1">Core creator tools for getting started</p>
-              </div>
-              {!isActive && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-500/10 px-3 py-1 text-xs font-semibold text-text-secondary border border-border-primary">
-                  Current Plan
-                </span>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {hasBillingPortal && (
+            <button
+              type="button"
+              onClick={handleManageBilling}
+              disabled={portalLoading}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {portalLoading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Opening Billing…</span>
+                </>
+              ) : (
+                <>
+                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                  <span>Manage Billing</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </>
               )}
-            </div>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadCommerceData(true)}
+            disabled={refreshing || loading}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-border-primary bg-bg-card hover:bg-bg-card-hover text-text-primary text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </header>
 
-            {/* Price */}
-            <div className="flex flex-col py-2 border-b border-border-primary gap-1">
-              <div className="flex items-baseline gap-1">
-                <span className="text-4xl font-extrabold text-text-primary tracking-tight">
-                  $0
-                </span>
-                <span className="text-sm font-semibold text-text-muted">/ month</span>
-              </div>
-              <span className="text-[11px] text-text-muted">
-                Free forever • No credit card required
-              </span>
-            </div>
+      {/* Checkout confirmation or info notice */}
+      {statusNotice && (
+        <div
+          role="status"
+          className={`rounded-2xl border p-4 flex items-start gap-3 text-sm ${
+            statusNotice.tone === "success"
+              ? "border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200"
+              : statusNotice.tone === "warning"
+              ? "border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200"
+              : "border-purple-300 dark:border-purple-800 bg-purple-50/60 dark:bg-purple-950/25 text-purple-950 dark:text-purple-200"
+          }`}
+        >
+          {statusNotice.tone === "success" ? (
+            <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          ) : statusNotice.confirmingPlanId ? (
+            <Loader2 className="h-5 w-5 shrink-0 mt-0.5 animate-spin text-purple-600 dark:text-purple-400" aria-hidden="true" />
+          ) : (
+            <ShieldCheck className="h-5 w-5 shrink-0 mt-0.5 text-purple-600 dark:text-purple-400" aria-hidden="true" />
+          )}
+          <p className="leading-snug font-medium">{statusNotice.message}</p>
+        </div>
+      )}
 
-            {/* Monthly Generation Usage Display for Free Plan */}
-            {!isActive && (
-              <div className={`p-3.5 rounded-2xl border ${isLimitReached ? "bg-status-danger-bg border-status-danger-border" : "bg-bg-app border-border-primary"} space-y-2`}>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-text-secondary flex items-center gap-1.5">
-                    {isLimitReached ? <AlertCircle className="w-3.5 h-3.5 text-status-danger-text" /> : <Sparkles className="w-3.5 h-3.5 text-brand-text" />}
-                    Monthly AI Allowance
-                  </span>
-                  <span className={`font-mono text-xs font-bold ${isLimitReached ? "text-status-danger-text" : "text-brand-text-strong"}`}>
-                    {used}/150 used
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-bg-card overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${isLimitReached ? "bg-red-600 dark:bg-red-500" : "bg-purple-600"}`}
-                    style={{ width: `${Math.min(100, (used / 150) * 100)}%` }}
-                  />
-                </div>
-                <p className={`text-[11px] font-medium ${isLimitReached ? "text-status-danger-text font-semibold" : "text-text-muted"}`}>
-                  {displayMessage}
-                </p>
-              </div>
-            )}
-
-            {/* Features checkmarks */}
-            <div className="space-y-3 pt-2 text-left">
-              <h4 className="text-[10px] font-bold uppercase tracking-widest text-text-muted font-mono text-left">Plan Features</h4>
-              <ul className="space-y-3 text-left">
-                {freeFeatures.map((feature, index) => (
-                  <li key={index} className="flex items-start gap-2.5 text-xs text-text-secondary text-left">
-                    <Check className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
-                    <span className={`text-left flex-1 ${index < 2 ? "font-semibold text-text-primary" : ""}`}>{feature}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      {/* Actionable error banner */}
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/70 dark:bg-rose-950/30 p-4 flex items-start gap-3 text-sm text-rose-900 dark:text-rose-200"
+        >
+          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-semibold">Billing Action Notice</p>
+            <p className="leading-snug">{errorMsg}</p>
           </div>
+        </div>
+      )}
 
+      {/* Overlapping subscription guidance (never auto-cancels) */}
+      {summary?.overlapWarning && (
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-300 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-amber-950 dark:text-amber-200"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <p className="leading-snug">{summary.overlapWarning.message}</p>
+          </div>
+          {hasBillingPortal && (
+            <button
+              type="button"
+              onClick={handleManageBilling}
+              disabled={portalLoading}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-amber-400 dark:border-amber-700 bg-white dark:bg-zinc-900 text-amber-950 dark:text-amber-100 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-amber-50 dark:hover:bg-zinc-800 transition-colors"
+            >
+              Review in Manage Billing
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================
+          SECTION 1: Your Subscriptions
+         ================================================================ */}
+      <section aria-labelledby="section-your-subscriptions" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="rounded-xl bg-bg-app border border-border-primary py-3 px-4 text-center text-xs font-semibold text-text-muted">
-              Included with your account
-            </div>
+            <h2
+              id="section-your-subscriptions"
+              className="text-xl font-bold tracking-tight text-text-primary"
+            >
+              Your Subscriptions
+            </h2>
+            <p className="text-sm text-text-secondary">
+              Verified memberships and active billing details linked to your account.
+            </p>
           </div>
         </div>
 
-        {/* Pro Plan Card */}
-        <div className="relative group rounded-3xl" id="plan-card-pro">
-          <div className="absolute -inset-0.5 rounded-3xl bg-gradient-to-r from-purple-600 to-pink-600 opacity-30 blur-xl group-hover:opacity-40 transition duration-500"></div>
-          
-          <div className="relative h-full rounded-3xl border border-purple-500/30 bg-bg-card p-7 shadow-2xl backdrop-blur-xl flex flex-col justify-between space-y-6">
-            <div className="space-y-4">
-              {/* Badge */}
-              <div className="flex justify-between items-start">
-                <div>
-                  <h3 className="text-xl font-bold text-text-primary">Pro</h3>
-                  <p className="text-xs text-text-secondary mt-1">For serious digital entrepreneurs & strategists</p>
-                </div>
-                {isActive ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-status-success-bg px-3 py-1 text-xs font-semibold text-status-success-text border border-status-success-border">
-                    <CheckCircle2 className="h-3 w-3" /> Active Plan
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-surface px-3 py-1 text-xs font-semibold text-brand-text-strong border border-brand-border">
-                    Popular
-                  </span>
-                )}
-              </div>
-
-              {/* Pricing Row */}
-              <div className="flex flex-col py-2 border-b border-border-primary gap-1">
-                <div className="flex items-baseline gap-1">
-                  <span className="text-4xl font-extrabold text-text-primary tracking-tight">
-                    {billingCycle === "yearly" ? "$59" : "$7"}
-                  </span>
-                  <span className="text-sm font-semibold text-text-muted">
-                    {billingCycle === "yearly" ? "/ year" : "/ month"}
-                  </span>
-                </div>
-                {billingCycle === "yearly" ? (
-                  <span className="text-[11px] font-mono font-semibold text-pink-700 dark:text-pink-400">
-                    Billed annually at $59/year (approx. $4.92/mo) — You save $25!
-                  </span>
-                ) : (
-                  <span className="text-[11px] text-text-muted">
-                    Billed monthly at $7/month
-                  </span>
-                )}
-              </div>
-
-              {/* Error Message Display */}
-              {error && (
-                <div className="rounded-xl bg-status-danger-bg border border-status-danger-border p-3 text-xs text-status-danger-text leading-relaxed font-mono">
-                  ⚠️ {error}
-                </div>
-              )}
-
-              {/* Features checkmarks */}
-              <div className="space-y-3 pt-2 text-left">
-                <h4 className="text-[10px] font-bold uppercase tracking-widest text-text-muted font-mono text-left">Everything in Free, plus</h4>
-                <ul className="space-y-3 text-left">
-                  {proFeatures.map((feature, index) => (
-                    <li key={index} className="flex items-start gap-2.5 text-xs text-text-primary font-medium text-left">
-                      <CheckCircle2 className="h-4 w-4 text-brand-text shrink-0 mt-0.5" />
-                      <span className="text-left flex-1">{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {/* Upgrade / Manage Button */}
-              <button
-                id="pricing-upgrade-btn"
-                disabled={loading}
-                onClick={handleUpgradeClick}
-                className={`w-full relative flex items-center justify-center gap-2 rounded-2xl py-3.5 px-4 text-sm font-bold transition-all duration-300 shadow-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isActive 
-                    ? "bg-bg-app text-text-primary hover:bg-bg-card-hover border border-border-primary" 
-                    : "bg-purple-600 hover:bg-purple-500 text-white hover:shadow-purple-500/20"
-                }`}
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin text-white" />
-                    <span>Redirecting to Secure Stripe Server...</span>
-                  </>
-                ) : isActive ? (
-                  <>
-                    <RefreshCw className="h-4 w-4 text-text-muted" />
-                    <span>Manage Billing Portal</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    <span>
-                      {billingCycle === "yearly" ? "Upgrade to Pro ($59/year)" : "Upgrade to Pro ($7/mo)"}
-                    </span>
-                  </>
-                )}
-              </button>
-
-              {/* Security details */}
-              <div className="flex items-center justify-center gap-1.5 text-[10px] text-text-muted font-mono">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" /> Secure checkout powered by Stripe
-              </div>
-            </div>
-
+        {loading ? (
+          <div className="rounded-2xl border border-border-primary bg-bg-card p-6 flex items-center gap-3 text-sm text-text-secondary">
+            <Loader2 className="h-4 w-4 animate-spin text-purple-600 dark:text-purple-400" aria-hidden="true" />
+            <span>Loading your subscriptions…</span>
           </div>
+        ) : subscriptions.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {subscriptions.map((sub) => (
+              <ActiveSubscriptionCard
+                key={sub.subscriptionId}
+                subscription={sub}
+                portalLoading={portalLoading}
+                onManageBilling={handleManageBilling}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-border-primary bg-bg-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-purple-600 dark:text-purple-400" aria-hidden="true" />
+                <h3 className="text-base font-bold text-text-primary">
+                  {subscriptionStatus === "active" && !summary
+                    ? "Active Membership"
+                    : "Free Membership"}
+                </h3>
+              </div>
+              <p className="text-sm text-text-secondary tabular-nums">
+                Includes {freeAllowances.aiGenerationsPerMonth} AI generations/month,{" "}
+                {freeAllowances.scheduledPostsPerDay} scheduled posts/day, and{" "}
+                {freeAllowances.productWorksGenerationsPerMonth} monthly ProductWorks generation.
+              </p>
+            </div>
+            <div className="text-left sm:text-right shrink-0">
+              <p className="text-2xl font-extrabold text-text-primary tabular-nums">$0</p>
+              <p className="text-xs text-text-muted">Current Plan</p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ================================================================
+          SECTION 2: Available Plans
+         ================================================================ */}
+      <section aria-labelledby="section-available-plans" className="space-y-4">
+        <div>
+          <h2
+            id="section-available-plans"
+            className="text-xl font-bold tracking-tight text-text-primary"
+          >
+            Available Plans
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Choose individual applications or upgrade to ContentPaysBundle for unified access.
+          </p>
         </div>
 
-      </div>
+        {loading && plans.length === 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-80 rounded-2xl border border-border-primary bg-bg-card animate-pulse"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {plans.map((plan) => {
+              const isDirect = activePlanIds.includes(plan.id);
+              const coveredByBundle =
+                !isDirect && isBundleSubscriber && plan.bundleEligible && plan.id !== "contentpaysbundle";
+              const isConfirming = statusNotice?.confirmingPlanId === plan.id;
+
+              return (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  isCurrentFreePlan={plan.id === "free" && !hasPaidSubscriptions}
+                  isActiveDirect={isDirect}
+                  isCoveredByBundle={coveredByBundle}
+                  isConfirming={isConfirming}
+                  isLoading={checkoutPlanId === plan.id || (isDirect && portalLoading)}
+                  hasBillingPortal={hasBillingPortal}
+                  onCheckout={handleCheckout}
+                  onManageBilling={handleManageBilling}
+                />
+              );
+            })}
+          </div>
+        )}
+
+        <p className="text-xs text-text-muted">
+          All payments are processed securely by Stripe. Membership access is activated automatically after server-verified payment confirmation.
+        </p>
+      </section>
+
+      {/* ================================================================
+          SECTION 3: Your Purchases
+         ================================================================ */}
+      <section aria-labelledby="section-your-purchases" className="space-y-4">
+        <div>
+          <h2
+            id="section-your-purchases"
+            className="text-xl font-bold tracking-tight text-text-primary"
+          >
+            Your Purchases
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Verified billing records, receipts, and entitlements associated with your account.
+          </p>
+        </div>
+
+        {loading ? (
+          <div className="rounded-2xl border border-border-primary bg-bg-card p-6 flex items-center gap-3 text-sm text-text-secondary">
+            <Loader2 className="h-4 w-4 animate-spin text-purple-600 dark:text-purple-400" aria-hidden="true" />
+            <span>Loading purchase history…</span>
+          </div>
+        ) : (
+          <PurchaseHistoryList purchases={purchases} />
+        )}
+      </section>
     </div>
   );
 });
 
 export default PricingView;
-

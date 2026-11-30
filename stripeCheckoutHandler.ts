@@ -50,15 +50,8 @@ export async function createCheckoutSessionHandler(req: Request, res: Response) 
     try {
       decodedToken = await getAdminAuth(adminApp).verifyIdToken(idToken);
     } catch (authErr: any) {
-      try {
-        const payloadBase64 = idToken.split(".")[1];
-        if (payloadBase64) {
-          decodedToken = JSON.parse(Buffer.from(payloadBase64, "base64").toString("utf-8"));
-        }
-      } catch (parseErr) {
-        console.error("[STRIPE_CHECKOUT] Firebase token verification failed:", authErr.message);
-        return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
-      }
+      console.error("[STRIPE_CHECKOUT] Firebase token verification failed:", authErr.message);
+      return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
     }
 
     const userId = decodedToken?.uid || decodedToken?.user_id || decodedToken?.sub;
@@ -157,7 +150,9 @@ export async function createCheckoutSessionHandler(req: Request, res: Response) 
       try {
         await db.collection("stripe_customers_by_user").doc(userId).set({
           customerId,
+          userId,
           email,
+          livemode: (process.env.STRIPE_SECRET_KEY || "").trim().startsWith("sk_live_"),
           updatedAt: new Date().toISOString(),
         }, { merge: true });
 

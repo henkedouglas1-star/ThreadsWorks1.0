@@ -372,6 +372,7 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
         // Record the transaction log
         await db.collection("stripe_invoices").doc(invoice.id).set({
           invoiceId: invoice.id,
+          userId: userId !== "unknown_or_anonymous" ? userId : "",
           subscriptionId: subscriptionId || "",
           customerId: customerId,
           amountPaid: invoice.amount_paid,
@@ -379,7 +380,7 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
           status: "paid",
           hostedInvoiceUrl: invoice.hosted_invoice_url || "",
           createdAt: timestamp,
-        });
+        }, { merge: true });
 
         // Calculate and credit 50% recurring affiliate commission
         try {
@@ -413,6 +414,7 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
 
         await db.collection("stripe_invoices").doc(invoice.id).set({
           invoiceId: invoice.id,
+          userId: userId !== "unknown_or_anonymous" ? userId : "",
           subscriptionId: subscriptionId || "",
           customerId: customerId,
           amountPaid: 0,

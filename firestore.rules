@@ -17,6 +17,10 @@ service cloud.firestore {
       match /generation_intelligence/{docId} {
         allow read, write: if canAccessUser(userId);
       }
+      match /shared_intelligence/{docId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow write: if false;
+      }
     }
     // Posts collection - verified user ownership
     match /posts/{postId} {
@@ -81,6 +85,13 @@ service cloud.firestore {
     match /stripe_invoices/{invoiceId} {
       allow read: if request.auth != null && (resource == null || resource.data.userId == request.auth.uid);
       allow write: if false;
+    }
+    match /stripe_purchases/{purchaseId} {
+      allow read: if request.auth != null && resource != null && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+    match /stripe_checkout_intents/{intentId} {
+      allow read, write: if false;
     }
     // Analytics account snapshots
     match /analytics_account/{docId} {

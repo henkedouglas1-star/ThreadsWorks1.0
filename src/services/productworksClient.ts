@@ -1,4 +1,5 @@
 import { auth } from "../firebase";
+import { startPlanCheckout } from "./commerceClient";
 import type {
   SavedKnowledgeUnit,
   BrandTheme,
@@ -383,14 +384,9 @@ export function updateKnowledgeApproval(id: string, approved: boolean) {
 }
 
 export async function startProductWorksCheckout(): Promise<void> {
-  const headers = await getAuthHeaders();
-  const returnUrl = new URL(window.location.pathname, window.location.origin);
-  const successUrl = new URL(returnUrl); successUrl.searchParams.set("checkout", "success");
-  const cancelUrl = new URL(returnUrl); cancelUrl.searchParams.set("checkout", "cancel");
-  const res = await fetch("/api/billing/checkout", { method: "POST", headers, body: JSON.stringify({ planId: "app-productworks", successUrl: successUrl.href, cancelUrl: cancelUrl.href }) });
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.url) throw new Error("Unable to start ProductWorks checkout. Please try again.");
-  const destination = new URL(data.url);
-  if (destination.protocol !== "https:" || destination.hostname !== "checkout.stripe.com") throw new Error("Invalid checkout destination.");
-  window.location.assign(destination.href);
+  await startPlanCheckout({
+    planId: "app-productworks",
+    billingInterval: "monthly",
+    returnPath: window.location.pathname || "/workspace",
+  });
 }

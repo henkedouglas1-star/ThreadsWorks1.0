@@ -571,7 +571,7 @@ export function BlueprintStageView({
               onClick={onUpgrade}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {checkoutBusy ? "Opening checkout…" : "Get ProductWorksPro $9/month"}
+              {checkoutBusy ? "Opening Secure Checkout…" : "Get ProductWorksPro $9/month"}
             </button>
           )}
         </div>

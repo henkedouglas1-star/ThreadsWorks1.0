@@ -1,45 +1,23 @@
-import { auth } from "../firebase";
+import { openBillingPortal, startPlanCheckout } from "../services/commerceClient";
 
 /**
- * Initiates a Stripe Checkout Session or Customer Portal redirect.
- * Retrieves the current user's ID token, calls the backend endpoint,
- * and redirects the browser to the returned session URL.
+ * Initiates a verified Stripe Checkout session for ThreadsWorks Pro
+ * through the unified ContentPaysUs commerce API.
  */
-export async function redirectToStripeCheckout(billingCycle: "monthly" | "yearly" = "monthly"): Promise<void> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error("You must be logged in to subscribe to Premium.");
-  }
-
-  // Retrieve the Firebase Auth ID Token
-  const idToken = await currentUser.getIdToken(true);
-
-  // Retrieve stored partner referral code if present
-  let referralCode: string | null = null;
-  try {
-    referralCode = localStorage.getItem("threadsworks_partner_ref") || sessionStorage.getItem("threadsworks_partner_ref") || null;
-  } catch (e) {
-    // Ignore storage access issues
-  }
-
-  const response = await fetch("/api/stripe/create-checkout-session", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({ billingCycle, referralCode: referralCode || undefined }),
+export async function redirectToStripeCheckout(
+  billingCycle: "monthly" | "yearly" = "monthly"
+): Promise<void> {
+  await startPlanCheckout({
+    planId: "threadsworks-pro",
+    billingInterval: billingCycle,
+    returnPath: "/pricing",
   });
+}
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || "Failed to initiate Stripe session. Please try again later.");
-  }
-
-  if (data.url) {
-    // Redirect the browser to Stripe Checkout or Billing Portal
-    window.location.href = data.url;
-  } else {
-    throw new Error("Stripe did not return a valid redirect URL.");
-  }
+/**
+ * Opens the verified Stripe Billing Portal for the authenticated user
+ * through the unified ContentPaysUs commerce API.
+ */
+export async function redirectToCustomerPortal(): Promise<void> {
+  await openBillingPortal("/pricing");
 }

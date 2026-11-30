@@ -50,15 +50,8 @@ export async function createPortalSessionHandler(req: Request, res: Response) {
     try {
       decodedToken = await getAdminAuth(adminApp).verifyIdToken(idToken);
     } catch (authErr: any) {
-      try {
-        const payloadBase64 = idToken.split(".")[1];
-        if (payloadBase64) {
-          decodedToken = JSON.parse(Buffer.from(payloadBase64, "base64").toString("utf-8"));
-        }
-      } catch (parseErr) {
-        console.error("[STRIPE_PORTAL] Firebase token verification failed:", authErr.message);
-        return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
-      }
+      console.error("[STRIPE_PORTAL] Firebase token verification failed:", authErr.message);
+      return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
     }
 
     const userId = decodedToken?.uid || decodedToken?.user_id || decodedToken?.sub;
