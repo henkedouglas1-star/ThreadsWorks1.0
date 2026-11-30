@@ -314,6 +314,28 @@ function getDb(dbOverride?: Firestore): Firestore {
   return dbOverride || getFirestore();
 }
 
+/** Resolves the business scope for a selected canonical ProductWorks product. */
+export async function resolveProductBusinessId(
+  db: Firestore,
+  userId: string,
+  productId: string
+): Promise<string> {
+  const productSnap = await db.collection("productworks_products").doc(productId).get();
+  if (!productSnap.exists) return DEFAULT_BUSINESS_ID; // Legacy ProductWorks/FunnelWorks records remain default-business only.
+  const product = productSnap.data() || {};
+  if (product.ownerId !== userId || typeof product.projectId !== "string" || !product.projectId) {
+    throw new ProjectOwnershipError("Access denied: selected ProductWorks asset is not available to this account.");
+  }
+  const projectSnap = await db.collection("productworks_projects").doc(product.projectId).get();
+  const project = projectSnap.exists ? projectSnap.data() : undefined;
+  if (!project || project.ownerId !== userId) {
+    throw new ProjectOwnershipError("Access denied: selected ProductWorks project is not available to this account.");
+  }
+  return typeof project.businessId === "string" && project.businessId.trim()
+    ? project.businessId.trim()
+    : DEFAULT_BUSINESS_ID;
+}
+
 function computeMedian(numbers: number[]): number | null {
   if (numbers.length === 0) return null;
   const sorted = [...numbers].sort((a, b) => a - b);
