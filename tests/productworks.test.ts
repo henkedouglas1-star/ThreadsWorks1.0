@@ -708,7 +708,14 @@ test("Cancellation, stale-job detection, cross-user ownership isolation, and dra
   const createdAssetSnap = await db.collection("ecosystem_assets").doc(owHandoff.createdId).get();
   assert.equal(createdAssetSnap.exists, true);
   assert.equal(createdAssetSnap.data().appId, "offerworks");
+  assert.equal(createdAssetSnap.data().toolId, "core_offer_builder");
   assert.equal(createdAssetSnap.data().status, "draft");
+  assert.equal(createdAssetSnap.data().sections.offerNameOptions, created.product.title);
+  assert.ok(createdAssetSnap.data().sections.corePromise.includes(created.product.promisedOutcome));
+  assert.match(createdAssetSnap.data().sections.deliverables, /Included content:/);
+  assert.ok(createdAssetSnap.data().sections.fitCriteria.includes(created.product.targetAudience));
+  assert.equal(createdAssetSnap.data().inputs.offerIdea, created.product.title);
+  assert.equal(createdAssetSnap.data().versions[0].version, createdAssetSnap.data().version);
 });
 
 test("ProductWorks campaigns save version-pinned Threads drafts atomically and sync campaign references to intelligence", async () => {
@@ -862,7 +869,7 @@ test("ecosystem asset persistence enforces project existence and owner-scoped cr
   const createBody = {
     appId: "creatorworks", toolId: "brand_positioning", title: "Brand blueprint",
     sections: { positioningStatement: "A precise test asset" },
-    projectId: "alice_project", contributeToIntelligence: false
+    inputs: { expertise: "Writing" }, projectId: "alice_project", contributeToIntelligence: false
   };
 
   try {
@@ -897,13 +904,25 @@ test("ecosystem asset persistence enforces project existence and owner-scoped cr
     });
     assert.equal(forbiddenUpdate.status, 403);
     const updated = await request("token_alice", `/${createdBody.asset.id}`, {
-      method: "PUT", body: JSON.stringify({ title: "Brand blueprint revised", sections: { positioningStatement: "Revised" } })
+      method: "PUT", body: JSON.stringify({
+        title: "Brand blueprint revised",
+        inputs: { expertise: "Writing and teaching" },
+        sections: { positioningStatement: "Revised" }
+      })
     });
     assert.equal(updated.status, 200);
-    const updatedBody = await updated.json() as { asset: { id: string; userId: string; version: number; versions: Array<{ version: number }> } };
+    const updatedBody = await updated.json() as {
+      asset: {
+        id: string; userId: string; version: number; inputs: Record<string, string>;
+        versions: Array<{ version: number; inputs?: Record<string, string> }>;
+      };
+    };
     assert.equal(updatedBody.asset.userId, "alice");
     assert.equal(updatedBody.asset.version, 2);
+    assert.equal(updatedBody.asset.inputs.expertise, "Writing and teaching");
     assert.deepEqual(updatedBody.asset.versions.map((version) => version.version), [1, 2]);
+    assert.equal(updatedBody.asset.versions[0].inputs?.expertise, "Writing");
+    assert.equal(updatedBody.asset.versions[1].inputs?.expertise, "Writing and teaching");
 
     const forbiddenDelete = await request("token_bob", `/${createdBody.asset.id}`, { method: "DELETE" });
     assert.equal(forbiddenDelete.status, 403);
@@ -912,6 +931,77 @@ test("ecosystem asset persistence enforces project existence and owner-scoped cr
     assert.deepEqual((await (await request("token_alice", "?appId=creatorworks")).json() as { assets: unknown[] }).assets, []);
   } finally {
     server.close();
+  }
+});
+
+test("ProductWorks OfferWorks receiver can load, edit, save, and reopen its exact version-pinned draft", async () => {
+  const db = createMockFirestore();
+  const product = await startProductGenerationJob(db, {
+    ownerId: "offer_owner",
+    input: { idea: "A practical guide to first-time creator offer design.", format: "guide" },
+    aiProvider: createStubAiProvider(),
+    runInline: true
+  });
+  const handoff = await handoffProductToEcosystem(db, "offer_owner", product.product.id, "offerworks");
+  const auth = {
+    async verifyIdToken(token: string) {
+      if (token === "offer_owner_token") return { uid: "offer_owner" };
+      if (token === "other_owner_token") return { uid: "other_owner" };
+      throw new Error("Invalid token");
+    }
+  } as any;
+  const app = express();
+  app.use(express.json());
+  app.use("/api/ecosystem", createEcosystemRouter(db, auth));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/ecosystem/assets`;
+  const getAssets = (token: string) => fetch(`${baseUrl}?appId=offerworks`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
+  try {
+    const loaded = await getAssets("offer_owner_token");
+    assert.equal(loaded.status, 200);
+    const payload = await loaded.json() as { assets: Array<any> };
+    const offer = payload.assets.find((asset) => asset.id === handoff.createdId);
+    assert.ok(offer, "receiver lists the exact transferred record");
+    assert.equal(offer.toolId, "core_offer_builder");
+    assert.equal(offer.sourceProductId, product.product.id);
+    assert.equal(offer.sourceVersionId, handoff.versionId);
+    assert.ok(offer.sections.offerNameOptions);
+    assert.ok(offer.sections.corePromise);
+    assert.ok(offer.sections.deliverables);
+    assert.ok(offer.sections.fitCriteria);
+
+    const forbidden = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer other_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Unauthorized change", sections: {} })
+    });
+    assert.equal(forbidden.status, 403);
+
+    const save = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer offer_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: offer.title,
+        inputs: { ...offer.inputs, offerIdea: "Reviewed offer title" },
+        sections: { ...offer.sections, corePromise: "Reviewed and edited offer promise." }
+      })
+    });
+    assert.equal(save.status, 200);
+    const saved = await save.json() as { asset: { version: number; versions: Array<any> } };
+    assert.equal(saved.asset.version, offer.version + 1);
+    assert.equal(saved.asset.versions[saved.asset.versions.length - 1].sections.corePromise, "Reviewed and edited offer promise.");
+
+    const reopened = await getAssets("offer_owner_token");
+    const reopenedAsset = ((await reopened.json()) as { assets: Array<any> }).assets.find((asset) => asset.id === handoff.createdId);
+    assert.equal(reopenedAsset.sections.corePromise, "Reviewed and edited offer promise.");
+    assert.equal(reopenedAsset.inputs.offerIdea, "Reviewed offer title");
+    assert.equal(reopenedAsset.sourceVersionId, handoff.versionId);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 

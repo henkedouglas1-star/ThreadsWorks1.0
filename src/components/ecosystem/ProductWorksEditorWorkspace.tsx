@@ -68,6 +68,7 @@ interface ProductWorksEditorWorkspaceProps {
   onProductUpdated: (next: ProductDocument) => void;
   onBackToList: () => void;
   onNavigateToThreadsWorksLibrary?: () => void;
+  onOpenEcosystemDraft?: (appId: "offerworks", assetId: string) => void;
 }
 
 type EditorTab = "edit" | "design" | "validate" | "export" | "versions";
@@ -159,7 +160,8 @@ export function ProductWorksEditorWorkspace({
   product,
   onProductUpdated,
   onBackToList,
-  onNavigateToThreadsWorksLibrary
+  onNavigateToThreadsWorksLibrary,
+  onOpenEcosystemDraft
 }: ProductWorksEditorWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>("edit");
   const [selectedSectionId, setSelectedSectionId] = useState<string>(product.sections[0]?.id || "");
@@ -198,7 +200,11 @@ export function ProductWorksEditorWorkspace({
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [restoringVersionId, setRestoringVersionId] = useState<string | null>(null);
   const [handoffBusy, setHandoffBusy] = useState<HandoffTargetApp | null>(null);
-  const [handoffResult, setHandoffResult] = useState<{ targetApp: HandoffTargetApp; summary: string } | null>(null);
+  const [handoffResult, setHandoffResult] = useState<{
+    targetApp: HandoffTargetApp;
+    summary: string;
+    createdId: string;
+  } | null>(null);
   const [mobileSectionsOpen, setMobileSectionsOpen] = useState(false);
 
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -545,7 +551,7 @@ export function ProductWorksEditorWorkspace({
     setErrorMessage(null);
     try {
       const res = await handoffProduct(draftProduct.id, targetApp);
-      setHandoffResult({ targetApp, summary: res.summary });
+      setHandoffResult({ targetApp, summary: res.summary, createdId: res.createdId });
     } catch (err: any) {
       setErrorMessage(err?.message || "Could not complete handoff.");
     } finally {
@@ -1989,6 +1995,15 @@ export function ProductWorksEditorWorkspace({
                     className="font-bold underline cursor-pointer"
                   >
                     Open ThreadsWorks Content Library →
+                  </button>
+                )}
+                {handoffResult.targetApp === "offerworks" && onOpenEcosystemDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEcosystemDraft("offerworks", handoffResult.createdId)}
+                    className="font-bold underline cursor-pointer"
+                  >
+                    Open this OfferWorks draft →
                   </button>
                 )}
               </div>

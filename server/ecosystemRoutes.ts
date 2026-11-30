@@ -676,7 +676,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       provenance: safeProvenance,
       isolatedExperiment: cleanAppId === "projectz",
       version: 1,
-      versions: [{ version: 1, savedAt: now, sections }],
+      versions: [{ version: 1, savedAt: now, sections, inputs: inputs || {} }],
       createdAt: now,
       updatedAt: now
     };
@@ -747,14 +747,16 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
     const now = new Date().toISOString();
     const nextVersion = (typeof existing.version === "number" ? existing.version : 1) + 1;
     const sections = req.body?.sections && typeof req.body.sections === "object" ? req.body.sections : existing.sections;
+    const inputs = req.body?.inputs && typeof req.body.inputs === "object" ? req.body.inputs : existing.inputs || {};
     const title = cleanString(req.body?.title, 160) || existing.title;
     const existingVersions = Array.isArray(existing.versions) ? existing.versions : [];
-    const nextVersions = [...existingVersions, { version: nextVersion, savedAt: now, sections }].slice(-10);
+    const nextVersions = [...existingVersions, { version: nextVersion, savedAt: now, sections, inputs }].slice(-10);
 
     await ref.set(
       {
         title,
         sections,
+        inputs,
         version: nextVersion,
         versions: nextVersions,
         updatedAt: now

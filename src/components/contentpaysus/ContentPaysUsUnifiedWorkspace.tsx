@@ -119,6 +119,7 @@ export function ContentPaysUsUnifiedWorkspace({
     Record<string, { toolId: string; inputs: Record<string, string>; sections: Record<string, string>; title: string }>
   >({});
   const [incomingTransfer, setIncomingTransfer] = useState<ToolTransferPayload | null>(null);
+  const [pendingSavedAsset, setPendingSavedAsset] = useState<{ appId: string; assetId: string } | null>(null);
 
   // Shared projects state (strictly separates empty collection from permission / load errors)
   const [projects, setProjects] = useState<EcosystemProject[]>([]);
@@ -188,6 +189,7 @@ export function ContentPaysUsUnifiedWorkspace({
     setActiveEcosystemAppId(null);
     setDraftCache({});
     setIncomingTransfer(null);
+    setPendingSavedAsset(null);
     setActiveSubTab("applications");
 
     if (!requestUid) {
@@ -241,6 +243,11 @@ export function ContentPaysUsUnifiedWorkspace({
     }
     setActiveSubTab("applications");
     setActiveEcosystemAppId(appId);
+  };
+
+  const handleOpenEcosystemDraft = (appId: string, assetId: string) => {
+    setPendingSavedAsset({ appId, assetId });
+    handleLaunchApp(appId);
   };
 
   const handleTransferToApp = (payload: ToolTransferPayload) => {
@@ -652,6 +659,7 @@ export function ContentPaysUsUnifiedWorkspace({
               {activeAppObj.id === "productworks" && (
                 <ProductWorksStudio
                   onNavigateToThreadsWorksLibrary={() => onNavigateToTab("calendar")}
+                  onOpenEcosystemDraft={handleOpenEcosystemDraft}
                   onOpenOriginalStudio={onOpenProductWorksStudio}
                 />
               )}
@@ -678,6 +686,8 @@ export function ContentPaysUsUnifiedWorkspace({
                   onTransferToApp={handleTransferToApp}
                   onSendBriefToThreadsWorks={handleSendBriefToThreadsWorks}
                   onProfileSynced={onRefreshProfile}
+                  pendingSavedAssetId={pendingSavedAsset?.appId === activeAppObj.id ? pendingSavedAsset.assetId : null}
+                  onConsumePendingSavedAsset={() => setPendingSavedAsset(null)}
                 />
               )}
             </div>

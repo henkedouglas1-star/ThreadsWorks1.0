@@ -42,6 +42,7 @@ import { ProductWorksEnhancedPanel } from "./ProductWorksEnhancedPanel";
 
 interface ProductWorksStudioProps {
   onNavigateToThreadsWorksLibrary?: () => void;
+  onOpenEcosystemDraft?: (appId: "offerworks", assetId: string) => void;
   onOpenOriginalStudio?: () => void;
 }
 
@@ -51,6 +52,7 @@ const ACTIVE_JOB_STORAGE_KEY = "productworks_active_job_id";
 
 export function ProductWorksStudio({
   onNavigateToThreadsWorksLibrary,
+  onOpenEcosystemDraft,
   onOpenOriginalStudio
 }: ProductWorksStudioProps) {
   const [view, setView] = useState<StudioView>("create");
@@ -949,6 +951,7 @@ export function ProductWorksStudio({
           }}
           onBackToList={() => setView("products")}
           onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
+          onOpenEcosystemDraft={onOpenEcosystemDraft}
         />
       )}
 
