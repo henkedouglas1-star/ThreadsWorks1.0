@@ -453,7 +453,7 @@ export function StoreWorksModule({ initialListingId, onInitialListingOpened }: {
 // =========================================================================
 // 3. DELIVERYWORKS DIGITAL PORTAL & COURSE HOSTING
 // =========================================================================
-export function DeliveryWorksModule() {
+export function DeliveryWorksModule({ initialItemId, onInitialItemOpened }: { initialItemId?: string | null; onInitialItemOpened?: () => void } = {}) {
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -462,13 +462,32 @@ export function DeliveryWorksModule() {
   const [welcomeNote, setWelcomeNote] = useState("");
   const [accessInstructions, setAccessInstructions] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const onInitialItemOpenedRef = useRef(onInitialItemOpened);
+  onInitialItemOpenedRef.current = onInitialItemOpened;
 
   useEffect(() => {
     ecosystemFetch<{ items: any[] }>("/api/ecosystem/delivery/items")
-      .then((d) => setItems(d.items || []))
+      .then((d) => {
+        const loadedItems = d.items || [];
+        setItems(loadedItems);
+        if (initialItemId) {
+          const transferred = loadedItems.find((item) => item.id === initialItemId);
+          if (transferred) {
+            setEditingItemId(transferred.id);
+            setTitle(transferred.title || "");
+            setDeliveryType(transferred.deliveryType === "course" ? "course" : "digital_download");
+            setWelcomeNote(transferred.welcomeNote || "");
+            setAccessInstructions(transferred.accessInstructions || "");
+            onInitialItemOpenedRef.current?.();
+          } else {
+            setError("The transferred DeliveryWorks draft is not available in this account.");
+          }
+        }
+      })
       .catch((e) => setError(e?.message || "Failed to load delivery items."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialItemId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -476,14 +495,24 @@ export function DeliveryWorksModule() {
     setSaving(true);
     setError(null);
     try {
-      const data = await ecosystemFetch<{ item: any }>("/api/ecosystem/delivery/items", {
-        method: "POST",
-        body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
-      });
-      setItems((prev) => [data.item, ...prev]);
+      if (editingItemId) {
+        const data = await ecosystemFetch<{ item: any }>(`/api/ecosystem/delivery/items/${editingItemId}`, {
+          method: "PUT",
+          body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
+        });
+        setItems((prev) => prev.map((item) => item.id === editingItemId ? data.item : item));
+        setEditingItemId(null);
+      } else {
+        const data = await ecosystemFetch<{ item: any }>("/api/ecosystem/delivery/items", {
+          method: "POST",
+          body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
+        });
+        setItems((prev) => [data.item, ...prev]);
+      }
       setTitle("");
       setWelcomeNote("");
       setAccessInstructions("");
+      setDeliveryType("digital_download");
     } catch (err: any) {
       setError(err?.message || "Failed to save delivery package.");
     } finally {
@@ -491,9 +520,22 @@ export function DeliveryWorksModule() {
     }
   };
 
+  const edit = (item: any) => {
+    setEditingItemId(item.id);
+    setTitle(item.title || "");
+    setDeliveryType(item.deliveryType === "course" ? "course" : "digital_download");
+    setWelcomeNote(item.welcomeNote || "");
+    setAccessInstructions(item.accessInstructions || "");
+  };
+
   const remove = async (id: string) => {
-    await ecosystemFetch(`/api/ecosystem/delivery/items/${id}`, { method: "DELETE" });
-    setItems((prev) => prev.filter((i) => i.id !== id));
+    try {
+      await ecosystemFetch(`/api/ecosystem/delivery/items/${id}`, { method: "DELETE" });
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      if (editingItemId === id) setEditingItemId(null);
+    } catch (err: any) {
+      setError(err?.message || "Failed to remove delivery package.");
+    }
   };
 
   return (
@@ -521,7 +563,7 @@ export function DeliveryWorksModule() {
         <div className="md:col-span-2 flex justify-end">
           <button type="submit" disabled={saving} className={BTN_PRIMARY}>
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            Create Delivery Package
+            {editingItemId ? "Save Delivery Changes" : "Create Delivery Package"}
           </button>
         </div>
       </form>
@@ -535,7 +577,7 @@ export function DeliveryWorksModule() {
       ) : (
         <div className="space-y-3">
           {items.map((item) => (
-            <div key={item.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div key={item.id} className={`rounded-xl border ${item.id === editingItemId ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-900" : "border-slate-200 dark:border-zinc-800"} bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3`}>
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-slate-950 dark:text-white">{item.title}</span>
@@ -563,6 +605,9 @@ export function DeliveryWorksModule() {
                   className={BTN_SECONDARY}
                 >
                   <Download className="h-3.5 w-3.5" /> Portal HTML
+                </button>
+                <button type="button" onClick={() => edit(item)} className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
+                  Edit
                 </button>
                 <button type="button" onClick={() => remove(item.id)} className="p-2 text-rose-600 dark:text-rose-400 cursor-pointer">
                   <Trash2 className="h-3.5 w-3.5" />

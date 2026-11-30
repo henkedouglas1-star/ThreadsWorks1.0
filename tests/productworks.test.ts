@@ -1093,6 +1093,93 @@ test("ProductWorks StoreWorks receiver opens the exact draft and allows owner-sc
   }
 });
 
+test("ProductWorks DeliveryWorks receiver opens the exact draft and version-saves owner edits without enrolling buyers", async () => {
+  const db = createMockFirestore();
+  const product = await startProductGenerationJob(db, {
+    ownerId: "delivery_owner",
+    input: { idea: "A practical guide to first-time creator offer design.", format: "guide" },
+    aiProvider: createStubAiProvider(),
+    runInline: true
+  });
+  const handoff = await handoffProductToEcosystem(db, "delivery_owner", product.product.id, "deliveryworks");
+  const auth = {
+    async verifyIdToken(token: string) {
+      if (token === "delivery_owner_token") return { uid: "delivery_owner" };
+      if (token === "other_owner_token") return { uid: "other_owner" };
+      throw new Error("Invalid token");
+    }
+  } as any;
+  const app = express();
+  app.use(express.json());
+  app.use("/api/ecosystem", createEcosystemRouter(db, auth));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/ecosystem/delivery/items`;
+  const getItems = (token: string) => fetch(baseUrl, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
+  try {
+    const loaded = await getItems("delivery_owner_token");
+    assert.equal(loaded.status, 200);
+    const payload = await loaded.json() as { items: Array<any> };
+    const item = payload.items.find((record) => record.id === handoff.createdId);
+    assert.ok(item, "DeliveryWorks lists the exact transferred draft");
+    assert.equal(item.status, "draft");
+    assert.deepEqual(item.enrolledEmails, [], "handoff cannot enroll or expose buyers");
+    assert.equal(item.linkedProductId, product.product.id);
+    assert.equal(item.linkedVersionId, handoff.versionId);
+    assert.equal(item.sourceProjectId, product.product.projectId);
+    assert.equal(item.sourceVersionId, handoff.versionId);
+    assert.equal(item.businessId, db._store.get("productworks_projects")?.get(product.product.projectId)?.businessId);
+    assert.equal(item.versions[0].modules.length, product.product.sections.length);
+
+    const invalid = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer delivery_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({ title: item.title, deliveryType: "unknown", welcomeNote: "", accessInstructions: "" })
+    });
+    assert.equal(invalid.status, 400);
+
+    const forbidden = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer other_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Unauthorized change", deliveryType: "course", welcomeNote: "", accessInstructions: "" })
+    });
+    assert.equal(forbidden.status, 403);
+
+    const save = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer delivery_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Reviewed DeliveryWorks portal",
+        deliveryType: item.deliveryType,
+        welcomeNote: "Welcome note approved by the creator.",
+        accessInstructions: "Creator approved access instructions."
+      })
+    });
+    assert.equal(save.status, 200);
+    const saved = await save.json() as { item: { version: number; versions: Array<any>; status: string; modules: any[]; enrolledEmails: string[]; accessToken: string } };
+    assert.equal(saved.item.version, item.version + 1);
+    assert.equal(saved.item.versions[saved.item.versions.length - 1].welcomeNote, "Welcome note approved by the creator.");
+    assert.equal(saved.item.status, "draft", "editing cannot publish the portal");
+    assert.deepEqual(saved.item.enrolledEmails, []);
+    assert.equal(saved.item.accessToken, item.accessToken);
+    assert.deepEqual(saved.item.modules, item.modules);
+
+    const reopened = await getItems("delivery_owner_token");
+    const reopenedItem = ((await reopened.json()) as { items: Array<any> }).items.find((record) => record.id === handoff.createdId);
+    assert.equal(reopenedItem.title, "Reviewed DeliveryWorks portal");
+    assert.equal(reopenedItem.welcomeNote, "Welcome note approved by the creator.");
+    assert.equal(reopenedItem.accessInstructions, "Creator approved access instructions.");
+    assert.equal(reopenedItem.status, "draft");
+    assert.deepEqual(reopenedItem.enrolledEmails, []);
+    assert.equal(reopenedItem.sourceVersionId, handoff.versionId);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 // ============================================================================
 // Phase 1 Production Hardening Tests
 // ============================================================================

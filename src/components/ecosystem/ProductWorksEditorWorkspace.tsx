@@ -68,7 +68,7 @@ interface ProductWorksEditorWorkspaceProps {
   onProductUpdated: (next: ProductDocument) => void;
   onBackToList: () => void;
   onNavigateToThreadsWorksLibrary?: () => void;
-  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks" | "storeworks", assetId: string) => void;
+  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks" | "storeworks" | "deliveryworks", assetId: string) => void;
 }
 
 type EditorTab = "edit" | "design" | "validate" | "export" | "versions";
@@ -1997,13 +1997,13 @@ export function ProductWorksEditorWorkspace({
                     Open ThreadsWorks Content Library →
                   </button>
                 )}
-                {(handoffResult.targetApp === "offerworks" || handoffResult.targetApp === "funnelworks" || handoffResult.targetApp === "storeworks") && onOpenEcosystemDraft && (
+                {(handoffResult.targetApp === "offerworks" || handoffResult.targetApp === "funnelworks" || handoffResult.targetApp === "storeworks" || handoffResult.targetApp === "deliveryworks") && onOpenEcosystemDraft && (
                   <button
                     type="button"
-                    onClick={() => onOpenEcosystemDraft(handoffResult.targetApp as "offerworks" | "funnelworks" | "storeworks", handoffResult.createdId)}
+                    onClick={() => onOpenEcosystemDraft(handoffResult.targetApp as "offerworks" | "funnelworks" | "storeworks" | "deliveryworks", handoffResult.createdId)}
                     className="font-bold underline cursor-pointer"
                   >
-                    Open this {handoffResult.targetApp === "funnelworks" ? "FunnelWorks" : handoffResult.targetApp === "storeworks" ? "StoreWorks" : "OfferWorks"} draft →
+                    Open this {handoffResult.targetApp === "funnelworks" ? "FunnelWorks" : handoffResult.targetApp === "storeworks" ? "StoreWorks" : handoffResult.targetApp === "deliveryworks" ? "DeliveryWorks" : "OfferWorks"} draft →
                   </button>
                 )}
               </div>
