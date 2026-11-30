@@ -1714,7 +1714,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           plannedDate: targetStage === "Planned" ? resolvedPlannedDate : null,
           sourceApp: "create-content",
         },
-        profile
+        profile,
+        {createOnce}
       );
 
       // Persist canonical record ID back onto the card so subsequent edits/scheduling never duplicate
