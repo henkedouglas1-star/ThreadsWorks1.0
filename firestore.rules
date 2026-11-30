@@ -32,7 +32,8 @@ service cloud.firestore {
           'stripeCustomerId', 'stripeSubscriptionId', 'stripePriceId', 'billingInterval',
           'currentPeriodEnd', 'cancelAtPeriodEnd', 'lastPaymentDate', 'nextBillingDate'
         ]);
-      allow delete: if canAccessUser(userId);
+      // Account deletion must use the trusted server account-deletion workflow.
+      allow delete: if false;
       match /saved_tabs/{tabId} {
         allow read, write: if canAccessUser(userId);
       }
@@ -83,7 +84,7 @@ service cloud.firestore {
       allow write: if false;
     }
     match /stripe_subscriptions/{subId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
       allow write: if false;
     }
     match /stripe_customers_by_user/{userId} {
@@ -91,7 +92,7 @@ service cloud.firestore {
       allow write: if false;
     }
     match /stripe_customers/{custId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
       allow write: if false;
     }
     match /stripe_processed_events/{eventId} {
