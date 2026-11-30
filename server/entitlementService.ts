@@ -41,7 +41,10 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
     const planIdsSet = new Set<string>();
     subSnapshot.docs.forEach(doc => {
       const data = doc.data();
-      if (data.planId && data.livemode === isLive && (mode === "live" || mode === "test")) {
+      if (data.userId === userId && data.active === true &&
+          (data.status === "active" || data.status === "trialing") &&
+          typeof data.planId === "string" && getBillingRegistry().some(plan => plan.id === data.planId) &&
+          data.livemode === isLive && (mode === "live" || mode === "test")) {
         planIdsSet.add(data.planId);
       }
     });
