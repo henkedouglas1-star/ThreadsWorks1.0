@@ -19,3 +19,9 @@ Track incremental completion, not estimated time. Each point requires a document
 
 ## First execution milestone
 Complete storefront/membership work on productworks/studio-membership-experience, then verify current product retrieval with scoped source ownership and provenance. Add tests and merge bounded PRs only after exact-head CI passes. Next build the product-to-content campaign vertical slice, historical indexing, shared sync and remaining adapters. Keep VIP Brain deferred.
+
+## Verified development checkpoint — ProductWorks intelligence retrieval
+
+**Current local implementation score: 5/100.** This includes the initial 2/100 provisional audit checkpoint and 3/100 for scoped shared-intelligence retrieval. The new 3 points cover only the documented retrieval acceptance: canonical ProductWorks product records are read from `productworks_products`, source projects must match the authenticated owner and requested business, and reusable ProductWorks knowledge enters context only after explicit approval for that same owner/business. Legacy FunnelWorks product references remain available only for the default business. No durable sync, historical backfill, receiver handoff, or production behavior is credited here.
+
+**Local evidence (unmerged):** `tests/contentPaysUsEcosystem.test.ts` proves canonical product retrieval, project-owner/business isolation, approved-versus-pending knowledge filtering, and default-business-only legacy fallback. The targeted ecosystem test file passes 8/8; `tests/productworks.test.ts` passes 17/17; TypeScript passes; Vite production build, marketing prerender, and server bundle complete. Full local suite: 320 passed, 2 failed in existing creator discovery/outreach test files because the execution environment denies network-interface inspection and external discovery requests. Exact-head CI, merge, deployment, and live acceptance are pending; no additional CI/merge/production points are earned.
