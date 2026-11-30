@@ -40,6 +40,8 @@ export default function AddAllToCalendarModal({
   const [gapPreview, setGapPreview] = useState<{id:string; scheduledFor:string}[]>([]);
   const [gapBusy, setGapBusy] = useState(false);
   const gapLock = useRef(false);
+  const savedGapIds = useRef(new Map<string,string>());
+  const uncertainGapCommit = useRef(false);
   const [startDate, setStartDate] = useState<string>("");
   const [postingTime, setPostingTime] = useState<string>("09:00");
   const [alreadyScheduledIds, setAlreadyScheduledIds] = useState<Set<string>>(new Set());
@@ -53,7 +55,7 @@ export default function AddAllToCalendarModal({
 
   // Default start date & time setup
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !gapLock.current) {
       const now = new Date();
       const defaultTimeStr = "09:00";
       const [hours, minutes] = defaultTimeStr.split(":").map(Number);
@@ -78,7 +80,7 @@ export default function AddAllToCalendarModal({
       setFailedCount(0);
       checkExistingScheduled();
     }
-  }, [isOpen, posts]);
+  }, [isOpen]);
 
   // Check which posts in the current batch are already scheduled
   const checkExistingScheduled = async () => {
@@ -180,30 +182,39 @@ export default function AddAllToCalendarModal({
     const uid = auth.currentUser?.uid;
     try {
       if (!uid) throw new Error("Sign in before scheduling.");
-      const ids: string[] = [];
-      for (const slot of gapPreview) {
-        const post = unscheduledPosts.find(p => p.id === slot.id);
-        if (!post) throw new Error("Generated post changed. Refresh preview.");
+      if (uncertainGapCommit.current) throw new Error("A previous scheduling request has an uncertain outcome. Close and refresh Calendar before retrying.");
+      const idsByPost = new Map<string,string>();
+      for (const post of unscheduledPosts) {
         if (auth.currentUser?.uid !== uid) throw new Error("Account changed.");
-        const id = post.savedRecordId || (await onSaveDraft?.(post))?.id;
+        const key = uid + ":" + post.id;
+        const id = savedGapIds.current.get(key) || post.savedRecordId || (await onSaveDraft?.(post))?.id;
         if (!id) throw new Error("Draft could not be saved. Refresh before retrying.");
-        ids.push(id);
+        savedGapIds.current.set(key,id);
+        idsByPost.set(post.id,id);
       }
-      const revisions = await verifyGapDrafts(uid, ids);
+      const verified = await verifyGapDrafts(uid, [...idsByPost.values()]);
+      const revisions = gapPreview.map(slot => {
+        const revision = verified.find(r=>r.id===idsByPost.get(slot.id));
+        if (!revision) throw new Error("Draft selection changed. Refresh preview.");
+        return revision;
+      });
       const slots = gapPreview.map((slot,i) => ({...revisions[i],scheduledFor:slot.scheduledFor}));
       const token = await auth.currentUser?.getIdToken();
       if (!token || auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+      uncertainGapCommit.current = true;
       const response = await fetch("/api/posts/bulk-schedule", {
         method:"POST", headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
         body:JSON.stringify({slots,fillGaps:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})
       });
       const result = await response.json();
+      if (response.status === 409 || response.status === 400 || response.status === 403 || response.status === 401) uncertainGapCommit.current = false;
       if (!response.ok || !Array.isArray(result.scheduled) || result.scheduled.length !== slots.length || result.scheduled.some((s:any,i:number)=>s.id!==slots[i].id || s.scheduledFor!==slots[i].scheduledFor)) throw new Error(result.error || "Scheduling could not be confirmed. Refresh Calendar before retrying.");
+      uncertainGapCommit.current = false;
       if (auth.currentUser?.uid !== uid) return;
       setAlreadyScheduledIds(old=>new Set([...old,...gapPreview.map(s=>s.id)]));
       setScheduledCount(slots.length);
       setGapPreview([]);
-      setErrorMessage(`${slots.length} posts scheduled. Remaining posts were not changed.`);
+      setErrorMessage(`${slots.length} posts scheduled. Remaining posts were saved as drafts.`);
     } catch(e) { setGapPreview([]); setErrorMessage(e instanceof Error?e.message:"Refresh Calendar before retrying."); }
     finally {
       if (uid && auth.currentUser?.uid === uid) {
@@ -678,7 +689,7 @@ export default function AddAllToCalendarModal({
               {gapMode && <div className="space-y-2">
                 <button type="button" disabled={gapBusy || checkingDuplicates || !startDate} onClick={previewGaps} className="rounded-xl border border-border-primary px-4 py-2 text-sm">{gapBusy ? "Checking…" : "Preview available gaps"}</button>
                 {gapPreview.map(slot=><p key={slot.id} className="text-sm">{unscheduledPosts.find(p=>p.id===slot.id)?.title}: {new Date(slot.scheduledFor).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</p>)}
-                <p className="text-xs text-text-secondary">Selected posts are saved as drafts before scheduling. {unscheduledCount - gapPreview.length} posts will remain unscheduled. Your plan limits are enforced on confirmation.</p>
+                <p className="text-xs text-text-secondary">All remaining posts are saved as drafts before scheduling. {unscheduledCount - gapPreview.length} posts will remain unscheduled. Your plan limits are enforced on confirmation.</p>
                 <button type="button" disabled={gapBusy || !gapPreview.length} onClick={confirmGaps} className="rounded-xl bg-purple-600 text-white px-4 py-2 text-sm disabled:opacity-50">Confirm {gapPreview.length} posts</button>
               </div>}
               {/* Confirmation Preview Card */}
