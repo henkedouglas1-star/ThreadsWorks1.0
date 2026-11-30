@@ -1164,3 +1164,40 @@ test("Cloud Tasks dispatch uses stable attempt name and explicit OIDC audience",
   assert.equal(await dispatchProductWorksTask(job, env, async () => { throw { response: { status: 409 } }; }), true);
   await assert.rejects(dispatchProductWorksTask(job, env, async () => { throw new Error("dispatch failed"); }));
 });
+
+test("ProductWorks webhook requires paid checkout intent and isolates cancellation", async () => {
+  const { handleProductWorksBillingEvent } = await import("../server/billingWebhookService");
+  const { getUserEntitlements } = await import("../server/entitlementService");
+  const db = createMockFirestore();
+  const oldMode = process.env.MEMBERSHIP_STRIPE_MODE;
+  const oldPrice = process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID;
+  process.env.MEMBERSHIP_STRIPE_MODE = "test";
+  process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID = "price_pw_test";
+  try {
+    const sub = { id:"sub_pw", customer:"cus_pw", livemode:false, status:"active", metadata:{planId:"app-productworks",userId:"buyer"}, items:{data:[{price:{id:"price_pw_test"},quantity:1}]} };
+    const stripe = {subscriptions:{retrieve:async()=>sub}};
+    const obj = {id:"cs_pw", subscription:"sub_pw", customer:"cus_pw", client_reference_id:"buyer", payment_status:"paid"};
+    const event = {type:"checkout.session.completed",livemode:false,created:100,data:{object:obj}};
+    await db.collection("users").doc("buyer").set({activePlanIds:["contentpaysbundle"],subscriptionActive:true});
+    assert.equal((await getUserEntitlements(db,"buyer")).isBundleSubscriber,false);
+    assert.equal(await handleProductWorksBillingEvent(db,stripe,event),true);
+    assert.equal((await db.collection("stripe_subscriptions").doc("sub_pw").get()).exists,false);
+    await db.collection("stripe_checkout_intents").doc("cs_pw").set({userId:"buyer",planId:"app-productworks",livemode:false});
+    await handleProductWorksBillingEvent(db,stripe,{...event,livemode:true});
+    assert.equal((await db.collection("stripe_subscriptions").doc("sub_pw").get()).exists,false);
+    await handleProductWorksBillingEvent(db,stripe,event);
+    await handleProductWorksBillingEvent(db,stripe,event);
+    const access = await getUserEntitlements(db,"buyer");
+    assert.ok(access.accessibleAppIds.includes("productworks"));
+    assert.equal(access.isProSubscriber,false);
+    assert.equal(access.isBundleSubscriber,false);
+    sub.status="canceled";
+    await handleProductWorksBillingEvent(db,stripe,{type:"customer.subscription.deleted",livemode:false,created:101,data:{object:sub}});
+    assert.equal((await getUserEntitlements(db,"buyer")).accessibleAppIds.includes("productworks"),false);
+    await handleProductWorksBillingEvent(db,stripe,event);
+    assert.equal((await getUserEntitlements(db,"buyer")).accessibleAppIds.includes("productworks"),false);
+  } finally {
+    if(oldMode===undefined) delete process.env.MEMBERSHIP_STRIPE_MODE; else process.env.MEMBERSHIP_STRIPE_MODE=oldMode;
+    if(oldPrice===undefined) delete process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID; else process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID=oldPrice;
+  }
+});
