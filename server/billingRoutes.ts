@@ -14,7 +14,10 @@ export function createBillingRouter(db: Firestore): express.Router {
       const registry = getBillingRegistry();
       res.json({
         success: true,
-        plans: registry,
+        plans: registry.map(({ stripePriceIdEnv, defaultPriceId, ...plan }) => ({
+          ...plan,
+          checkoutConfigured: plan.id === "app-productworks" && /^price_[A-Za-z0-9]+$/.test(process.env[stripePriceIdEnv]?.trim() || "") && ["live", "test"].includes(process.env.MEMBERSHIP_STRIPE_MODE || "")
+        })),
         mode: process.env.MEMBERSHIP_STRIPE_MODE || "test"
       });
     } catch (err: any) {
