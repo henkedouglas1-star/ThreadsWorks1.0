@@ -939,23 +939,32 @@ export async function retrieveSharedIntelligenceContext(
     });
 
     // Read current canonical app assets, not stale copies of their generated text.
-    const assetSnap = await db.collection("ecosystem_assets").where("userId", "==", userId).limit(50).get();
-    for (const doc of assetSnap.docs) {
-      const asset = doc.data();
-      if (asset.userId !== userId || asset.appId === "projectz" || asset.isolatedExperiment === true) continue;
-      if (asset.projectId && asset.projectId !== projectId) continue;
-      if ((asset.businessId || DEFAULT_BUSINESS_ID) !== businessId) continue;
-      if (asset.contributeToIntelligence !== true) continue;
-      contributions.push({
-        id: doc.id, category: "business", factType: String(asset.toolId || "asset"),
-        sourceAppId: String(asset.appId || "workspace"),
-        provenance: asset.provenance === "user_provided_fact" ? "user_provided_fact" : "recommendation",
-        confidence: "medium",
-        data: { title: String(asset.title || ""), sections: asset.sections, version: asset.version },
-        updatedAt: String(asset.updatedAt || "")
-      });
-      if (asset.provenance === "user_provided_fact") response.provenanceSummary.userProvidedFactCount += 1;
-      else response.provenanceSummary.recommendationCount += 1;
+    // Page owner-scoped records before applying sharing and business filters.
+    // Bound each read, but do not let private records hide later approved assets.
+    let assetCursor: string | undefined;
+    for (;;) {
+      let assetQuery = db.collection("ecosystem_assets").where("userId", "==", userId).orderBy("__name__");
+      if (assetCursor) assetQuery = assetQuery.startAfter(assetCursor);
+      const assetSnap = await assetQuery.limit(50).get();
+      for (const doc of assetSnap.docs) {
+        const asset = doc.data();
+        if (asset.userId !== userId || asset.appId === "projectz" || asset.isolatedExperiment === true) continue;
+        if (asset.projectId && asset.projectId !== projectId) continue;
+        if ((asset.businessId || DEFAULT_BUSINESS_ID) !== businessId) continue;
+        if (asset.contributeToIntelligence !== true) continue;
+        contributions.push({
+          id: doc.id, category: "business", factType: String(asset.toolId || "asset"),
+          sourceAppId: String(asset.appId || "workspace"),
+          provenance: asset.provenance === "user_provided_fact" ? "user_provided_fact" : "recommendation",
+          confidence: "medium",
+          data: { title: String(asset.title || ""), sections: asset.sections, version: asset.version },
+          updatedAt: String(asset.updatedAt || "")
+        });
+        if (asset.provenance === "user_provided_fact") response.provenanceSummary.userProvidedFactCount += 1;
+        else response.provenanceSummary.recommendationCount += 1;
+      }
+      if (assetSnap.docs.length < 50) break;
+      assetCursor = assetSnap.docs[assetSnap.docs.length - 1].id;
     }
     response.savedContributions = contributions;
   } catch (err) {
