@@ -62,3 +62,30 @@ test("lock expires safely after an interrupted checkout", async () => {
   await afterExpiry.release();
   await first.release();
 });
+
+import { handleProductWorksBillingEvent } from "../server/billingWebhookService";
+
+test("ProductWorks deletion is final for same-second events and incomplete item lists cannot grant access", async () => {
+  const oldMode = process.env.MEMBERSHIP_STRIPE_MODE;
+  const oldPrice = process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID;
+  process.env.MEMBERSHIP_STRIPE_MODE = "test";
+  process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID = "price_productworks";
+  try {
+    const db = new MemoryBillingDb();
+    const key = "stripe_subscriptions/sub_1";
+    db.records.set(key, { userId: "user_1", customerId: "cus_1", planId: "app-productworks", livemode: false, active: true });
+    const sub = { customer: "cus_1", livemode: false, status: "active", items: { data: [{ quantity: 1, price: { id: "price_productworks" } }], has_more: true } };
+    const stripe = { subscriptions: { retrieve: async () => sub } };
+    const event = { type: "customer.subscription.updated", created: 100, livemode: false, data: { object: { id: "sub_1" } } };
+    await handleProductWorksBillingEvent(db as any, stripe, event);
+    assert.equal(db.records.get(key)?.active, false);
+    sub.items.has_more = false;
+    await handleProductWorksBillingEvent(db as any, stripe, { ...event, type: "customer.subscription.deleted", created: 101 });
+    assert.equal(db.records.get(key)?.status, "canceled");
+    await handleProductWorksBillingEvent(db as any, stripe, { ...event, created: 101 });
+    assert.equal(db.records.get(key)?.active, false);
+  } finally {
+    if (oldMode === undefined) delete process.env.MEMBERSHIP_STRIPE_MODE; else process.env.MEMBERSHIP_STRIPE_MODE = oldMode;
+    if (oldPrice === undefined) delete process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID; else process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID = oldPrice;
+  }
+});
