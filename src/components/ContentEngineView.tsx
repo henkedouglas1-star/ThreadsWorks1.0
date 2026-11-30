@@ -3638,6 +3638,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           isOpen={isAddAllModalOpen}
           onClose={() => setIsAddAllModalOpen(false)}
           posts={activeCategoryPosts}
+          onSaveDraft={post => handleSaveToLibrary(post, "Draft")}
           isPro={isPro}
           category={activeCategory}
           onNavigateToTab={onNavigateToTab}
