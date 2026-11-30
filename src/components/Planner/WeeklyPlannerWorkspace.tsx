@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { BulkSchedulePanel } from "./BulkSchedulePanel";
 import {
   Calendar,
   ChevronLeft,
@@ -30,6 +31,7 @@ interface WeeklyPlannerWorkspaceProps {
   records: CanonicalContentRecord[];
   userId: string;
   profile?: UserProfile | null;
+  subscriptionStatus?: string;
   onAssignToDay: (recordId: string, dateKey: string) => Promise<void>;
   onUnplanRecord: (recordId: string) => Promise<void>;
   onOpenSchedule: (record: CanonicalContentRecord, preferredDateKey?: string) => void;
@@ -48,6 +50,7 @@ export default function WeeklyPlannerWorkspace({
   records,
   userId,
   profile,
+  subscriptionStatus,
   onAssignToDay,
   onUnplanRecord,
   onOpenSchedule,
@@ -464,6 +467,8 @@ export default function WeeklyPlannerWorkspace({
           </div>
         )}
       </div>
+
+      <BulkSchedulePanel key={userId+":"+weekOffset} records={records} visible={weekSlots.flatMap(s=>s.allItems)} userId={userId} profile={profile} subscriptionStatus={subscriptionStatus} weekly />
 
       {/* 7-Day Grid */}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-7">
