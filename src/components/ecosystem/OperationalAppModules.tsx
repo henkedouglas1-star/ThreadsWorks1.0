@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 21510)
+Total output lines: 1717
+
 import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
@@ -851,122 +854,7 @@ export function MeetingWorksModule({
       body: { newChatMessage: msg }
     });
     setMeetings((prev) => prev.map((m) => (m.id === meetingId ? data.meeting : m)));
-    setChatByMeeting((prev) => ({ ...prev, [meetingId]: "" }));
-  };
-
-  return (
-    <div className={CARD_CLS}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-            <Video className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-            MeetingWorks Rooms, Appointments & In-Room Chat
-          </h3>
-          <p className="text-xs text-slate-600 dark:text-zinc-400">
-            Schedule discovery calls and workshops with persistent agendas, shareable invite codes, product links, and chat notes.
-          </p>
-        </div>
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-          In Development · Live Audio/Video Gated
-        </span>
-      </div>
-
-      <div className="rounded-xl border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-950/25 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-        <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-        <span>
-          {mediaNote ||
-            "Persistent rooms, scheduling, invitations, agendas, in-room chat, and AI post-call summaries are live. Browser-native live audio/video/screen sharing requires external WebRTC SFU/TURN infrastructure."}
-        </span>
-      </div>
-
-      {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}
-
-      <form onSubmit={createMeeting} className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
-        <input className={INPUT_CLS} placeholder="Meeting / Workshop title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
-        <input className={INPUT_CLS} type="datetime-local" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} />
-        <input className={INPUT_CLS} placeholder="Meeting agenda" value={agenda} onChange={(e) => setAgenda(e.target.value)} />
-        <input className={INPUT_CLS} placeholder="Optional product / offer link to share in-room" value={productLink} onChange={(e) => setProductLink(e.target.value)} />
-        <div className="md:col-span-2 flex justify-end">
-          <button type="submit" className={BTN_PRIMARY}>
-            <Calendar className="h-3.5 w-3.5" /> Create Persistent Room
-          </button>
-        </div>
-      </form>
-
-      {loading ? (
-        <div className="text-xs text-slate-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading rooms...</div>
-      ) : (
-        <div className="space-y-3">
-          {meetings.map((m) => (
-            <div key={m.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-bold text-slate-950 dark:text-white">{m.title}</div>
-                  <div className="text-[11px] font-mono text-slate-500">Invite Code: {m.inviteCode} · {m.scheduledFor}</div>
-                </div>
-                {onTransferToApp && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onTransferToApp({
-                        sourceAppId: "meetingworks",
-                        targetAppId: "meetingworks",
-                        title: `Summary: ${m.title}`,
-                        content: `Agenda: ${m.agenda}\nChat Notes:\n${(m.chatMessages || []).map((c: any) => `${c.sender}: ${c.text}`).join("\n")}`
-                      })
-                    }
-                    className={BTN_SECONDARY}
-                  >
-                    Send Notes to AI Summary <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-              {m.agenda && <p className="text-xs text-slate-700 dark:text-zinc-300">Agenda: {m.agenda}</p>}
-              {(m.chatMessages || []).length > 0 && (
-                <div className="rounded-lg bg-white dark:bg-[#09090b] border border-slate-200 dark:border-zinc-800 p-2.5 space-y-1 max-h-36 overflow-y-auto">
-                  {m.chatMessages.map((msg: any) => (
-                    <div key={msg.id} className="text-xs text-slate-700 dark:text-zinc-300">
-                      <span className="font-semibold text-indigo-700 dark:text-indigo-400">{msg.sender}:</span> {msg.text}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="flex gap-2">
-                <input
-                  className={INPUT_CLS}
-                  placeholder="Log meeting note or in-room chat message..."
-                  value={chatByMeeting[m.id] || ""}
-                  onChange={(e) => setChatByMeeting((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                />
-                <button type="button" onClick={() => sendRoomChat(m.id)} className={BTN_SECONDARY}>
-                  Send
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// =========================================================================
-// 6. PROOFWORKS EVIDENCE LIBRARY
-// =========================================================================
-export function ProofWorksModule() {
-  const [items, setItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [customerName, setCustomerName] = useState("");
-  const [outcomeSummary, setOutcomeSummary] = useState("");
-  const [quote, setQuote] = useState("");
-  const [verificationTier, setVerificationTier] = useState("self_reported");
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    ecosystemFetch<{ items: any[] }>("/api/ecosystem/proof")
-      .then((d) => setItems(d.items || []))
-      .catch((e) => setError(e?.message || "Failed to load proof library."))
+    setChatByMeeting((prev) => ({ ...prev, [me…1510 tokens truncated…oad proof library."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -1590,6 +1478,7 @@ export function SharedIntelligenceMemoryPanel() {
           Inspect and delete facts saved across ContentPaysUs applications. Project Z sandbox experiments are strictly isolated and never pollute your production memory.
         </p>
       </div>
+      <HistoricalContentIndexControls />
       {error && <div className="text-xs text-rose-600">{error}</div>}
       {loading ? (
         <div className="text-xs text-slate-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading shared memory...</div>
@@ -1617,5 +1506,100 @@ export function SharedIntelligenceMemoryPanel() {
         </div>
       )}
     </div>
+  );
+}
+
+function HistoricalContentIndexControls() {
+  const [audit, setAudit] = useState<any>(null);
+  const [backfill, setBackfill] = useState<any>(null);
+  const [lastPage, setLastPage] = useState<any>(null);
+  const [busy, setBusy] = useState<"audit" | "index" | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const refresh = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [coverage, index] = await Promise.all([
+        ecosystemFetch<{ audit: any }>("/api/intelligence/content-backfill/audit"),
+        ecosystemFetch<{ status: any }>("/api/intelligence/content-backfill")
+      ]);
+      setAudit(coverage.audit);
+      setBackfill(index.status);
+    } catch (err: any) {
+      setError(err?.message || "Could not load historical content index status.");
+    } finally { setLoading(false); }
+  };
+
+  useEffect(() => { void refresh(); }, []);
+
+  const runAudit = async (restart = false) => {
+    setBusy("audit"); setError(""); setNotice("");
+    try {
+      const result = await ecosystemFetch<{ state: any; page: any; coveragePercent: number; dryRun: boolean }>("/api/intelligence/content-backfill/audit", {
+        method: "POST", body: { pageSize: 100, restart }
+      });
+      setAudit(result.state); setLastPage(result.page);
+      setNotice(result.state.status === "complete" ? `Coverage audit complete: ${result.coveragePercent}% indexed.` : `Audited ${result.page.scanned} ${result.page.source || ""} records; continue to resume.`);
+    } catch (err: any) { setError(err?.message || "Coverage audit page failed. Retry to resume safely."); }
+    finally { setBusy(null); }
+  };
+
+  const indexNextPage = async () => {
+    setBusy("index"); setError(""); setNotice("");
+    try {
+      const result = await ecosystemFetch<{ state: any; page: any }>("/api/intelligence/content-backfill", {
+        method: "POST", body: { pageSize: 50 }
+      });
+      setBackfill(result.state); setLastPage(result.page);
+      setNotice(result.state.status === "complete" ? "Historical index is complete for this business." : `Indexed ${result.page.indexed} ${result.page.source || ""} records; continue to resume.`);
+    } catch (err: any) { setError(err?.message || "Index page failed. Retry to resume safely."); }
+    finally { setBusy(null); }
+  };
+
+  const counts = audit?.counts || {};
+  const eligible = Number(counts.postsEligible || 0) + Number(counts.analyticsEligible || 0);
+  const indexed = Number(counts.postsIndexed || 0) + Number(counts.analyticsIndexed || 0);
+  const percent = eligible ? Math.round(indexed * 100 / eligible) : audit?.status === "complete" ? 100 : 0;
+
+  return (
+    <section className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/20 p-4 space-y-3" aria-labelledby="historical-index-heading">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h4 id="historical-index-heading" className="text-sm font-bold text-slate-950 dark:text-white">Historical Content Intelligence</h4>
+          <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-1">Default business workspace (primary). The audit is read-only; indexing adds shared memory projections while original posts remain canonical.</p>
+        </div>
+        <button type="button" className={BTN_SECONDARY} onClick={() => void refresh()} disabled={loading || Boolean(busy)}>
+          {loading ? "Loading…" : "Refresh status"}
+        </button>
+      </div>
+      {loading ? <div className="text-xs text-slate-500">Loading index status…</div> : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Coverage audit</span><span className="text-[10px] uppercase font-bold text-indigo-700 dark:text-indigo-300">{audit?.status || "ready"}</span></div>
+            <div className="text-xl font-bold">{percent}%</div>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-400">{indexed} indexed of {eligible} eligible · {counts.postsMissing || 0} posts and {counts.analyticsMissing || 0} analytics records missing</p>
+            <p className="text-[10px] text-slate-500">{counts.metricsAvailable || 0} with available metrics · {counts.metricsUnavailable || 0} unavailable · {counts.matchedMetrics || 0} matched to published posts</p>
+            <p className="text-[10px] text-slate-500">{counts.favorites || 0} favorites · {counts.skippedWrongBusiness || 0} records excluded from other businesses</p>
+            <button type="button" className={BTN_SECONDARY} onClick={() => void runAudit(audit?.status === "complete")} disabled={Boolean(busy)}>
+              {busy === "audit" ? "Auditing next page…" : audit?.status === "complete" ? "Run audit again" : "Audit next page"}
+            </button>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold">Index backfill</span><span className="text-[10px] uppercase font-bold text-indigo-700 dark:text-indigo-300">{backfill?.status || "ready"}</span></div>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-400">{backfill?.counts?.posts || 0} posts · {backfill?.counts?.analytics || 0} analytics · {backfill?.counts?.matchedMetrics || 0} matched metrics</p>
+            <p className="text-[10px] text-slate-500">Pages are resumable. Review audit coverage before deciding whether to continue indexing.</p>
+            <button type="button" className={BTN_PRIMARY} onClick={() => void indexNextPage()} disabled={Boolean(busy) || backfill?.status === "complete"}>
+              {busy === "index" ? "Indexing next page…" : backfill?.status === "complete" ? "Backfill complete" : "Index next page"}
+            </button>
+          </div>
+        </div>
+      )}
+      {lastPage && <p className="text-[10px] text-slate-500">Last page: {lastPage.scanned || 0} scanned, {lastPage.indexed ?? lastPage.eligible ?? 0} indexed/covered.</p>}
+      {notice && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</p>}
+      {error && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{error}</p>}
+    </section>
   );
 }
