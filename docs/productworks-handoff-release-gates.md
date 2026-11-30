@@ -30,6 +30,9 @@ Return destination app, destination record ID, source product ID, immutable sour
 ## Sequencing
 Audit receiving components and existing schemas first. Implement shared contract and adapters without replacing working collections. Validate each receiver and add targeted tests. Keep unavailable targets disabled or clearly draft-only. Do not advertise an operational integration before acceptance. Merge only after CI passes; production verification is required before marking live integrations available.
 
+## OfferWorks receiver implementation checkpoint
+The ProductWorks → OfferWorks code path maps its pinned product snapshot into the registered `core_offer_builder` editable schema, stores the source ProductWorks project and business IDs, retains the first receiver version, and offers an exact “Open this OfferWorks draft” action that loads the owner-scoped asset in the shared editor. Asset edit saves now version both inputs and output sections. Automated HTTP coverage exercises mapped fields, source/version references, owner isolation, edit/save, version history and reopen. This is implementation and CI evidence only; the handoff remains unaccepted as live until the deployed mobile/desktop receiver flow is tested and the saved draft is visibly editable after navigation.
+
 ## Shared Business Intelligence: system of record for reusable business context
 
 Audit the existing Shared Intelligence service, schemas, permissions and consumers before creating any collections. Extend that service rather than introduce a parallel business profile or duplicate knowledge store. Native application records remain the canonical source of assets, transactions and operational state; Business Intelligence holds typed, version-linked references and approved reusable facts, summaries and insights.

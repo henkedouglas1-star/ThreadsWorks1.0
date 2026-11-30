@@ -3381,6 +3381,7 @@ export async function handoffProductToEcosystem(
   }
 
   const product = await getProduct(db, ownerId, productId);
+  const productProject = await getProject(db, ownerId, product.projectId);
   const completedSections = product.sections.filter((s) => s.status === "completed" && s.blocks.length > 0);
   if (completedSections.length === 0) {
     throw new ProductWorksConflictError(
@@ -3551,30 +3552,61 @@ export async function handoffProductToEcosystem(
 
   // Structured draft asset handoff to OfferWorks / FunnelWorks
   const assetRef = db.collection("ecosystem_assets").doc();
+  const tableOfContents = completedSections
+    .map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`)
+    .join("\n");
+  const isOfferWorks = targetApp === "offerworks";
+  const receiverInputs = isOfferWorks
+    ? { offerIdea: product.title, buyerOutcome: product.promisedOutcome }
+    : {};
+  const receiverSections: Record<string, string> = isOfferWorks
+    ? {
+        offerNameOptions: product.title,
+        corePromise: [product.subtitle, `Outcome: ${product.promisedOutcome}`].filter(Boolean).join("\n\n"),
+        deliverables: [
+          `Format: ${formatDef.label}`,
+          `${completedSections.length} completed sections · ${product.totalWordCount} words`,
+          "Included content:",
+          tableOfContents
+        ].join("\n\n"),
+        fitCriteria: `For: ${product.targetAudience}\nNot specified by the source product: define who this offer is not for before launch.`
+      }
+    : {
+        productTitle: product.title,
+        subtitle: product.subtitle,
+        format: formatDef.label,
+        targetAudience: product.targetAudience,
+        promisedOutcome: product.promisedOutcome,
+        tableOfContents,
+        wordCount: String(product.totalWordCount),
+        qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
+        pinnedVersionId: pinnedVersion.id
+      };
   await assetRef.set({
     id: assetRef.id,
     userId: ownerId,
     appId: targetApp,
-    toolId: "productworks_handoff",
+    // OfferWorks consumes its native editor schema so the receiver opens with
+    // usable fields instead of an unrelated generic ProductWorks payload.
+    toolId: isOfferWorks ? "core_offer_builder" : "productworks_handoff",
     title: `${product.title} (${formatDef.label})`,
     projectId: product.projectId,
+    sourceProjectId: productProject.id,
+    businessId: productProject.businessId,
     sourceProductId: product.id,
     sourceVersionId: pinnedVersion.id,
+    inputs: receiverInputs,
     status: "draft",
     provenance: "user_provided_fact",
     isolatedExperiment: false,
     version: pinnedVersion.versionNumber,
-    sections: {
-      productTitle: product.title,
-      subtitle: product.subtitle,
-      format: formatDef.label,
-      targetAudience: product.targetAudience,
-      promisedOutcome: product.promisedOutcome,
-      tableOfContents: completedSections.map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`).join("\n"),
-      wordCount: String(product.totalWordCount),
-      qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
-      pinnedVersionId: pinnedVersion.id
-    },
+    versions: [{
+      version: pinnedVersion.versionNumber,
+      savedAt: now,
+      sections: receiverSections,
+      inputs: receiverInputs
+    }],
+    sections: receiverSections,
     createdAt: now,
     updatedAt: now
   });
