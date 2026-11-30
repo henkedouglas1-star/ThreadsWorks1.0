@@ -4549,7 +4549,31 @@ export async function ensureImmutableVersionForProduct(
     return matching;
   }
 
-  return createProductVersionSnapshot(db, product, label, reason);
+  const id = "pwver_pin_" + createHash("sha256").update(JSON.stringify([product.ownerId, product.id, targetHash])).digest("hex");
+  const ref = db.collection(PRODUCTWORKS_COLLECTIONS.VERSIONS).doc(id);
+  return db.runTransaction(async tx => {
+    const existing = await tx.get(ref);
+    if (existing.exists) {
+      const version = existing.data() as ProductVersion;
+      if (version.ownerId !== product.ownerId || version.productId !== product.id || version.contentHash !== targetHash) {
+        throw new ProductWorksConflictError("Immutable version identity conflict.");
+      }
+      return version;
+    }
+    const version: ProductVersion = {
+      id,
+      productId: product.id,
+      ownerId: product.ownerId,
+      versionNumber: product.currentVersion,
+      label: label.slice(0, 100),
+      reason: reason.slice(0, 60),
+      contentHash: targetHash,
+      snapshot,
+      createdAt: new Date().toISOString()
+    };
+    tx.set(ref, version);
+    return version;
+  });
 }
 
 function buildProductDocumentFromImmutableVersion(
