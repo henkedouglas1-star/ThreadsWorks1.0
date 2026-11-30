@@ -298,6 +298,7 @@ export function normalizePostInsights(
     reposts: 0,
     quotes: 0
   };
+  const metricFieldAvailability: NonNullable<PostAnalyticsRecord["metricFieldAvailability"]> = {};
 
   let metricsAvailable = false;
 
@@ -306,6 +307,8 @@ export function normalizePostInsights(
     for (const item of rawPostInsights.data) {
       const metricName = item.name;
       const values = Array.isArray(item.values) ? item.values : [];
+      const metricHasValue = values.some((entry: any) => entry && entry.value !== undefined && entry.value !== null) ||
+        (item.total_value && item.total_value.value !== undefined && item.total_value.value !== null);
       let numVal = 0;
       if (values.length > 0) {
         numVal = typeof values[0].value === "number" ? values[0].value : Number(values[0].value) || 0;
@@ -313,11 +316,11 @@ export function normalizePostInsights(
         numVal = typeof item.total_value.value === "number" ? item.total_value.value : Number(item.total_value.value) || 0;
       }
 
-      if (metricName === "views") metrics.views = numVal;
-      else if (metricName === "likes") metrics.likes = numVal;
-      else if (metricName === "replies" || metricName === "thread_replies") metrics.replies = numVal;
-      else if (metricName === "reposts") metrics.reposts = numVal;
-      else if (metricName === "quotes") metrics.quotes = numVal;
+      if (metricName === "views") { metrics.views = numVal; if (metricHasValue) metricFieldAvailability.views = true; }
+      else if (metricName === "likes") { metrics.likes = numVal; if (metricHasValue) metricFieldAvailability.likes = true; }
+      else if (metricName === "replies" || metricName === "thread_replies") { metrics.replies = numVal; if (metricHasValue) metricFieldAvailability.replies = true; }
+      else if (metricName === "reposts") { metrics.reposts = numVal; if (metricHasValue) metricFieldAvailability.reposts = true; }
+      else if (metricName === "quotes") { metrics.quotes = numVal; if (metricHasValue) metricFieldAvailability.quotes = true; }
     }
   }
 
@@ -401,6 +404,7 @@ export function normalizePostInsights(
     lastSyncedAt: new Date().toISOString(),
     metrics,
     metricsAvailable,
+    metricFieldAvailability,
     observationAgeHours,
     maturationStatus,
     isHistoricalImport,
