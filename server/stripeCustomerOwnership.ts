@@ -57,6 +57,7 @@ export async function resolveOwnedStripeCustomer(
       const customer = await stripe.customers.retrieve(customerId);
       if (customer.deleted === true || customer.id !== customerId) continue;
       const metadataUserId = customer.metadata?.firebaseUid || customer.metadata?.userId;
+      if (metadataUserId && metadataUserId !== userId) continue;
       if (metadataUserId === userId || mappedIds.has(customerId)) return customer;
     } catch {
       // A stale or inaccessible Stripe customer mapping is ignored.
