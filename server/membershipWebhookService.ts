@@ -56,7 +56,7 @@ export async function handleMembershipEvent(db: Firestore, stripe: any, event: a
       if (!data || data.customerId !== subscription.customer || data.livemode !== event.livemode) return;
       if (typeof data.eventCreated === "number" && event.created < data.eventCreated) return;
       const plan = resolvePaidMembership(subscription, prices);
-      tx.update(record, {active: plan === data.planId, status: subscription.status, updatedAt: Date.now(), eventCreated: event.created});
+      tx.update(record, {active: type !== "customer.subscription.deleted" && plan === data.planId, status: type === "customer.subscription.deleted" ? "canceled" : subscription.status, updatedAt: Date.now(), eventCreated: event.created});
     });
   }
   return true;
