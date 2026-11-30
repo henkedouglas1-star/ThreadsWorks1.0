@@ -44,6 +44,7 @@ import {
   createProductWorksRouter,
   createProductWorksWorkerRouter
 } from "../server/productworksRoutes";
+import { createEcosystemRouter } from "../server/ecosystemRoutes";
 
 // ============================================================================
 // Deterministic In-Memory Firestore Mock
@@ -828,6 +829,89 @@ test("HTTP /api/productworks router enforces auth, returns 202 for generation, b
     assert.ok(pdfBytes.subarray(0, 8).toString("utf8").startsWith("%PDF-1.4"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("ecosystem asset persistence enforces project existence and owner-scoped create, list, update, and delete", async () => {
+  const db = createMockFirestore();
+  db._store.set("projects", new Map([
+    ["alice_project", { id: "alice_project", userId: "alice", businessId: "biz_alice" }],
+    ["bob_project", { id: "bob_project", userId: "bob", businessId: "biz_bob" }]
+  ]));
+  const mockAuth = {
+    async verifyIdToken(token: string) {
+      if (token === "token_alice") return { uid: "alice" };
+      if (token === "token_bob") return { uid: "bob" };
+      throw new Error("Invalid token");
+    }
+  } as any;
+  const app = express();
+  app.use(express.json());
+  app.use("/api/ecosystem", createEcosystemRouter(db, mockAuth));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/ecosystem/assets`;
+  const request = (token: string, path: string, init: RequestInit = {}) => fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...init.headers
+    }
+  });
+  const createBody = {
+    appId: "creatorworks", toolId: "brand_positioning", title: "Brand blueprint",
+    sections: { positioningStatement: "A precise test asset" },
+    projectId: "alice_project", contributeToIntelligence: false
+  };
+
+  try {
+    const missingProject = await request("token_alice", "", {
+      method: "POST", body: JSON.stringify({ ...createBody, projectId: "missing_project" })
+    });
+    assert.equal(missingProject.status, 404);
+
+    const malformedProject = await request("token_alice", "", {
+      method: "POST", body: JSON.stringify({ ...createBody, projectId: "invalid/project/path" })
+    });
+    assert.equal(malformedProject.status, 400);
+
+    const foreignProject = await request("token_alice", "", {
+      method: "POST", body: JSON.stringify({ ...createBody, projectId: "bob_project" })
+    });
+    assert.equal(foreignProject.status, 403);
+
+    const created = await request("token_alice", "", { method: "POST", body: JSON.stringify(createBody) });
+    assert.equal(created.status, 200);
+    const createdBody = await created.json() as { asset: { id: string; version: number } };
+    assert.equal(createdBody.asset.version, 1);
+
+    const aliceList = await request("token_alice", "?appId=creatorworks");
+    const aliceAssets = await aliceList.json() as { assets: Array<{ id: string }> };
+    assert.deepEqual(aliceAssets.assets.map((asset) => asset.id), [createdBody.asset.id]);
+    const bobList = await request("token_bob", "?appId=creatorworks");
+    assert.deepEqual((await bobList.json() as { assets: unknown[] }).assets, []);
+
+    const forbiddenUpdate = await request("token_bob", `/${createdBody.asset.id}`, {
+      method: "PUT", body: JSON.stringify({ title: "Hijack", sections: { secret: "no" } })
+    });
+    assert.equal(forbiddenUpdate.status, 403);
+    const updated = await request("token_alice", `/${createdBody.asset.id}`, {
+      method: "PUT", body: JSON.stringify({ title: "Brand blueprint revised", sections: { positioningStatement: "Revised" } })
+    });
+    assert.equal(updated.status, 200);
+    const updatedBody = await updated.json() as { asset: { id: string; userId: string; version: number; versions: Array<{ version: number }> } };
+    assert.equal(updatedBody.asset.userId, "alice");
+    assert.equal(updatedBody.asset.version, 2);
+    assert.deepEqual(updatedBody.asset.versions.map((version) => version.version), [1, 2]);
+
+    const forbiddenDelete = await request("token_bob", `/${createdBody.asset.id}`, { method: "DELETE" });
+    assert.equal(forbiddenDelete.status, 403);
+    const deleted = await request("token_alice", `/${createdBody.asset.id}`, { method: "DELETE" });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual((await (await request("token_alice", "?appId=creatorworks")).json() as { assets: unknown[] }).assets, []);
+  } finally {
+    server.close();
   }
 });
 

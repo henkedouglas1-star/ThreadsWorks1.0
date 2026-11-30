@@ -639,8 +639,15 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
     }
 
     if (projectId) {
-      const pSnap = await db.collection("projects").doc(String(projectId)).get();
-      if (pSnap.exists && pSnap.data()?.userId !== caller.uid) {
+      const cleanProjectId = cleanString(projectId, 160);
+      if (!cleanProjectId || cleanProjectId.includes("/")) {
+        return res.status(400).json({ error: "A valid projectId is required." });
+      }
+      const pSnap = await db.collection("projects").doc(cleanProjectId).get();
+      if (!pSnap.exists) {
+        return res.status(404).json({ error: "Project not found." });
+      }
+      if (pSnap.data()?.userId !== caller.uid) {
         return res.status(403).json({ error: "Access denied: project does not belong to your account." });
       }
     }
