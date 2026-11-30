@@ -2623,40 +2623,37 @@ export async function retryProductGenerationJob(
   options?: { aiProvider?: ProductWorksAiProvider; runInline?: boolean }
 ): Promise<ProductJob> {
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
-  const snap = await jobRef.get();
-  if (!snap.exists) {
-    throw new ProductWorksNotFoundError("Generation job not found.");
-  }
-  const job = snap.data() as ProductJob;
-  if (job.ownerId !== ownerId) {
-    throw new ProductWorksAccessError();
-  }
-
-  const stale = isJobStale(job);
-  const canRetry =
-    job.status === "partially_completed" ||
-    job.status === "failed" ||
-    job.status === "cancelled" ||
-    stale;
-  if (!canRetry) {
-    throw new ProductWorksConflictError(`Job is currently "${job.status}" and cannot be retried.`);
-  }
-
-  // Retrying failed sections on an existing job NEVER consumes an additional entitlement credit
-  // (enforced by chargedJobIds deduplication in finalizeGenerationEntitlement).
-  const resetJob: ProductJob = {
-    ...job,
-    status: "queued",
-    cancelRequested: false,
-    workerInstanceId: null,
-    leaseExpiresAt: 0,
-    attempts: (job.attempts || 1) + 1,
-    currentStageLabel: "Retrying incomplete or failed sections",
-    errorMessage: null,
-    completedAt: null,
-    updatedAt: new Date().toISOString()
-  };
-  await jobRef.set(resetJob, { merge: true });
+  const recovery = await db.runTransaction(async tx => {
+    const snap = await tx.get(jobRef);
+    if (!snap.exists) throw new ProductWorksNotFoundError("Generation job not found.");
+    const job = snap.data() as ProductJob;
+    if (job.ownerId !== ownerId) throw new ProductWorksAccessError();
+    const active = ACTIVE_JOB_STAGES.includes(job.status as any);
+    const leased = Boolean(job.workerInstanceId && job.leaseExpiresAt > Date.now());
+    if (active && leased) return { job, dispatch: false };
+    if (job.status === "ready_for_review") return { job, dispatch: false };
+    if (!active && !["partially_completed", "failed", "cancelled"].includes(job.status)) {
+      throw new ProductWorksConflictError(`Job is currently "${job.status}" and cannot be retried.`);
+    }
+    // Rotate the task name for abandoned queued jobs; old task names may remain reserved.
+    // The worker's transactional lease and entitlement deduplication protect existing work.
+    const resetJob: ProductJob = {
+      ...job,
+      status: "queued",
+      cancelRequested: false,
+      workerInstanceId: null,
+      leaseExpiresAt: 0,
+      attempts: (job.attempts || 1) + 1,
+      currentStageLabel: "Resuming incomplete or failed sections",
+      errorMessage: null,
+      completedAt: null,
+      updatedAt: new Date().toISOString()
+    };
+    tx.set(jobRef, resetJob, { merge: true });
+    return { job: resetJob, dispatch: true };
+  });
+  const resetJob = recovery.job;
+  if (!recovery.dispatch) return resetJob;
 
   if (options?.runInline) {
     return executeProductGenerationJob(db, jobId, {
