@@ -4,6 +4,8 @@ import { initializeApp, getApps, getApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { verifyFirebaseBearerToken } from "./server/verifiedFirebaseToken";
+import { resolveTrustedAppOrigin } from "./server/threadsWorksBillingConfig";
+import { resolveOwnedStripeCustomer } from "./server/stripeCustomerOwnership";
 import fs from "fs";
 import path from "path";
 
@@ -64,45 +66,16 @@ export async function createPortalSessionHandler(req: Request, res: Response) {
     console.log(`[STRIPE_PORTAL] Generating customer billing portal for user: ${userId}`);
     const stripe = getStripe();
 
-    let stripeCustomerId: string | null = null;
-
-    // A. Check Firestore if available (non-blocking)
-    if (db) {
-      try {
-        const userDoc = await db.collection("users").doc(userId).get();
-        if (userDoc.exists) {
-          stripeCustomerId = userDoc.data()?.stripeCustomerId || null;
-        }
-
-        if (!stripeCustomerId) {
-          const custDoc = await db.collection("stripe_customers_by_user").doc(userId).get();
-          if (custDoc.exists) {
-            stripeCustomerId = custDoc.data()?.customerId || null;
-          }
-        }
-      } catch (dbErr: any) {
-        console.warn("[STRIPE_PORTAL] Optional Firestore customer lookup bypassed:", dbErr.message);
-      }
-    }
-
-    // B. Check Stripe directly by email
-    if (!stripeCustomerId && email) {
-      try {
-        const existingCustomers = await stripe.customers.list({ email, limit: 1 });
-        if (existingCustomers.data.length > 0) {
-          stripeCustomerId = existingCustomers.data[0].id;
-        }
-      } catch (stripeErr: any) {
-        console.warn("[STRIPE_PORTAL] Error looking up customer in Stripe:", stripeErr.message);
-      }
-    }
+    // Client-writable profile fields and email-only matches cannot authorize billing access.
+    const ownedCustomer = await resolveOwnedStripeCustomer(db, stripe, userId, email);
+    const stripeCustomerId = ownedCustomer?.id || null;
 
     if (!stripeCustomerId) {
       console.error(`[STRIPE_PORTAL] No Stripe customer ID found for user ${userId}.`);
       return res.status(404).json({ error: "No billing profile found. Please subscribe first." });
     }
 
-    const returnUrl = req.headers.referer || req.headers.origin || "http://localhost:3000";
+    const returnUrl = `${resolveTrustedAppOrigin(req.headers.origin)}/workspace`;
 
     const portalSession = await stripe.billingPortal.sessions.create({
       customer: stripeCustomerId,
