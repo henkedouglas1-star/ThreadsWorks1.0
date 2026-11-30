@@ -650,3 +650,19 @@ test("Shared Intelligence consumes the complete paginated historical index beyon
  assert.deepEqual(ctx.savedContributions.map(c => c.id), ["current"]);
  assert.equal(ctx.savedContributions[0].data.version, 2);
  });
+
+ test("Brain finds approved assets beyond the first page and respects revocation and deletion", async () => {
+ const assets: Record<string, any> = {};
+ for (let i = 0; i < 65; i++) assets["a" + String(i).padStart(3, "0")] = { userId: "user_a", appId: "offerworks", contributeToIntelligence: false };
+ assets.z_approved = { userId: "user_a", appId: "offerworks", contributeToIntelligence: true, title: "Approved offer", version: 1, sections: { offer: "Current" } };
+ const db = createMockFirestore({ ecosystem_assets: assets });
+ const read = () => retrieveSharedIntelligenceContext({ userId: "user_a", appId: "threadsworks", taskType: "content_plan", domains: ["identity"] }, db);
+ assert.deepEqual((await read()).savedContributions.map(c => c.id), ["z_approved"]);
+ const ref = db.collection("ecosystem_assets").doc("z_approved");
+ await ref.set({ contributeToIntelligence: false }, { merge: true });
+ assert.deepEqual((await read()).savedContributions, []);
+ await ref.set({ contributeToIntelligence: true, version: 2 }, { merge: true });
+ assert.equal((await read()).savedContributions[0].data.version, 2);
+ await ref.delete();
+ assert.deepEqual((await read()).savedContributions, []);
+ });
