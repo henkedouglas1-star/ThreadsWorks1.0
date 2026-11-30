@@ -44,6 +44,7 @@ import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
 import { findAcceleratorPrompt } from "../src/data/academy";
+import { getHistoricalContentBackfillStatus, runHistoricalContentBackfill } from "./historicalContentBackfillService";
 
 interface AuthedCaller {
   uid: string;
@@ -219,6 +220,38 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
         return res.status(403).json({ error: err.message });
       }
       return res.status(500).json({ error: err?.message || "Failed to load Shared Intelligence summary." });
+    }
+  });
+
+  router.get("/intelligence/content-backfill", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const businessId = cleanString(req.query.businessId, 64) || DEFAULT_BUSINESS_ID;
+    res.set("Cache-Control", "no-store");
+    try {
+      await loadBusinessProfile(db, caller.uid, businessId);
+      const status = await getHistoricalContentBackfillStatus(db, caller.uid, businessId);
+      return res.json({ success: true, status });
+    } catch (err: any) {
+      if (err instanceof BusinessProfileAccessError) return res.status(403).json({ error: err.message });
+      return res.status(500).json({ error: "Historical content backfill status is unavailable." });
+    }
+  });
+
+  router.post("/intelligence/content-backfill", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const businessId = cleanString(req.body?.businessId, 64) || DEFAULT_BUSINESS_ID;
+    const pageSize = Number.isInteger(req.body?.pageSize) ? Math.min(100, Math.max(1, req.body.pageSize)) : 50;
+    const dryRun = req.body?.dryRun === true;
+    res.set("Cache-Control", "no-store");
+    if (!dryRun && !checkAiRateLimit(caller.uid)) return res.status(429).json({ error: "Too many requests." });
+    try {
+      await loadBusinessProfile(db, caller.uid, businessId);
+      const result = await runHistoricalContentBackfill(db, caller.uid, businessId, { pageSize, dryRun });
+      return res.json({ success: true, ...result });
+    } catch (err: any) {
+      if (err instanceof BusinessProfileAccessError) return res.status(403).json({ error: err.message });
+      console.error("[Ecosystem] Historical content backfill failed:", err);
+      return res.status(500).json({ error: "Historical content backfill page failed. Retry to safely resume." });
     }
   });
 
