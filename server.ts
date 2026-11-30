@@ -11381,6 +11381,10 @@ const handleSinglePostCancel = async (req: express.Request, res: express.Respons
       return res.status(409).json({ success: false, outcome: result.outcome, error: result.message });
     }
 
+    if (mode === "delete") {
+      await reconcileDeletedHistoricalPosts(serverDb, rawUserId, [rawPostId]);
+    }
+
     return res.json({
       success: result.ok,
       outcome: result.outcome,
@@ -11513,6 +11517,10 @@ app.post("/api/posts/unschedule-all", async (req: express.Request, res: express.
       batchesRequired++;
     }
 
+    if (deletePermanently && scheduledDocs.length) {
+      await reconcileDeletedHistoricalPosts(serverDb, effectiveUserId, scheduledDocs.map((doc) => doc.id));
+    }
+
     // Clear in-memory dispatcher cache so background runner never accesses unscheduled posts
     for (const doc of scheduledDocs) {
       inMemoryScheduledPosts.delete(doc.id);
@@ -11576,6 +11584,10 @@ app.post("/api/posts/delete-all-drafts", async (req: express.Request, res: expre
 
     if (deletedCount > 0) {
       await batch.commit();
+      await reconcileDeletedHistoricalPosts(serverDb, effectiveUserId, snap.docs.filter((doc) => {
+        const data = doc.data();
+        return (data.status === "Draft" || !data.status) && !data.scheduledFor && !data.scheduledAt;
+      }).map((doc) => doc.id));
     }
 
     console.log(`[DELETE_ALL_DRAFTS] Deleted ${deletedCount} draft posts for user ${effectiveUserId}`);
