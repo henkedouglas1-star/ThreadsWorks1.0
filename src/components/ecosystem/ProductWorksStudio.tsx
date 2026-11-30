@@ -26,6 +26,7 @@ import {
 } from "../../types/productworks";
 import {
   cancelProductJob,
+  startProductWorksCheckout,
   fetchSavedKnowledge,
   saveKnowledgeFromProduct,
   updateKnowledgeApproval,
@@ -89,6 +90,17 @@ export function ProductWorksStudio({
 
   // Durable Job State
   const [submitting, setSubmitting] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const checkoutLock = useRef(false);
+  const upgrade = async () => {
+    if (checkoutLock.current) return;
+    checkoutLock.current = true;
+    setCheckoutBusy(true);
+    setErrorMessage(null);
+    try { await startProductWorksCheckout(); }
+    catch (err) { setErrorMessage(err instanceof Error ? err.message : "Checkout unavailable."); }
+    finally { checkoutLock.current = false; setCheckoutBusy(false); }
+  };
   const [activeJob, setActiveJob] = useState<(ProductJob & { stale?: boolean }) | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -343,13 +355,18 @@ export function ProductWorksStudio({
               </span>
             ) : entitlement.canGenerate ? (
               <span>
-                Complimentary Introductory Generation Available ({entitlement.remainingFreeGenerations} of{" "}
+                Monthly Free Generation Available ({entitlement.remainingFreeGenerations} of{" "}
                 {entitlement.freeGenerationsLimit} remaining) — includes full structured editing and verified PDF/DOCX/Markdown/JSON export.
               </span>
             ) : (
               <span>{entitlement.reason}</span>
             )}
           </div>
+          {!entitlement.isPro && (
+            <button type="button" disabled={checkoutBusy} onClick={upgrade} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-white font-semibold shrink-0 disabled:opacity-50">
+              {checkoutBusy ? "Opening checkout…" : "Upgrade to Pro · $9/month"}
+            </button>
+          )}
           {!entitlement.canGenerate && products.length > 0 && (
             <button
               type="button"
