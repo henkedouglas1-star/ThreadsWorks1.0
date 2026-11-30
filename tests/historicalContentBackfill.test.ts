@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getHistoricalContentBackfillStatus, runHistoricalContentBackfill } from "../server/historicalContentBackfillService";
+import { normalizePostInsights } from "../server/analyticsService";
 
 function memoryFirestore(seed: Record<string, Record<string, any>>) {
   const data = new Map<string, Map<string, any>>();
@@ -84,8 +85,8 @@ test("analytics linkage is owner-scoped, published-only, and omits unavailable o
       "other-business": { userId: "owner-a", businessId: "other", isPublished: true, publishedPostId: "platform-other" }
     },
     analytics_posts: {
-      "metric-a": { userId: "owner-a", matchedContentPostId: "published-a", mediaId: "platform-a", metricsAvailable: true, metrics: { views: 42, likes: 3 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
-      "metric-draft": { userId: "owner-a", matchedContentPostId: "draft-a", mediaId: "platform-draft", metricsAvailable: true, metrics: { views: 200 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
+      "metric-a": { userId: "owner-a", matchedContentPostId: "published-a", mediaId: "platform-a", metricsAvailable: true, metricFieldAvailability: { views: true, likes: true }, metrics: { views: 42, likes: 3 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
+      "metric-draft": { userId: "owner-a", matchedContentPostId: "draft-a", mediaId: "platform-draft", metricsAvailable: true, metricFieldAvailability: { views: true }, metrics: { views: 200 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
       "metric-unknown": { userId: "owner-a", matchedContentPostId: "published-a", mediaId: "platform-a", metricsAvailable: false, metrics: { views: 0 }, lastSyncedAt: "2026-11-29T00:00:00Z" },
       "metric-unmatched": { userId: "owner-a", mediaId: "unmatched", metricsAvailable: true, metrics: { views: 80 } },
       "metric-other-owner": { userId: "owner-b", matchedContentPostId: "published-b", mediaId: "platform-b", metricsAvailable: true, metrics: { views: 500 } }
@@ -99,10 +100,21 @@ test("analytics linkage is owner-scoped, published-only, and omits unavailable o
   assert.deepEqual(publishedMetric?.metrics, { views: 42, likes: 3 });
   assert.equal(publishedMetric?.metricsAvailable, true);
   assert.equal(draftMetric?.metricsAvailable, false);
-  assert.equal("metrics" in draftMetric!, false);
+  assert.equal(draftMetric?.metrics, null);
   assert.equal(unavailableMetric?.metricsAvailable, false);
-  assert.equal("metrics" in unavailableMetric!, false);
+  assert.equal(unavailableMetric?.metrics, null);
   assert.equal(indexed.some((item) => item.sourceId === "metric-other-owner"), false);
   assert.equal(indexed.some((item) => item.sourceId === "other-business"), false);
   assert.equal((await getHistoricalContentBackfillStatus(db, "owner-a")).counts.unmatchedMetrics, 1);
+});
+
+test("analytics normalization records per-field availability without converting missing values to known zeroes", () => {
+  const record = normalizePostInsights({ data: [
+    { name: "views", values: [{ value: 0 }] },
+    { name: "likes", values: [] },
+    { name: "replies", total_value: { value: 4 } }
+  ] }, { id: "platform-1", text: "A post", timestamp: "2026-11-29T00:00:00Z" }, "owner-a", "thread-user");
+  assert.equal(record.metrics.views, 0);
+  assert.deepEqual(record.metricFieldAvailability, { views: true, replies: true });
+  assert.equal(record.metricsAvailable, true);
 });
