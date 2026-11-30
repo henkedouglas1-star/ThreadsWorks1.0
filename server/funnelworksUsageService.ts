@@ -1,22 +1,14 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { randomUUID } from "node:crypto";
-import { ENTITLED_PRO_UIDS, ENTITLED_PRO_EMAILS } from "./generationLimitService";
+import { getUserEntitlements } from "./entitlementService";
 
-/**
- * FunnelWorks entitlements are independent of monthly content-generation quotas.
- * All checks fail closed on database errors.
- */
-export async function checkFunnelPro(db: Firestore, uid: string, email?: string): Promise<boolean> {
-  if (ENTITLED_PRO_UIDS.has(uid) || (!!email && ENTITLED_PRO_EMAILS.has(email.trim().toLowerCase()))) return true;
-  const [user, subscriptions] = await Promise.all([
-    db.collection("users").doc(uid).get(),
-    db.collection("stripe_subscriptions").where("userId", "==", uid)
-      .where("status", "in", ["active", "trialing"]).limit(1).get()
-  ]);
-  const profile = user.data();
-  if (profile && (typeof profile.email === "string" && ENTITLED_PRO_EMAILS.has(profile.email.trim().toLowerCase()))) return true;
-  return !subscriptions.empty || profile?.subscriptionStatus === "active" ||
-    profile?.subscriptionActive === true;
+// Legacy Launch Kit accepts only explicit FunnelWorks or ProductWorks access.
+// Caller email and client-writable profile fields are not entitlement evidence.
+export async function checkFunnelPro(db: Firestore, uid: string, _email?: string): Promise<boolean> {
+  const access = await getUserEntitlements(db, uid);
+  return access.isBundleSubscriber ||
+    access.accessibleAppIds.includes("funnelworks") ||
+    access.accessibleAppIds.includes("productworks");
 }
 
 export async function reserveFunnelGeneration(db: Firestore, uid: string, pro: boolean) {
