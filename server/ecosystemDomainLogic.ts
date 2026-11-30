@@ -257,7 +257,7 @@ export interface AutomationPolicyInput {
 
 export interface AutomationPolicyDecision {
   allowed: boolean;
-  status: "EXECUTED" | "PENDING_APPROVAL" | "BLOCKED_EXTERNAL_APPROVAL_REQUIRED";
+  status: "READY" | "BLOCKED_UNSUPPORTED_ACTION" | "PENDING_APPROVAL" | "BLOCKED_EXTERNAL_APPROVAL_REQUIRED";
   reason: string;
   boundedMaxRetries: number;
 }
@@ -287,6 +287,10 @@ export function evaluateAutomationPolicy(input: AutomationPolicyInput): Automati
     };
   }
 
+  if (!["prepare_promo_brief", "prepare_delivery_welcome", "create_crm_followup", "log_intelligence_note"].includes(input.actionType)) {
+    return { allowed: false, status: "BLOCKED_UNSUPPORTED_ACTION", reason: "This workflow action is unsupported.", boundedMaxRetries };
+  }
+
   if (input.requiresApproval && !input.approvedByUser) {
     return {
       allowed: false,
@@ -298,8 +302,8 @@ export function evaluateAutomationPolicy(input: AutomationPolicyInput): Automati
 
   return {
     allowed: true,
-    status: "EXECUTED",
-    reason: "Safe internal ecosystem workflow executed cleanly.",
+    status: "READY",
+    reason: "Internal workflow passed its approval checks and is ready for execution.",
     boundedMaxRetries
   };
 }
