@@ -68,6 +68,7 @@ interface ProductWorksEditorWorkspaceProps {
   onProductUpdated: (next: ProductDocument) => void;
   onBackToList: () => void;
   onNavigateToThreadsWorksLibrary?: () => void;
+  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks" | "storeworks" | "deliveryworks", assetId: string) => void;
 }
 
 type EditorTab = "edit" | "design" | "validate" | "export" | "versions";
@@ -159,7 +160,8 @@ export function ProductWorksEditorWorkspace({
   product,
   onProductUpdated,
   onBackToList,
-  onNavigateToThreadsWorksLibrary
+  onNavigateToThreadsWorksLibrary,
+  onOpenEcosystemDraft
 }: ProductWorksEditorWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>("edit");
   const [selectedSectionId, setSelectedSectionId] = useState<string>(product.sections[0]?.id || "");
@@ -1989,6 +1991,15 @@ export function ProductWorksEditorWorkspace({
                     className="font-bold underline cursor-pointer"
                   >
                     Open ThreadsWorks Content Library →
+                  </button>
+                )}
+                {(handoffResult.targetApp === "offerworks" || handoffResult.targetApp === "funnelworks" || handoffResult.targetApp === "storeworks" || handoffResult.targetApp === "deliveryworks") && onOpenEcosystemDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEcosystemDraft(handoffResult.targetApp as "offerworks" | "funnelworks" | "storeworks" | "deliveryworks", handoffResult.createdId)}
+                    className="font-bold underline cursor-pointer"
+                  >
+                    Open this {handoffResult.targetApp === "funnelworks" ? "FunnelWorks" : handoffResult.targetApp === "storeworks" ? "StoreWorks" : handoffResult.targetApp === "deliveryworks" ? "DeliveryWorks" : "OfferWorks"} draft →
                   </button>
                 )}
               </div>
