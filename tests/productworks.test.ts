@@ -547,6 +547,25 @@ test("Partial failure retries ONLY failed sections and never double-charges enti
   assert.equal(usageAfterRetry.completedCount, 1);
 });
 
+test("Retry recovers an abandoned queued job without charging twice", async () => {
+  const db = createMockFirestore();
+  const provider = createStubAiProvider();
+  const run = await startProductGenerationJob(db, {
+    ownerId: "user_queued_recovery",
+    input: { idea: "A practical guide to designing client onboarding systems for solo consultants.", format: "guide" },
+    aiProvider: provider,
+    runInline: true
+  });
+  const ref = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(run.job.id);
+  await ref.set({ status: "queued", workerInstanceId: null, leaseExpiresAt: 0 }, { merge: true });
+  const before = (await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc("user_queued_recovery").get()).data();
+  const recovered = await retryProductGenerationJob(db, "user_queued_recovery", run.job.id, { aiProvider: provider, runInline: true });
+  assert.equal(recovered.status, "ready_for_review");
+  assert.equal(recovered.completedSections, run.job.completedSections);
+  const after = (await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc("user_queued_recovery").get()).data();
+  assert.equal(after.completedCount, before.completedCount);
+});
+
 test("Locked blocks are strictly preserved on AI revision, and version restore recovers prior content", async () => {
   const db = createMockFirestore();
   const aiProvider = createStubAiProvider();
