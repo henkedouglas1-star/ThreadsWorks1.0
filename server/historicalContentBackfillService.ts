@@ -15,6 +15,22 @@ interface BackfillState {
   lastRunAt?: string;
 }
 
+interface CoverageAuditState {
+  schemaVersion: 1;
+  userId: string;
+  businessId: string;
+  status: "running" | "complete";
+  nextSource: SourceKind;
+  cursors: Record<SourceKind, string | null>;
+  counts: {
+    postsScanned: number; postsEligible: number; postsIndexed: number; postsMissing: number; favorites: number;
+    analyticsScanned: number; analyticsEligible: number; analyticsIndexed: number; analyticsMissing: number;
+    metricsAvailable: number; metricsUnavailable: number; matchedMetrics: number; unmatchedMetrics: number; skippedWrongBusiness: number;
+  };
+  startedAt?: string;
+  lastAuditedAt?: string;
+}
+
 const PAGE_SIZE_MAX = 100;
 
 function stableId(...parts: string[]): string {
@@ -59,6 +75,21 @@ function normalizeState(raw: any, userId: string, businessId: string): BackfillS
     cursors: { posts: raw.cursors?.posts || null, analytics_posts: raw.cursors?.analytics_posts || null },
     counts: { ...makeInitialState(userId, businessId).counts, ...(raw.counts || {}) }
   };
+}
+
+function initialCoverageAudit(userId: string, businessId: string): CoverageAuditState {
+  return {
+    schemaVersion: 1, userId, businessId, status: "running", nextSource: "posts",
+    cursors: { posts: null, analytics_posts: null },
+    counts: { postsScanned: 0, postsEligible: 0, postsIndexed: 0, postsMissing: 0, favorites: 0,
+      analyticsScanned: 0, analyticsEligible: 0, analyticsIndexed: 0, analyticsMissing: 0,
+      metricsAvailable: 0, metricsUnavailable: 0, matchedMetrics: 0, unmatchedMetrics: 0, skippedWrongBusiness: 0 }
+  };
+}
+
+function normalizeCoverageAudit(raw: any, userId: string, businessId: string): CoverageAuditState {
+  if (!raw || raw.userId !== userId || raw.businessId !== businessId || raw.schemaVersion !== 1) return initialCoverageAudit(userId, businessId);
+  return { ...initialCoverageAudit(userId, businessId), ...raw, cursors: { posts: raw.cursors?.posts || null, analytics_posts: raw.cursors?.analytics_posts || null }, counts: { ...initialCoverageAudit(userId, businessId).counts, ...(raw.counts || {}) } };
 }
 
 /**
@@ -227,6 +258,127 @@ export async function runHistoricalContentBackfill(
 export async function getHistoricalContentBackfillStatus(db: Firestore, userId: string, businessId: string = DEFAULT_BUSINESS_ID): Promise<BackfillState> {
   const snap = await db.collection("shared_intelligence_backfill_runs").doc(stableId(userId, businessId)).get();
   return normalizeState(snap.exists ? snap.data() : null, userId, businessId);
+}
+
+export async function getHistoricalContentCoverageAudit(db: Firestore, userId: string, businessId: string = DEFAULT_BUSINESS_ID): Promise<CoverageAuditState> {
+  const snap = await db.collection("shared_intelligence_backfill_audits").doc(stableId(userId, businessId)).get();
+  return normalizeCoverageAudit(snap.exists ? snap.data() : null, userId, businessId);
+}
+
+/** Read-only, resumable coverage scan. It writes only its private audit checkpoint, never source or projection records. */
+export async function runHistoricalContentCoverageAudit(
+  db: Firestore,
+  userId: string,
+  businessId: string = DEFAULT_BUSINESS_ID,
+  options: { pageSize?: number; restart?: boolean } = {}
+): Promise<{ state: CoverageAuditState; page: { source: SourceKind | null; scanned: number; eligible: number; indexed: number; missing: number; skippedWrongBusiness: number }; coveragePercent: number }> {
+  const pageSize = Math.max(1, Math.min(PAGE_SIZE_MAX, Math.floor(options.pageSize || 50)));
+  const stateRef = db.collection("shared_intelligence_backfill_audits").doc(stableId(userId, businessId));
+  const stateSnap = await stateRef.get();
+  let state = normalizeCoverageAudit(stateSnap.exists ? stateSnap.data() : null, userId, businessId);
+  if (options.restart === true) {
+    state = { ...initialCoverageAudit(userId, businessId), startedAt: new Date().toISOString() };
+    await db.runTransaction(async (tx: any) => { await tx.get(stateRef); tx.set(stateRef, state); });
+  }
+  const expectedCursor = state.cursors[state.nextSource];
+  const persistCheckpoint = async (next: CoverageAuditState): Promise<CoverageAuditState> => {
+    let committed = next;
+    await db.runTransaction(async (tx: any) => {
+      const latestSnap = await tx.get(stateRef);
+      const latest = normalizeCoverageAudit(latestSnap.exists ? latestSnap.data() : null, userId, businessId);
+      if (latest.status === "complete" || latest.nextSource !== state.nextSource || latest.cursors[state.nextSource] !== expectedCursor) {
+        committed = latest;
+        return;
+      }
+      tx.set(stateRef, next);
+    });
+    return committed;
+  };
+  if (!stateSnap.exists && options.restart !== true) {
+    state = { ...initialCoverageAudit(userId, businessId), startedAt: new Date().toISOString() };
+  }
+  if (state.status === "complete") {
+    const eligible = state.counts.postsEligible + state.counts.analyticsEligible;
+    const indexed = state.counts.postsIndexed + state.counts.analyticsIndexed;
+    return { state, page: { source: null, scanned: 0, eligible: 0, indexed: 0, missing: 0, skippedWrongBusiness: 0 }, coveragePercent: eligible ? Math.round(indexed * 100 / eligible) : 100 };
+  }
+
+  const source = state.nextSource;
+  const sourceCollection = db.collection(source).where("userId", "==", userId).orderBy("__name__");
+  const cursor = state.cursors[source];
+  const query = (cursor ? sourceCollection.startAfter(cursor) : sourceCollection).limit(pageSize);
+  const snapshot = await query.get();
+  const page = { source, scanned: snapshot.size, eligible: 0, indexed: 0, missing: 0, skippedWrongBusiness: 0 };
+  const nextCounts = { ...state.counts };
+  let lastDocId = cursor;
+  if (snapshot.empty) {
+    const complete = source === "analytics_posts";
+    const updated: CoverageAuditState = {
+      ...state,
+      status: complete ? "complete" : "running",
+      nextSource: source === "posts" ? "analytics_posts" : "posts",
+      cursors: { ...state.cursors, [source]: null },
+      lastAuditedAt: new Date().toISOString()
+    };
+    const committed = await persistCheckpoint(updated);
+    const eligible = committed.counts.postsEligible + committed.counts.analyticsEligible;
+    const indexed = committed.counts.postsIndexed + committed.counts.analyticsIndexed;
+    return { state: committed, page: { ...page, source: null }, coveragePercent: eligible ? Math.round(indexed * 100 / eligible) : committed.status === "complete" ? 100 : 0 };
+  }
+
+  for (const doc of snapshot.docs) {
+    const raw = (doc.data() || {}) as Record<string, any>;
+    lastDocId = doc.id;
+    const scannedKey = source === "posts" ? "postsScanned" : "analyticsScanned";
+    nextCounts[scannedKey]++;
+    if (!allowedBusiness(raw, businessId)) {
+      nextCounts.skippedWrongBusiness++;
+      page.skippedWrongBusiness++;
+      continue;
+    }
+    page.eligible++;
+    const eligibleKey = source === "posts" ? "postsEligible" : "analyticsEligible";
+    nextCounts[eligibleKey]++;
+    const projectionId = stableId(userId, businessId, source === "posts" ? "post" : "analytics", doc.id);
+    const projection = await db.collection("shared_intelligence_historical_content").doc(projectionId).get();
+    const projectionData = projection.data() || {};
+    const isIndexed = projection.exists && projectionData.ownerId === userId && projectionData.businessId === businessId && projectionData.sourceCollection === source && projectionData.sourceId === doc.id;
+    if (isIndexed) {
+      page.indexed++;
+      nextCounts[source === "posts" ? "postsIndexed" : "analyticsIndexed"]++;
+    } else {
+      page.missing++;
+      nextCounts[source === "posts" ? "postsMissing" : "analyticsMissing"]++;
+    }
+    if (source === "posts" && raw.isFavorite === true) nextCounts.favorites++;
+    if (source === "analytics_posts") {
+      const availability = raw.metricFieldAvailability && typeof raw.metricFieldAvailability === "object" ? raw.metricFieldAvailability : {};
+      const metricKeys = ["views", "likes", "replies", "reposts", "quotes"];
+      const hasVerifiedValue = raw.metricsAvailable === true && metricKeys.some((key) => availability[key] === true && typeof raw.metrics?.[key] === "number" && Number.isFinite(raw.metrics[key]) && raw.metrics[key] >= 0);
+      if (hasVerifiedValue) nextCounts.metricsAvailable++;
+      else nextCounts.metricsUnavailable++;
+      let matched = false;
+      const linkedPostId = isIndexed ? projectionData.linkedPostId : null;
+      if (typeof linkedPostId === "string" && linkedPostId && projectionData.status === "published") {
+        const linkedProjection = await db.collection("shared_intelligence_historical_content").doc(stableId(userId, businessId, "post", linkedPostId)).get();
+        const linkedData = linkedProjection.data() || {};
+        matched = linkedProjection.exists && linkedData.ownerId === userId && linkedData.businessId === businessId && linkedData.sourceCollection === "posts" && linkedData.sourceId === linkedPostId && linkedData.status === "published";
+      }
+      if (matched && hasVerifiedValue) nextCounts.matchedMetrics++;
+      else if (hasVerifiedValue) nextCounts.unmatchedMetrics++;
+    }
+  }
+
+  const updated: CoverageAuditState = {
+    ...state,
+    cursors: { ...state.cursors, [source]: lastDocId || null },
+    counts: nextCounts,
+    lastAuditedAt: new Date().toISOString()
+  };
+  const committed = await persistCheckpoint(updated);
+  const eligible = committed.counts.postsEligible + committed.counts.analyticsEligible;
+  const indexed = committed.counts.postsIndexed + committed.counts.analyticsIndexed;
+  return { state: committed, page, coveragePercent: eligible ? Math.round(indexed * 100 / eligible) : 0 };
 }
 
 /**
