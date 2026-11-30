@@ -507,7 +507,10 @@ test("AutomationWorks policy blocks unsafe external actions, enforces approval g
     maxRetries: 2
   });
   assert.equal(allowedSafe.allowed, true);
-  assert.equal(allowedSafe.status, "EXECUTED");
+  assert.equal(allowedSafe.status, "READY");
+  const unknown = evaluateAutomationPolicy({ actionType: "unregistered" as never, requiresApproval: false });
+  assert.equal(unknown.allowed, false);
+  assert.equal(unknown.status, "BLOCKED_UNSUPPORTED_ACTION");
 });
 
 test("AffiliateWorks referral validation strictly blocks self-referrals by UID or email", () => {
