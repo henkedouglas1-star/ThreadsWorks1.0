@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getHistoricalContentBackfillStatus, runHistoricalContentBackfill } from "../server/historicalContentBackfillService";
+import { getHistoricalContentBackfillStatus, reconcileDeletedHistoricalPosts, runHistoricalContentBackfill } from "../server/historicalContentBackfillService";
 import { normalizePostInsights } from "../server/analyticsService";
 
 function memoryFirestore(seed: Record<string, Record<string, any>>) {
@@ -11,10 +11,25 @@ function memoryFirestore(seed: Record<string, Record<string, any>>) {
     return data.get(name)!;
   };
   const db: any = {
+    batch() {
+      const operations: Array<() => void> = [];
+      return {
+        delete(ref: any) { operations.push(() => collectionMap(ref.collection).delete(ref.id)); },
+        set(ref: any, value: any, options?: { merge?: boolean }) {
+          operations.push(() => {
+            const prior = collectionMap(ref.collection).get(ref.id);
+            collectionMap(ref.collection).set(ref.id, options?.merge && prior ? { ...prior, ...value } : { ...value });
+          });
+        },
+        async commit() { operations.forEach((operation) => operation()); }
+      };
+    },
     collection(name: string) {
       return {
         doc(id: string) {
           return {
+            collection: name,
+            id,
             async get() {
               const value = collectionMap(name).get(id);
               return { id, exists: value !== undefined, data: () => value ? { ...value } : undefined };
@@ -22,10 +37,11 @@ function memoryFirestore(seed: Record<string, Record<string, any>>) {
             async set(value: any, options?: { merge?: boolean }) {
               const prior = collectionMap(name).get(id);
               collectionMap(name).set(id, options?.merge && prior ? { ...prior, ...value } : { ...value });
-            }
+            },
+            async delete() { collectionMap(name).delete(id); }
           };
         },
-        where(field: string, _operator: string, value: unknown) {
+        where(field: string, operator: string, value: unknown) {
           let size = 50;
           let cursor: string | null = null;
           const query: any = {
@@ -34,11 +50,27 @@ function memoryFirestore(seed: Record<string, Record<string, any>>) {
             limit(n: number) { size = n; return query; },
             async get() {
               const entries = Array.from(collectionMap(name).entries())
-                .filter(([, item]) => item[field] === value)
+                .filter(([, item]) => operator === "in" && Array.isArray(value)
+                  ? value.includes(item[field])
+                  : operator === "array-contains-any" && Array.isArray(value) && Array.isArray(item[field])
+                    ? item[field].some((entry: unknown) => value.includes(entry))
+                    : item[field] === value)
                 .sort(([a], [b]) => a.localeCompare(b))
                 .filter(([id]) => !cursor || id > cursor)
                 .slice(0, size);
-              const docs = entries.map(([id, item]) => ({ id, data: () => ({ ...item }) }));
+              const docs = entries.map(([id, item]) => ({
+                id,
+                ref: {
+                  collection: name,
+                  id,
+                  async set(value: any, options?: { merge?: boolean }) {
+                    const prior = collectionMap(name).get(id);
+                    collectionMap(name).set(id, options?.merge && prior ? { ...prior, ...value } : { ...value });
+                  },
+                  async delete() { collectionMap(name).delete(id); }
+                },
+                data: () => ({ ...item })
+              }));
               return { docs, size: docs.length, empty: docs.length === 0 };
             }
           };
@@ -74,6 +106,33 @@ test("historical Content Library backfill dry-runs, paginates, resumes, and is i
   await runHistoricalContentBackfill(db, "owner-a", undefined, { pageSize: 2 });
   assert.equal(Array.from(projectionMap.values()).filter((item) => item.sourceCollection === "posts").length, 5);
   assert.equal((await getHistoricalContentBackfillStatus(db, "owner-a")).status, "complete");
+});
+
+test("deleting an owner post reconciles duplicate aliases, linked metrics, and backfill coverage idempotently", async () => {
+  const { db, data } = memoryFirestore({
+    shared_intelligence_historical_content: {
+      post_a: { ownerId: "owner-a", businessId: "default", sourceCollection: "posts", sourceId: "post-a", status: "published" },
+      post_b: { ownerId: "owner-a", businessId: "default", sourceCollection: "posts", sourceId: "post-b", status: "published" },
+      metric: { ownerId: "owner-a", businessId: "default", sourceCollection: "analytics_posts", sourceId: "metric-a", platformPostId: "platform-a", linkedPostId: "post-a" },
+      other_owner: { ownerId: "owner-b", businessId: "default", sourceCollection: "posts", sourceId: "post-a" }
+    },
+    shared_intelligence_content_aliases: {
+      alias: { ownerId: "owner-a", businessId: "default", platformId: "platform-a", postSourceIds: ["post-a", "post-b"], postSourceId: "post-a" },
+      other_alias: { ownerId: "owner-b", businessId: "default", platformId: "platform-a", postSourceIds: ["post-a"], postSourceId: "post-a" }
+    },
+    shared_intelligence_backfill_runs: {
+      run: { userId: "owner-a", businessId: "default", schemaVersion: 2, status: "complete", counts: { posts: 2, analytics: 1, matchedMetrics: 1, unmatchedMetrics: 0, skippedWrongBusiness: 0 } }
+    }
+  });
+
+  assert.deepEqual(await reconcileDeletedHistoricalPosts(db, "owner-a", ["post-a"]), { posts: 1, analytics: 0, aliases: 1 });
+  assert.equal(data.get("shared_intelligence_historical_content")?.has("post_a"), false);
+  assert.equal(data.get("shared_intelligence_historical_content")?.get("metric")?.linkedPostId, "post-b");
+  assert.equal(data.get("shared_intelligence_historical_content")?.has("other_owner"), true);
+  assert.deepEqual(data.get("shared_intelligence_content_aliases")?.get("alias")?.postSourceIds, ["post-b"]);
+  assert.equal(data.get("shared_intelligence_content_aliases")?.has("other_alias"), true);
+  assert.deepEqual(data.get("shared_intelligence_backfill_runs")?.get("run")?.counts, { posts: 1, analytics: 1, matchedMetrics: 1, unmatchedMetrics: 0, skippedWrongBusiness: 0 });
+  assert.deepEqual(await reconcileDeletedHistoricalPosts(db, "owner-a", ["post-a"]), { posts: 0, analytics: 0, aliases: 0 });
 });
 
 test("analytics linkage is owner-scoped, published-only, and omits unavailable or draft metrics", async () => {

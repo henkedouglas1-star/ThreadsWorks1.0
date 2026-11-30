@@ -228,3 +228,119 @@ export async function getHistoricalContentBackfillStatus(db: Firestore, userId: 
   const snap = await db.collection("shared_intelligence_backfill_runs").doc(stableId(userId, businessId)).get();
   return normalizeState(snap.exists ? snap.data() : null, userId, businessId);
 }
+
+/**
+ * Removes deleted canonical posts and their linked intelligence projections. Alias
+ * records retain surviving duplicate source records, so deleting one imported copy
+ * cannot break the surviving canonical post's metrics. Safe to retry after the source
+ * document has already been removed.
+ */
+export async function reconcileDeletedHistoricalPosts(db: Firestore, userId: string, postIds: string[]): Promise<{ posts: number; analytics: number; aliases: number }> {
+  const sourceIds = Array.from(new Set(postIds.filter((id) => typeof id === "string" && id.trim()).map((id) => id.trim())));
+  if (!userId || sourceIds.length === 0) return { posts: 0, analytics: 0, aliases: 0 };
+  const historical = db.collection("shared_intelligence_historical_content");
+  const aliases = db.collection("shared_intelligence_content_aliases");
+  const sourceSet = new Set(sourceIds);
+  const queryByChunks = async (collection: any, field: string, operator: "in" | "array-contains-any", values: string[]) => {
+    const found = new Map<string, any>();
+    for (let i = 0; i < values.length; i += 30) {
+      const snapshot = await collection.where(field, operator, values.slice(i, i + 30)).get();
+      for (const doc of snapshot.docs) found.set(doc.id, doc);
+    }
+    return Array.from(found.values());
+  };
+  const [aliasArrayDocs, aliasLegacyDocs] = await Promise.all([
+    queryByChunks(aliases, "postSourceIds", "array-contains-any", sourceIds),
+    queryByChunks(aliases, "postSourceId", "in", sourceIds)
+  ]);
+  const affectedAliasMap = new Map<string, any>();
+  for (const doc of [...aliasArrayDocs, ...aliasLegacyDocs]) {
+    if (doc.data()?.ownerId === userId) affectedAliasMap.set(doc.id, doc);
+  }
+  const affectedAliases = Array.from(affectedAliasMap.values());
+  const aliasRecords = affectedAliases.map((doc) => ({ doc, record: doc.data() || {} }));
+  const candidateIds = Array.from(new Set([...sourceIds, ...aliasRecords.flatMap(({ record }) => Array.isArray(record.postSourceIds) ? record.postSourceIds.filter((id: unknown): id is string => typeof id === "string") : typeof record.postSourceId === "string" ? [record.postSourceId] : [])]));
+  const [postCandidateDocs, analyticsCandidateDocs] = await Promise.all([
+    queryByChunks(historical, "sourceId", "in", candidateIds),
+    queryByChunks(historical, "linkedPostId", "in", sourceIds)
+  ]);
+  const postCandidateMap = new Map<string, any>();
+  for (const doc of postCandidateDocs) {
+    const record = doc.data() || {};
+    if (record.ownerId === userId && record.sourceCollection === "posts") postCandidateMap.set(`${record.businessId || DEFAULT_BUSINESS_ID}\u0000${record.sourceId}`, doc);
+  }
+  const postProjections = Array.from(postCandidateMap.values()).filter((doc) => sourceSet.has(doc.data()?.sourceId));
+  const analyticsProjections = analyticsCandidateDocs.filter((doc) => {
+    const record = doc.data() || {};
+    return record.ownerId === userId && record.sourceCollection === "analytics_posts" && sourceSet.has(record.linkedPostId);
+  });
+
+  const writes: Array<{ kind: "set" | "delete"; ref: any; value?: Record<string, unknown> }> = [];
+  let aliasCount = 0;
+  const aliasByPlatformId = new Map<string, { survivors: string[]; businessId: string }>();
+  for (const aliasDoc of affectedAliases) {
+    const record = aliasDoc.data() || {};
+    const oldIds: string[] = Array.isArray(record.postSourceIds) ? record.postSourceIds : typeof record.postSourceId === "string" ? [record.postSourceId] : [];
+    const survivors = Array.from(new Set(oldIds.filter((id) => !sourceSet.has(id)))).sort();
+    if (typeof record.platformId === "string") aliasByPlatformId.set(record.platformId, { survivors, businessId: String(record.businessId || DEFAULT_BUSINESS_ID) });
+    if (survivors.length) {
+      writes.push({ kind: "set", ref: aliasDoc.ref, value: { postSourceIds: survivors, postSourceId: survivors[0], updatedAt: new Date().toISOString() } });
+    } else {
+      writes.push({ kind: "delete", ref: aliasDoc.ref });
+    }
+    aliasCount++;
+  }
+  for (const doc of postProjections) writes.push({ kind: "delete", ref: doc.ref });
+  let deletedAnalytics = 0;
+  const analyticsRepointed: any[] = [];
+  for (const doc of analyticsProjections) {
+    const record = doc.data() || {};
+    const alias = typeof record.platformPostId === "string" ? aliasByPlatformId.get(record.platformPostId) : null;
+    const replacementId = alias?.survivors.find((id) => {
+      const replacement = postCandidateMap.get(`${alias.businessId}\u0000${id}`)?.data() || {};
+      return replacement.ownerId === userId && replacement.businessId === alias.businessId && replacement.status === "published";
+    });
+    if (replacementId) {
+      const replacement = postCandidateMap.get(`${alias!.businessId}\u0000${replacementId}`)?.data() || {};
+      writes.push({ kind: "set", ref: doc.ref, value: { linkedPostId: replacementId, status: replacement.status, indexedAt: new Date().toISOString() } });
+      analyticsRepointed.push(doc);
+    } else {
+      writes.push({ kind: "delete", ref: doc.ref });
+      deletedAnalytics++;
+    }
+  }
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = db.batch();
+    for (const write of writes.slice(i, i + 400)) {
+      if (write.kind === "set") batch.set(write.ref, write.value, { merge: true });
+      else batch.delete(write.ref);
+    }
+    await batch.commit();
+  }
+
+  // Keep resumable-run reporting aligned with the index after deletions. The operation
+  // is idempotent because only extant projections are counted and removed.
+  const runsSnapshot = await db.collection("shared_intelligence_backfill_runs").where("userId", "==", userId).get();
+  const analyticsByBusiness = new Map<string, number>();
+  for (const doc of analyticsProjections.filter((candidate) => !analyticsRepointed.includes(candidate))) {
+    const businessId = String(doc.data()?.businessId || DEFAULT_BUSINESS_ID);
+    analyticsByBusiness.set(businessId, (analyticsByBusiness.get(businessId) || 0) + 1);
+  }
+  for (const runDoc of runsSnapshot.docs) {
+    const state = runDoc.data() || {};
+    const businessId = String(state.businessId || DEFAULT_BUSINESS_ID);
+    const deletedPosts = postProjections.filter((doc) => String(doc.data()?.businessId || DEFAULT_BUSINESS_ID) === businessId).length;
+    const removedAnalytics = analyticsByBusiness.get(businessId) || 0;
+    if (!deletedPosts && !removedAnalytics) continue;
+    const updatedCounts = { ...(state.counts || {}) };
+    updatedCounts.posts = Math.max(0, Number(updatedCounts.posts || 0) - deletedPosts);
+    updatedCounts.analytics = Math.max(0, Number(updatedCounts.analytics || 0) - removedAnalytics);
+    const deletedMatched = analyticsProjections.filter((doc) => !analyticsRepointed.includes(doc)).filter((doc) => {
+      const record = doc.data() || {};
+      return String(record.businessId || DEFAULT_BUSINESS_ID) === businessId && sourceSet.has(record.linkedPostId);
+    }).length;
+    updatedCounts.matchedMetrics = Math.max(0, Number(updatedCounts.matchedMetrics || 0) - deletedMatched);
+    await runDoc.ref.set({ counts: updatedCounts, lastRunAt: new Date().toISOString() }, { merge: true });
+  }
+  return { posts: postProjections.length, analytics: deletedAnalytics, aliases: aliasCount };
+}

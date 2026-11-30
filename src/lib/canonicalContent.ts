@@ -9,7 +9,6 @@ import {
   addDoc,
   setDoc,
   updateDoc,
-  deleteDoc,
   Timestamp,
 } from "firebase/firestore";
 import { UserProfile } from "../types";
@@ -787,7 +786,6 @@ export async function deleteCanonicalRecord(recordId: string, userId?: string): 
   const activeUid = userId || auth.currentUser?.uid || "anonymous";
 
   if (auth.currentUser && !isLocalOnlyId(recordId)) {
-    let handledByBackend = false;
     try {
       const idToken = await auth.currentUser.getIdToken();
       const res = await fetch(`/api/posts/${encodeURIComponent(recordId)}/cancel`, {
@@ -809,23 +807,20 @@ export async function deleteCanonicalRecord(recordId: string, userId?: string): 
         );
       }
       if (res.ok) {
-        handledByBackend = true;
+        invalidateCanonicalCache(activeUid);
+      } else {
+        const errorBody = await res.json().catch(() => ({}));
+        throw new Error(errorBody?.error || "Unable to delete this content record.");
       }
     } catch (apiErr: any) {
       if (apiErr?.message && /already publishing|cannot be deleted/i.test(apiErr.message)) {
         throw apiErr;
       }
-      console.warn("[CanonicalContent] Backend delete sync unavailable, falling back to Firestore:", apiErr);
+      console.warn("[CanonicalContent] Backend delete sync failed:", apiErr);
+      throw apiErr;
     }
-
-    if (!handledByBackend) {
-      try {
-        await withTimeout(deleteDoc(doc(db, "posts", recordId)), 6000, false);
-      } catch (err) {
-        console.warn("[CanonicalContent] Firestore delete error:", err);
-      }
-    }
-    invalidateCanonicalCache(activeUid);
+  } else if (!isLocalOnlyId(recordId)) {
+    throw new Error("Sign in again before deleting this content record.");
   }
 
   removeLocalCanonicalRecord(activeUid, recordId);

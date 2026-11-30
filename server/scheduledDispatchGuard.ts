@@ -355,7 +355,9 @@ export async function cancelScheduledPostTransaction(
     }
 
     const normalizedStatus = String(data.status || "").trim().toLowerCase();
-    if (data.isPublished === true || normalizedStatus === "published") {
+    // Removing a published item from the local Content Library does not undo its
+    // external Threads publication. Treat it as deletable only in explicit delete mode.
+    if (params.mode !== "delete" && (data.isPublished === true || normalizedStatus === "published")) {
       return {
         ok: false,
         outcome: "already_published",

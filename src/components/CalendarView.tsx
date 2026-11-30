@@ -39,7 +39,6 @@ import {
   where,
   onSnapshot,
   doc,
-  deleteDoc,
   updateDoc,
   writeBatch,
   getDocs,
@@ -620,13 +619,17 @@ export default function CalendarView({
             }
             if (res.ok) {
               handledByBackend = true;
+            } else {
+              const errorBody = await res.json().catch(() => ({}));
+              throw new Error(errorBody?.error || "Unable to delete this post from the server.");
             }
           } catch (apiErr) {
-            console.warn("[CalendarView] Backend cancel/delete unavailable, falling back to Firestore:", apiErr);
+            console.warn("[CalendarView] Backend cancel/delete failed:", apiErr);
+            throw apiErr;
           }
         }
         if (!handledByBackend) {
-          await deleteDoc(doc(db, "posts", postId));
+          throw new Error("Sign in again before deleting this post.");
         }
       }
 
@@ -662,30 +665,27 @@ export default function CalendarView({
       const publishedPosts = posts.filter((p) => p.status === "Published");
       const publishedIds = publishedPosts.map((p) => p.id);
 
-      // 1. Immediately remove from local state
-      setPosts((prev) => prev.filter((p) => p.status !== "Published"));
+      // Delete remotely through the authenticated reconciliation endpoint first.
+      const user = auth.currentUser;
+      if (user) {
+        const token = await user.getIdToken();
+        const ids = publishedIds.filter((id) => !id.startsWith("local-"));
+        for (let i = 0; i < ids.length; i += 100) {
+          const response = await fetch("/api/posts/delete-library-records", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ userId: user.uid, postIds: ids.slice(i, i + 100) }),
+          });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || "Failed to delete published posts.");
+        }
+      } else if (publishedIds.some((id) => !id.startsWith("local-"))) throw new Error("Sign in again before deleting published posts.");
 
-      // 2. Remove from local storage
+      setPosts((prev) => prev.filter((p) => !publishedIds.includes(p.id)));
       const key = getLibraryKey();
       const cached = localStorage.getItem(key);
       if (cached) {
         const parsed = JSON.parse(cached);
-        const updated = parsed.filter((p: any) => !publishedIds.includes(p.id));
-        localStorage.setItem(key, JSON.stringify(updated));
-      }
-
-      // 3. Remove from Firestore
-      if (auth.currentUser) {
-        const deletePromises = publishedPosts
-          .filter((p) => !p.id.startsWith("local-"))
-          .map(async (p) => {
-            try {
-              await deleteDoc(doc(db, "posts", p.id));
-            } catch (e) {
-              console.error(`Failed to delete doc ${p.id}:`, e);
-            }
-          });
-        await Promise.all(deletePromises);
+        localStorage.setItem(key, JSON.stringify(parsed.filter((p: any) => !publishedIds.includes(p.id))));
       }
 
       setToastMessage("All published posts cleared.");
@@ -748,6 +748,7 @@ export default function CalendarView({
 
       // Fallback: If backend was not reached or returned failure, process directly via client Firestore writeBatch
       if (!backendSuccess && currentUid && currentUid !== "anonymous") {
+        if (isDelete) throw new Error("Could not reach the server to delete scheduled posts safely. Please retry.");
         try {
           const targetDocs = scheduled.filter((p) => !p.id.startsWith("local-"));
           const BATCH_SIZE = 400;
@@ -756,15 +757,11 @@ export default function CalendarView({
             const batch = writeBatch(db);
             for (const p of chunk) {
               const docRef = doc(db, "posts", p.id);
-              if (isDelete) {
-                batch.delete(docRef);
-              } else {
-                batch.update(docRef, {
-                  status: "Draft",
-                  scheduledFor: null,
-                  scheduledAt: null,
-                });
-              }
+              batch.update(docRef, {
+                status: "Draft",
+                scheduledFor: null,
+                scheduledAt: null,
+              });
             }
             await batch.commit();
           }
@@ -854,50 +851,30 @@ export default function CalendarView({
     setDraftsRemovalLoading(true);
     const count = draftPosts.length;
     try {
-      const draftIds = new Set(draftPosts.map((p) => p.id));
+      const draftIdSet = new Set(draftPosts.map((p) => p.id));
 
-      // 1. Immediately update React state
-      setPosts((prev) => prev.filter((p) => !draftIds.has(p.id)));
+      // Delete on the server so historical intelligence projections are reconciled.
+      const currentUid = auth.currentUser?.uid || profile?.uid;
+      if (!auth.currentUser || !currentUid) throw new Error("Sign in again before deleting drafts.");
+      const token = await auth.currentUser.getIdToken();
+      const draftIds = draftPosts.map((p) => p.id).filter((id) => !id.startsWith("local-"));
+      for (let i = 0; i < draftIds.length; i += 100) {
+        const response = await fetch("/api/posts/delete-library-records", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ userId: currentUid, postIds: draftIds.slice(i, i + 100) }),
+        });
+        if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || "Failed to delete drafts.");
+      }
 
-      // 2. Immediately update local storage cache
+      setPosts((prev) => prev.filter((p) => !draftIdSet.has(p.id)));
       const key = getLibraryKey();
       const cached = localStorage.getItem(key);
       if (cached) {
         try {
           const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) {
-            const updated = parsed.filter((p: any) => !draftIds.has(p.id));
-            localStorage.setItem(key, JSON.stringify(updated));
-          }
-        } catch (e) {
-          console.warn("Failed to update localStorage after removing drafts:", e);
-        }
-      }
-
-      // 3. Delete from Firestore
-      const currentUid = auth.currentUser?.uid || profile?.uid;
-      if (currentUid) {
-        const promises = draftPosts
-          .filter((p) => !p.id.startsWith("local-"))
-          .map(async (p) => {
-            try {
-              await deleteDoc(doc(db, "posts", p.id));
-            } catch (e) {
-              console.error(`Failed to delete draft doc ${p.id}:`, e);
-            }
-          });
-        await Promise.all(promises);
-      }
-
-      // 4. Server-side batch deletion endpoint
-      try {
-        await fetch("/api/posts/delete-all-drafts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: currentUid }),
-        });
-      } catch (e) {
-        // Non-blocking
+          if (Array.isArray(parsed)) localStorage.setItem(key, JSON.stringify(parsed.filter((p: any) => !draftIdSet.has(p.id))));
+        } catch (e) { console.warn("Failed to update localStorage after removing drafts:", e); }
       }
 
       setToastMessage(`Permanently deleted ${count} draft post${count === 1 ? "" : "s"} from Saved Content & Drafts.`);
