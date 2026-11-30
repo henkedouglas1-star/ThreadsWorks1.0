@@ -36,7 +36,12 @@ export interface SavedEcosystemAsset {
   provenance?: string;
   isolatedExperiment?: boolean;
   version: number;
-  versions?: Array<{ version: number; savedAt: string; sections: Record<string, string> }>;
+  versions?: Array<{
+    version: number;
+    savedAt: string;
+    sections: Record<string, string>;
+    inputs?: Record<string, string>;
+  }>;
   updatedAt: string;
 }
 
@@ -62,6 +67,8 @@ interface UniversalToolWorkspaceProps {
   onTransferToApp: (payload: ToolTransferPayload) => void;
   onSendBriefToThreadsWorks?: (title: string, body: string) => Promise<void>;
   onProfileSynced?: () => void;
+  pendingSavedAssetId?: string | null;
+  onConsumePendingSavedAsset?: () => void;
 }
 
 export function UniversalToolWorkspace({
@@ -73,7 +80,9 @@ export function UniversalToolWorkspace({
   onConsumeTransfer,
   onTransferToApp,
   onSendBriefToThreadsWorks,
-  onProfileSynced
+  onProfileSynced,
+  pendingSavedAssetId,
+  onConsumePendingSavedAsset
 }: UniversalToolWorkspaceProps) {
   const tools = useMemo(
     () => getToolsForApp(appId).filter((t) => !(t.mode === "operational" && t.outputSchema.length === 0)),
@@ -96,6 +105,7 @@ export function UniversalToolWorkspace({
   const [syncToProfile, setSyncToProfile] = useState<boolean>(appId === "creatorworks");
 
   const [savedAssets, setSavedAssets] = useState<SavedEcosystemAsset[]>([]);
+  const [savedAssetsLoaded, setSavedAssetsLoaded] = useState(false);
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState<boolean>(false);
 
@@ -157,6 +167,7 @@ export function UniversalToolWorkspace({
   // Load saved assets for this app
   const loadSavedAssets = async () => {
     setIsLoadingAssets(true);
+    setSavedAssetsLoaded(false);
     try {
       const data = await ecosystemFetch<{ assets: SavedEcosystemAsset[] }>(
         `/api/ecosystem/assets?appId=${encodeURIComponent(appId)}`
@@ -166,12 +177,24 @@ export function UniversalToolWorkspace({
       // Non-fatal
     } finally {
       setIsLoadingAssets(false);
+      setSavedAssetsLoaded(true);
     }
   };
 
   useEffect(() => {
     loadSavedAssets();
   }, [appId]);
+
+  useEffect(() => {
+    if (!pendingSavedAssetId || !savedAssetsLoaded) return;
+    const asset = savedAssets.find((candidate) => candidate.id === pendingSavedAssetId && candidate.appId === appId);
+    if (asset) {
+      handleLoadAsset(asset);
+    } else {
+      setErrorMsg("The transferred draft could not be found in this app's saved library.");
+    }
+    onConsumePendingSavedAsset?.();
+  }, [pendingSavedAssetId, savedAssetsLoaded, savedAssets, appId]);
 
   const updateInput = (key: string, value: string) => {
     const next = { ...inputs, [key]: value };
@@ -243,7 +266,7 @@ export function UniversalToolWorkspace({
           `/api/ecosystem/assets/${editingAssetId}`,
           {
             method: "PUT",
-            body: { title, sections }
+            body: { title, sections, inputs }
           }
         );
         setStatusMsg(`Saved revision v${res.asset.version}.`);
@@ -695,6 +718,7 @@ export function UniversalToolWorkspace({
                             type="button"
                             onClick={() => {
                               setSections(ver.sections);
+                              if (ver.inputs) setInputs(ver.inputs);
                               setStatusMsg(`Restored version v${ver.version} into editor.`);
                             }}
                             className="px-2.5 py-1 rounded border border-slate-300 dark:border-zinc-700 text-xs text-slate-800 dark:text-zinc-200 hover:border-indigo-500 cursor-pointer"
