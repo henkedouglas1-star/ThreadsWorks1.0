@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getHistoricalContentBackfillStatus, reconcileDeletedHistoricalPosts, runHistoricalContentBackfill, syncHistoricalAnalyticsRecord, syncHistoricalPostFromCanonicalStore } from "../server/historicalContentBackfillService";
+import { createHash } from "node:crypto";
+import { getHistoricalContentBackfillStatus, getHistoricalContentCoverageAudit, reconcileDeletedHistoricalPosts, runHistoricalContentBackfill, runHistoricalContentCoverageAudit, syncHistoricalAnalyticsRecord, syncHistoricalPostFromCanonicalStore } from "../server/historicalContentBackfillService";
 import { normalizePostInsights } from "../server/analyticsService";
 
 function memoryFirestore(seed: Record<string, Record<string, any>>) {
@@ -11,6 +12,16 @@ function memoryFirestore(seed: Record<string, Record<string, any>>) {
     return data.get(name)!;
   };
   const db: any = {
+    async runTransaction(callback: (tx: any) => Promise<any>) {
+      const writes: Array<() => void> = [];
+      const tx = {
+        async get(ref: any) { return ref.get(); },
+        set(ref: any, value: any) { writes.push(() => { const prior = collectionMap(ref.collection).get(ref.id); collectionMap(ref.collection).set(ref.id, { ...(prior || {}), ...value }); }); }
+      };
+      const result = await callback(tx);
+      writes.forEach((write) => write());
+      return result;
+    },
     batch() {
       const operations: Array<() => void> = [];
       return {
@@ -163,6 +174,54 @@ test("ongoing canonical saves refresh historical content and analytics projectio
   assert.equal(metricProjection?.linkedPostId, "post-live");
   assert.equal(metricProjection?.metricsAvailable, true);
   assert.deepEqual(metricProjection?.metrics, { views: 81, replies: 4 });
+});
+
+test("resumable coverage audit reports missing and verified indexes without writing projections", async () => {
+  const stableId = (...parts: string[]) => createHash("sha256").update(parts.join("\u0000")).digest("hex");
+  const { db, data } = memoryFirestore({
+    posts: {
+      "post-a": { userId: "owner-a", businessId: "default", isPublished: true },
+      "post-b": { userId: "owner-a", businessId: "default", isPublished: false },
+      "post-c": { userId: "owner-a", businessId: "other", isPublished: true },
+      "post-d": { userId: "owner-a", businessId: "default", isPublished: true }
+    },
+    analytics_posts: {
+      "metric-a": { userId: "owner-a", businessId: "default", mediaId: "threads-a", metricsAvailable: true, metricFieldAvailability: { views: true }, metrics: { views: 0 } },
+      "metric-b": { userId: "owner-a", businessId: "default", mediaId: "threads-b", metricsAvailable: false }
+    },
+    shared_intelligence_historical_content: {
+      [stableId("owner-a", "default", "post", "post-a")]: { ownerId: "owner-a", businessId: "default", sourceCollection: "posts", sourceId: "post-a", status: "published" },
+      [stableId("owner-a", "default", "analytics", "metric-a")]: { ownerId: "owner-a", businessId: "default", sourceCollection: "analytics_posts", sourceId: "metric-a", linkedPostId: "post-a", status: "published", metricsAvailable: true }
+    }
+  });
+  const initialProjectionCount = data.get("shared_intelligence_historical_content")!.size;
+  let result = await runHistoricalContentCoverageAudit(db, "owner-a", "default", { pageSize: 2 });
+  assert.equal(result.page.scanned, 2);
+  assert.equal(result.page.indexed, 1);
+  assert.equal(result.page.missing, 1);
+  assert.equal(result.coveragePercent, 50);
+  result = await runHistoricalContentCoverageAudit(db, "owner-a", "default", { pageSize: 2 });
+  assert.equal(result.page.scanned, 2);
+  assert.equal(result.page.skippedWrongBusiness, 1);
+  await runHistoricalContentCoverageAudit(db, "owner-a", "default", { pageSize: 2 });
+  result = await runHistoricalContentCoverageAudit(db, "owner-a", "default", { pageSize: 2 });
+  assert.equal(result.page.indexed, 1);
+  assert.equal(result.page.missing, 1);
+  await runHistoricalContentCoverageAudit(db, "owner-a", "default", { pageSize: 2 });
+
+  const audit = await getHistoricalContentCoverageAudit(db, "owner-a", "default");
+  assert.equal(audit.status, "complete");
+  assert.equal(audit.counts.postsScanned, 4);
+  assert.equal(audit.counts.postsEligible, 3);
+  assert.equal(audit.counts.postsIndexed, 1);
+  assert.equal(audit.counts.postsMissing, 2);
+  assert.equal(audit.counts.skippedWrongBusiness, 1);
+  assert.equal(audit.counts.metricsAvailable, 1);
+  assert.equal(audit.counts.metricsUnavailable, 1);
+  assert.equal(audit.counts.matchedMetrics, 1);
+  assert.equal(audit.counts.unmatchedMetrics, 0);
+  assert.equal(data.get("shared_intelligence_historical_content")!.size, initialProjectionCount);
+  assert.equal(data.get("shared_intelligence_backfill_runs")?.size || 0, 0);
 });
 
 test("analytics linkage is owner-scoped, published-only, and omits unavailable or draft metrics", async () => {

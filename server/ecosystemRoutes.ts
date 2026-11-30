@@ -44,7 +44,7 @@ import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent, MembershipCheckoutError } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
 import { findAcceleratorPrompt } from "../src/data/academy";
-import { getHistoricalContentBackfillStatus, runHistoricalContentBackfill } from "./historicalContentBackfillService";
+import { getHistoricalContentBackfillStatus, getHistoricalContentCoverageAudit, runHistoricalContentBackfill, runHistoricalContentCoverageAudit } from "./historicalContentBackfillService";
 
 interface AuthedCaller {
   uid: string;
@@ -253,6 +253,38 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       if (err instanceof BusinessProfileAccessError) return res.status(403).json({ error: err.message });
       console.error("[Ecosystem] Historical content backfill failed:", err);
       return res.status(500).json({ error: "Historical content backfill page failed. Retry to safely resume." });
+    }
+  });
+
+  router.get("/intelligence/content-backfill/audit", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const businessId = cleanString(req.query.businessId, 64) || DEFAULT_BUSINESS_ID;
+    res.set("Cache-Control", "no-store");
+    try {
+      await loadBusinessProfile(db, caller.uid, businessId);
+      const audit = await getHistoricalContentCoverageAudit(db, caller.uid, businessId);
+      return res.json({ success: true, audit });
+    } catch (err: any) {
+      if (err instanceof BusinessProfileAccessError) return res.status(403).json({ error: err.message });
+      return res.status(500).json({ error: "Historical content coverage is unavailable." });
+    }
+  });
+
+  router.post("/intelligence/content-backfill/audit", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const businessId = cleanString(req.body?.businessId, 64) || DEFAULT_BUSINESS_ID;
+    const pageSize = Number.isInteger(req.body?.pageSize) ? Math.min(100, Math.max(1, req.body.pageSize)) : 50;
+    const restart = req.body?.restart === true;
+    res.set("Cache-Control", "no-store");
+    if (!checkAiRateLimit(caller.uid)) return res.status(429).json({ error: "Too many requests." });
+    try {
+      await loadBusinessProfile(db, caller.uid, businessId);
+      const result = await runHistoricalContentCoverageAudit(db, caller.uid, businessId, { pageSize, restart });
+      return res.json({ success: true, dryRun: true, ...result });
+    } catch (err: any) {
+      if (err instanceof BusinessProfileAccessError) return res.status(403).json({ error: err.message });
+      console.error("[Ecosystem] Historical content coverage audit failed:", err);
+      return res.status(500).json({ error: "Coverage audit page failed. Retry safely to resume." });
     }
   });
 
