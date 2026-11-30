@@ -627,3 +627,16 @@ test("Shared Intelligence consumes the complete paginated historical index beyon
  const repeat = await contributeSharedIntelligence({ ...fact, projectId: "p1" }, db);
  assert.equal(repeat.id, first.id);
  });
+
+ test("Brain reads current opted-in app assets without mixing businesses or experiments", async () => {
+ const db = createMockFirestore({ ecosystem_assets: {
+ current: { userId: "user_a", appId: "offerworks", businessId: "primary", contributeToIntelligence: true, title: "Revised offer", version: 2, sections: { offer: "Current" } },
+ private: { userId: "user_a", appId: "offerworks", contributeToIntelligence: false },
+ other: { userId: "user_a", appId: "offerworks", businessId: "other", contributeToIntelligence: true },
+ experiment: { userId: "user_a", appId: "projectz", contributeToIntelligence: true },
+ foreign: { userId: "user_b", appId: "offerworks", contributeToIntelligence: true }
+ } });
+ const ctx = await retrieveSharedIntelligenceContext({ userId: "user_a", appId: "threadsworks", taskType: "content_plan", domains: ["identity"] }, db);
+ assert.deepEqual(ctx.savedContributions.map(c => c.id), ["current"]);
+ assert.equal(ctx.savedContributions[0].data.version, 2);
+ });
