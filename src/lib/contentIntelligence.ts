@@ -331,6 +331,8 @@ export function filterAndSortLibraryRecords(
 
     if (stageFilter === "unfinished") {
       if (rec.stage !== "Idea" && rec.stage !== "Draft") return false;
+    } else if (stageFilter === "Draft") {
+      if (!["Idea", "Draft", "Ready", "Planned"].includes(rec.stage)) return false;
     } else if (stageFilter !== "all") {
       if (rec.stage !== stageFilter) return false;
     }
