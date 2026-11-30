@@ -43,3 +43,26 @@ test("duplicate draft IDs and negative daily limits are rejected", () => {
   assert.throws(()=>planDailyGapAssignments(day,["a","a"],[],5,day));
   assert.throws(()=>planDailyGapAssignments(day,["a"],[],-1,day));
 });
+
+test("seven generated drafts fill seven distinct upcoming slots",()=>{
+  const ids=Array.from({length:7},(_,i)=>String(i));
+  const plan=planDailyGapAssignments(day,ids,[],Infinity,day);
+  assert.equal(plan.slots.length,7);
+  assert.equal(new Set(plan.slots.map(s=>s.scheduledFor)).size,7);
+  assert.deepEqual(plan.overflowIds,[]);
+});
+test("seven generated drafts with three remaining slots preserve four drafts",()=>{
+  const ids=Array.from({length:7},(_,i)=>String(i));
+  const plan=planDailyGapAssignments(day,ids,[],Infinity,new Date(2026,11,1,23));
+  assert.deepEqual(plan.slots.map(s=>s.scheduledFor),[at(23),at(23,20),at(23,40)]);
+  assert.deepEqual(plan.overflowIds,ids.slice(3));
+});
+test("expired day preserves all generated drafts",()=>{
+  const ids=["a","b"];
+  assert.deepEqual(planDailyGapAssignments(day,ids,[],Infinity,new Date(2026,11,2)),{slots:[],overflowIds:ids});
+});
+test("new occupancy changes the previously previewed slot",()=>{
+  const before=planDailyGapAssignments(day,["a"],[],Infinity,day);
+  const after=planDailyGapAssignments(day,["a"],[at(6)],Infinity,day);
+  assert.notEqual(before.slots[0].scheduledFor,after.slots[0].scheduledFor);
+});
