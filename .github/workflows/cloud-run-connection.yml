@@ -1,0 +1,29 @@
+name: Cloud Run connection test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  connection:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Verify access without modifying production
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud run services describe threadsworks --region=us-west1 --format='value(status.latestReadyRevisionName)'
+          gcloud artifacts repositories describe cloud-run-source-deploy --location=us-west1 --format='value(name)'
+          echo 'Cloud Run and Artifact Registry read access verified.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No deployment or traffic change performed.' >> "$GITHUB_STEP_SUMMARY"
