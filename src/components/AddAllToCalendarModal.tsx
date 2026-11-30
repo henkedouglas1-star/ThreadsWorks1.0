@@ -21,6 +21,7 @@ interface AddAllToCalendarModalProps {
   posts: GeneratedPost[];
   category?: string;
   isPro?: boolean;
+  onSaveDraft?: (post: GeneratedPost) => Promise<{id:string} | null>;
   onNavigateToTab?: (tab: string) => void;
   onSuccess?: (count: number) => void;
 }
@@ -31,6 +32,7 @@ export default function AddAllToCalendarModal({
   posts,
   category = "general",
   isPro = false,
+  onSaveDraft,
   onNavigateToTab,
   onSuccess
 }: AddAllToCalendarModalProps) {
@@ -178,11 +180,15 @@ export default function AddAllToCalendarModal({
     const uid = auth.currentUser?.uid;
     try {
       if (!uid) throw new Error("Sign in before scheduling.");
-      const ids = gapPreview.map(slot => {
+      const ids: string[] = [];
+      for (const slot of gapPreview) {
         const post = unscheduledPosts.find(p => p.id === slot.id);
-        if (!post?.savedRecordId) throw new Error("Save each selected post as a draft before confirming gaps.");
-        return post.savedRecordId;
-      });
+        if (!post) throw new Error("Generated post changed. Refresh preview.");
+        if (auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+        const id = post.savedRecordId || (await onSaveDraft?.(post))?.id;
+        if (!id) throw new Error("Draft could not be saved. Refresh before retrying.");
+        ids.push(id);
+      }
       const revisions = await verifyGapDrafts(uid, ids);
       const slots = gapPreview.map((slot,i) => ({...revisions[i],scheduledFor:slot.scheduledFor}));
       const token = await auth.currentUser?.getIdToken();
@@ -672,7 +678,7 @@ export default function AddAllToCalendarModal({
               {gapMode && <div className="space-y-2">
                 <button type="button" disabled={gapBusy || checkingDuplicates || !startDate} onClick={previewGaps} className="rounded-xl border border-border-primary px-4 py-2 text-sm">{gapBusy ? "Checking…" : "Preview available gaps"}</button>
                 {gapPreview.map(slot=><p key={slot.id} className="text-sm">{unscheduledPosts.find(p=>p.id===slot.id)?.title}: {new Date(slot.scheduledFor).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</p>)}
-                <p className="text-xs text-text-secondary">Save selected posts as drafts first. {unscheduledCount - gapPreview.length} posts will remain unscheduled. Your plan limits are enforced on confirmation.</p>
+                <p className="text-xs text-text-secondary">Selected posts are saved as drafts before scheduling. {unscheduledCount - gapPreview.length} posts will remain unscheduled. Your plan limits are enforced on confirmation.</p>
                 <button type="button" disabled={gapBusy || !gapPreview.length} onClick={confirmGaps} className="rounded-xl bg-purple-600 text-white px-4 py-2 text-sm disabled:opacity-50">Confirm {gapPreview.length} posts</button>
               </div>}
               {/* Confirmation Preview Card */}
