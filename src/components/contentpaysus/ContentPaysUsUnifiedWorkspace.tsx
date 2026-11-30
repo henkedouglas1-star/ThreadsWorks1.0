@@ -106,7 +106,11 @@ export function ContentPaysUsUnifiedWorkspace({
   onOpenProductWorksStudio,
   projectsAdapter
 }: ContentPaysUsUnifiedWorkspaceProps) {
-  const [activeSubTab, setActiveSubTab] = useState<WorkspaceSubTab>("applications");
+  const [activeSubTab, setActiveSubTab] = useState<WorkspaceSubTab>(() => {
+    const section = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("section") : null;
+    const supported: WorkspaceSubTab[] = ["first-sale", "applications", "projects", "academy", "memberships", "memory", "settings"];
+    return supported.includes(section as WorkspaceSubTab) ? section as WorkspaceSubTab : "applications";
+  });
   const [activeCategory, setActiveCategory] = useState<EcosystemCategory>("Create & Sell");
   const [activeEcosystemAppId, setActiveEcosystemAppId] = useState<string | null>(null);
 

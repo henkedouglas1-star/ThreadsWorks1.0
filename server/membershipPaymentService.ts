@@ -36,12 +36,18 @@ export function resolveScopedMemberships(subscriptions: readonly any[], prices: 
 export function validateMembershipCheckout(session: any, subscription: any, intent: any, prices: MembershipPrices, now: number): NewMembershipId | null {
   if (!intent || typeof intent.userId !== "string" || !intent.userId || intent.consumedAt ||
       typeof intent.expiresAt !== "number" || intent.expiresAt <= now ||
-      typeof intent.paymentLinkId !== "string" || !intent.paymentLinkId.startsWith("plink_") ||
       typeof session?.client_reference_id !== "string" || session.client_reference_id !== intent.reference ||
       session.mode !== "subscription" || session.payment_status !== "paid" ||
-      session.payment_link !== intent.paymentLinkId || session.subscription !== subscription?.id ||
+      session.subscription !== subscription?.id ||
       typeof session.customer !== "string" || session.customer !== subscription.customer ||
       session.livemode !== intent.livemode || subscription.livemode !== intent.livemode) return null;
+  // Accept the single-use server-created Checkout Session for new purchases and
+  // retain compatibility with already-issued, expiring Payment Link intents.
+  if (typeof intent.checkoutSessionId === "string") {
+    if (session.id !== intent.checkoutSessionId) return null;
+  } else if (typeof intent.paymentLinkId !== "string" || !intent.paymentLinkId.startsWith("plink_") || session.payment_link !== intent.paymentLinkId) {
+    return null;
+  }
   const plan = resolvePaidMembership(subscription, prices);
   return plan && plan === intent.planId ? plan : null;
 }
