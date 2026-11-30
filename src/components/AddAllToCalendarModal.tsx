@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
 import { verifyGapDrafts } from "../lib/verifyGapDrafts";
 import { planDailyGapAssignments } from "../lib/calendarGapPlanner";
 import { getDocsFromServer } from "firebase/firestore";
@@ -19,6 +20,7 @@ interface AddAllToCalendarModalProps {
   onClose: () => void;
   posts: GeneratedPost[];
   category?: string;
+  isPro?: boolean;
   onNavigateToTab?: (tab: string) => void;
   onSuccess?: (count: number) => void;
 }
@@ -28,6 +30,7 @@ export default function AddAllToCalendarModal({
   onClose,
   posts,
   category = "general",
+  isPro = false,
   onNavigateToTab,
   onSuccess
 }: AddAllToCalendarModalProps) {
@@ -162,7 +165,7 @@ export default function AddAllToCalendarModal({
       if (auth.currentUser?.uid !== uid) throw new Error("Account changed.");
       const times = snapshot.docs.map(d => d.data().scheduledFor).map(t => typeof t?.toDate === "function" ? t.toDate() : new Date(t)).filter(d => Number.isFinite(d.getTime())).map(d => d.toISOString());
       const day = new Date(startDate + "T00:00:00");
-      const plan = planDailyGapAssignments(day, unscheduledPosts.map(p=>p.id), times);
+      const plan = planDailyGapAssignments(day, unscheduledPosts.map(p=>p.id), times, isPro ? Infinity : FREE_DAILY_SCHEDULE_LIMIT);
       setGapPreview(plan.slots);
       if (!plan.slots.length) setErrorMessage("No available gaps on this day.");
     } catch(e) { setErrorMessage(e instanceof Error ? e.message : "Unable to preview gaps."); }
@@ -669,7 +672,7 @@ export default function AddAllToCalendarModal({
               {gapMode && <div className="space-y-2">
                 <button type="button" disabled={gapBusy || checkingDuplicates || !startDate} onClick={previewGaps} className="rounded-xl border border-border-primary px-4 py-2 text-sm">{gapBusy ? "Checking…" : "Preview available gaps"}</button>
                 {gapPreview.map(slot=><p key={slot.id} className="text-sm">{unscheduledPosts.find(p=>p.id===slot.id)?.title}: {new Date(slot.scheduledFor).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</p>)}
-                <p className="text-xs text-text-secondary">Save selected posts as drafts first. Your plan limits are enforced on confirmation.</p>
+                <p className="text-xs text-text-secondary">Save selected posts as drafts first. {unscheduledCount - gapPreview.length} posts will remain unscheduled. Your plan limits are enforced on confirmation.</p>
                 <button type="button" disabled={gapBusy || !gapPreview.length} onClick={confirmGaps} className="rounded-xl bg-purple-600 text-white px-4 py-2 text-sm disabled:opacity-50">Confirm {gapPreview.length} posts</button>
               </div>}
               {/* Confirmation Preview Card */}
