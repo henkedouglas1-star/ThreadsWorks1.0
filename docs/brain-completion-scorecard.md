@@ -56,3 +56,7 @@ PR #44 merged Firebase Admin token verification (`f514e974`). PR #45 merged exac
 
 ### ProductWorks-to-FunnelWorks receiver — PR #59 merged
 ProductWorks maps verified product title, audience, promised outcome, summary and included sections into FunnelWorks' registered `landing_page_copy` editor fields, then opens the exact saved FunnelWorks draft. The handoff preserves owner, business, source project/product/version and revision history. It does not invent a checkout URL or price. The first reconstructed CI run exposed a test-fixture mismatch (OfferWorks filter and edit fields); both were corrected before merge. Exact-head run `46365743778` on `b42fba47` passed lint, auth regressions, voice regressions, all 350 automated tests and the production build. Merge `2b0b758d` is on the development branch. FunnelWorks receiver points remain unearned until live/mobile acceptance; the score remains **5/100**.
+
+
+### Proposed PR #61 — ProductWorks to StoreWorks receiver
+The StoreWorks handoff now creates a draft listing with a zero price, a versioned source reference, and owner/business/project lineage. The ProductWorks result opens that exact listing inside StoreWorks. StoreWorks supports owner-scoped edits with explicit price entry, preserves the draft status, and records each saved revision. Automated tests cover exact draft retrieval, no invented price, invalid-price and cross-owner denial, edit/save/reopen, and source/version lineage. Score remains 5/100 until production/mobile receiver acceptance and checkout configuration are verified.

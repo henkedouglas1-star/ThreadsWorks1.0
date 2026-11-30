@@ -444,7 +444,12 @@ export function ContentPaysUsUnifiedWorkspace({
       case "salesworks":
         return <SalesWorksCrmModule onTransferToApp={handleTransferToApp} />;
       case "storeworks":
-        return <StoreWorksModule />;
+        return (
+          <StoreWorksModule
+            initialListingId={pendingSavedAsset?.appId === "storeworks" ? pendingSavedAsset.assetId : null}
+            onInitialListingOpened={() => setPendingSavedAsset(null)}
+          />
+        );
       case "deliveryworks":
         return <DeliveryWorksModule />;
       case "communityworks":
@@ -686,7 +691,7 @@ export function ContentPaysUsUnifiedWorkspace({
                   onTransferToApp={handleTransferToApp}
                   onSendBriefToThreadsWorks={handleSendBriefToThreadsWorks}
                   onProfileSynced={onRefreshProfile}
-                  pendingSavedAssetId={pendingSavedAsset?.appId === activeAppObj.id ? pendingSavedAsset.assetId : null}
+                  pendingSavedAssetId={pendingSavedAsset?.appId === activeAppObj.id && activeAppObj.id !== "storeworks" ? pendingSavedAsset.assetId : null}
                   onConsumePendingSavedAsset={() => setPendingSavedAsset(null)}
                 />
               )}

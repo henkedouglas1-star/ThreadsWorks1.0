@@ -42,7 +42,7 @@ import { ProductWorksEnhancedPanel } from "./ProductWorksEnhancedPanel";
 
 interface ProductWorksStudioProps {
   onNavigateToThreadsWorksLibrary?: () => void;
-  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks", assetId: string) => void;
+  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks" | "storeworks", assetId: string) => void;
   onOpenOriginalStudio?: () => void;
 }
 

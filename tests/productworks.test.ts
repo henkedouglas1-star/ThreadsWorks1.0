@@ -1010,6 +1010,89 @@ test("ProductWorks FunnelWorks receiver can load, edit, save, and reopen its exa
   }
 });
 
+test("ProductWorks StoreWorks receiver opens the exact draft and allows owner-scoped versioned edits", async () => {
+  const db = createMockFirestore();
+  const product = await startProductGenerationJob(db, {
+    ownerId: "store_owner",
+    input: { idea: "A practical guide to first-time creator offer design.", format: "guide" },
+    aiProvider: createStubAiProvider(),
+    runInline: true
+  });
+  const handoff = await handoffProductToEcosystem(db, "store_owner", product.product.id, "storeworks");
+  const auth = {
+    async verifyIdToken(token: string) {
+      if (token === "store_owner_token") return { uid: "store_owner" };
+      if (token === "other_owner_token") return { uid: "other_owner" };
+      throw new Error("Invalid token");
+    }
+  } as any;
+  const app = express();
+  app.use(express.json());
+  app.use("/api/ecosystem", createEcosystemRouter(db, auth));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/ecosystem/store/listings`;
+  const getListings = (token: string) => fetch(baseUrl, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
+  try {
+    const loaded = await getListings("store_owner_token");
+    assert.equal(loaded.status, 200);
+    const payload = await loaded.json() as { listings: Array<any> };
+    const listing = payload.listings.find((item) => item.id === handoff.createdId);
+    assert.ok(listing, "StoreWorks lists the exact transferred draft");
+    assert.equal(listing.status, "draft");
+    assert.equal(listing.priceCents, 0, "handoff must not invent a price");
+    assert.equal(listing.linkedProductId, product.product.id);
+    assert.equal(listing.linkedVersionId, handoff.versionId);
+    assert.equal(listing.sourceProjectId, product.product.projectId);
+    assert.equal(listing.sourceVersionId, handoff.versionId);
+    assert.equal(listing.businessId, db._store.get("productworks_projects")?.get(product.product.projectId)?.businessId);
+    assert.equal(listing.versions[0].priceCents, 0);
+
+    const invalidPrice = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer store_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({ title: listing.title, description: listing.description, priceCents: -1 })
+    });
+    assert.equal(invalidPrice.status, 400);
+
+    const forbidden = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer other_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Unauthorized change", description: "", priceCents: 500 })
+    });
+    assert.equal(forbidden.status, 403);
+
+    const save = await fetch(`${baseUrl}/${handoff.createdId}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer store_owner_token", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Reviewed StoreWorks listing",
+        description: "Creator approved listing description.",
+        priceCents: 2500
+      })
+    });
+    assert.equal(save.status, 200);
+    const saved = await save.json() as { listing: { version: number; versions: Array<any>; status: string; linkedProductId: string } };
+    assert.equal(saved.listing.version, listing.version + 1);
+    assert.equal(saved.listing.versions[saved.listing.versions.length - 1].priceCents, 2500);
+    assert.equal(saved.listing.status, "draft", "editing must not publish the listing");
+    assert.equal(saved.listing.linkedProductId, product.product.id);
+
+    const reopened = await getListings("store_owner_token");
+    const reopenedListing = ((await reopened.json()) as { listings: Array<any> }).listings.find((item) => item.id === handoff.createdId);
+    assert.equal(reopenedListing.title, "Reviewed StoreWorks listing");
+    assert.equal(reopenedListing.description, "Creator approved listing description.");
+    assert.equal(reopenedListing.priceCents, 2500);
+    assert.equal(reopenedListing.status, "draft");
+    assert.equal(reopenedListing.sourceVersionId, handoff.versionId);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 // ============================================================================
 // Phase 1 Production Hardening Tests
 // ============================================================================
