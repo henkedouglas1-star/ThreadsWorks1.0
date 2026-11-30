@@ -1201,3 +1201,28 @@ test("ProductWorks webhook requires paid checkout intent and isolates cancellati
     if(oldPrice===undefined) delete process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID; else process.env.STRIPE_APP_PRODUCTWORKS_PRICE_ID=oldPrice;
   }
 });
+
+test("Universal entitlements preserve verified membership access and isolate payment modes", async () => {
+  const { getUserEntitlements } = await import("../server/entitlementService");
+  const db = createMockFirestore();
+  const previous = process.env.MEMBERSHIP_STRIPE_MODE;
+  process.env.MEMBERSHIP_STRIPE_MODE = "test";
+  try {
+    const record = (userId:string, planId:string, extra:Record<string,unknown>={}) => ({userId,planId,active:true,status:"active",livemode:false,...extra});
+    await db.collection("membership_subscriptions").doc("bundle").set(record("bundle_buyer","contentpaysbundle"));
+    await db.collection("membership_subscriptions").doc("club").set(record("club_buyer","contentpaysclub"));
+    await db.collection("membership_subscriptions").doc("live").set(record("wrong_mode","contentpaysbundle",{livemode:true}));
+    await db.collection("membership_subscriptions").doc("canceled").set(record("canceled_buyer","contentpaysbundle",{active:false,status:"canceled"}));
+    const bundle = await getUserEntitlements(db,"bundle_buyer");
+    assert.equal(bundle.isBundleSubscriber,true);
+    assert.ok(bundle.accessibleAppIds.includes("productworks"));
+    const club = await getUserEntitlements(db,"club_buyer");
+    assert.equal(club.isClubSubscriber,true);
+    assert.equal(club.isBundleSubscriber,false);
+    assert.equal((await getUserEntitlements(db,"wrong_mode")).isBundleSubscriber,false);
+    assert.equal((await getUserEntitlements(db,"canceled_buyer")).isBundleSubscriber,false);
+    assert.equal((await getUserEntitlements(db,"unrelated_buyer")).isBundleSubscriber,false);
+  } finally {
+    if(previous===undefined) delete process.env.MEMBERSHIP_STRIPE_MODE; else process.env.MEMBERSHIP_STRIPE_MODE=previous;
+  }
+});
