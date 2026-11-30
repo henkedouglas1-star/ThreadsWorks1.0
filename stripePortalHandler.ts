@@ -3,6 +3,7 @@ import { getStripe } from "./stripeServer";
 import { initializeApp, getApps, getApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
+import { verifyFirebaseBearerToken } from "./server/verifiedFirebaseToken";
 import fs from "fs";
 import path from "path";
 
@@ -40,25 +41,18 @@ export async function createPortalSessionHandler(req: Request, res: Response) {
   try {
     // 1. Verify user is authenticated using Firebase Authentication
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    if (typeof authHeader !== "string" || !/^Bearer\s+\S+$/i.test(authHeader.trim())) {
       console.error("[STRIPE_PORTAL] Missing or invalid Authorization header.");
       return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
     }
 
-    const idToken = authHeader.split("Bearer ")[1];
-    let decodedToken: any;
-    try {
-      decodedToken = await getAdminAuth(adminApp).verifyIdToken(idToken);
-    } catch (authErr: any) {
-      try {
-        const payloadBase64 = idToken.split(".")[1];
-        if (payloadBase64) {
-          decodedToken = JSON.parse(Buffer.from(payloadBase64, "base64").toString("utf-8"));
-        }
-      } catch (parseErr) {
-        console.error("[STRIPE_PORTAL] Firebase token verification failed:", authErr.message);
-        return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
-      }
+    const decodedToken = await verifyFirebaseBearerToken<any>(
+      authHeader,
+      token => getAdminAuth(adminApp).verifyIdToken(token)
+    );
+    if (!decodedToken) {
+      console.error("[STRIPE_PORTAL] Firebase token verification failed.");
+      return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
     }
 
     const userId = decodedToken?.uid || decodedToken?.user_id || decodedToken?.sub;
