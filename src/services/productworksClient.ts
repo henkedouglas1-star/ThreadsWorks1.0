@@ -390,3 +390,14 @@ export async function startProductWorksCheckout(): Promise<void> {
     returnPath: window.location.pathname || "/workspace",
   });
 }
+
+export async function fetchProductCampaignContext(productId: string): Promise<{ success: boolean; businessId: string; context: any }> {
+  return pwRequest(`/products/${encodeURIComponent(productId)}/campaign-context`);
+}
+
+export async function createProductCampaignDrafts(
+  productId: string,
+  payload: { requestId: string; objective: string; requestedCount: number; posts: Array<{ title?: string; hook?: string; singlePost: string; category?: string }> }
+): Promise<{ success: boolean; campaign: { id: string; productVersionId: string; postIds: string[]; requestedCount: number }; posts: Array<{ id: string }>; reused: boolean; intelligenceSynced: boolean }> {
+  return pwRequest(`/products/${encodeURIComponent(productId)}/campaigns`, { method: "POST", body: payload });
+}

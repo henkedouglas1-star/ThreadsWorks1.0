@@ -1,3 +1,4 @@
+import { syncHistoricalPostFromCanonicalStore } from "./historicalContentBackfillService";
 import { GoogleAuth } from "google-auth-library";
 import { randomUUID, createHash } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
@@ -72,7 +73,8 @@ export const PRODUCTWORKS_COLLECTIONS = {
   EXPORTS: "productworks_exports",
   USAGE: "productworks_usage",
   EVENTS: "productworks_events",
-  KNOWLEDGE: "productworks_knowledge"
+  KNOWLEDGE: "productworks_knowledge",
+  CAMPAIGNS: "productworks_campaigns"
 } as const;
 
 export const FREE_GENERATION_LIMIT = 1;
@@ -4547,7 +4549,31 @@ export async function ensureImmutableVersionForProduct(
     return matching;
   }
 
-  return createProductVersionSnapshot(db, product, label, reason);
+  const id = "pwver_pin_" + createHash("sha256").update(JSON.stringify([product.ownerId, product.id, targetHash])).digest("hex");
+  const ref = db.collection(PRODUCTWORKS_COLLECTIONS.VERSIONS).doc(id);
+  return db.runTransaction(async tx => {
+    const existing = await tx.get(ref);
+    if (existing.exists) {
+      const version = existing.data() as ProductVersion;
+      if (version.ownerId !== product.ownerId || version.productId !== product.id || version.contentHash !== targetHash) {
+        throw new ProductWorksConflictError("Immutable version identity conflict.");
+      }
+      return version;
+    }
+    const version: ProductVersion = {
+      id,
+      productId: product.id,
+      ownerId: product.ownerId,
+      versionNumber: product.currentVersion,
+      label: label.slice(0, 100),
+      reason: reason.slice(0, 60),
+      contentHash: targetHash,
+      snapshot,
+      createdAt: new Date().toISOString()
+    };
+    tx.set(ref, version);
+    return version;
+  });
 }
 
 function buildProductDocumentFromImmutableVersion(
@@ -4790,6 +4816,7 @@ export async function handoffProductToEcosystem(
   }
 
   const product = await getProduct(db, ownerId, productId);
+  const productProject = await getProject(db, ownerId, product.projectId);
   const completedSections = product.sections.filter((s) => s.status === "completed" && s.blocks.length > 0);
   if (completedSections.length === 0) {
     throw new ProductWorksConflictError(
@@ -4807,6 +4834,21 @@ export async function handoffProductToEcosystem(
 
   const now = new Date().toISOString();
   const formatDef = getFormatDefinition(product.format);
+  const handoffId = "pwh_" + createHash("sha256").update(JSON.stringify([ownerId, product.id, pinnedVersion.id, targetApp])).digest("hex").slice(0, 40);
+  async function saveDraftOnce(ref: import("firebase-admin/firestore").DocumentReference, data: Record<string, any>) {
+    await db.runTransaction(async tx => {
+      const existing = await tx.get(ref);
+      if (existing.exists) {
+        const stored = existing.data() || {};
+        if (stored.userId !== ownerId || stored.sourceProductId !== product.id || stored.sourceVersionId !== pinnedVersion.id) {
+          throw new ProductWorksConflictError("Existing handoff does not match this product version.");
+        }
+        return;
+      }
+      tx.set(ref, data);
+    });
+  }
+
 
   if (targetApp === "threadsworks") {
     // Strictly creates an editable DRAFT in ThreadsWorks library — NEVER auto-publishes or schedules
@@ -4823,8 +4865,8 @@ export async function handoffProductToEcosystem(
       "Reply or check my links if you'd like the full breakdown."
     ].join("\n");
 
-    const postRef = db.collection("posts").doc();
-    await postRef.set({
+    const postRef = db.collection("posts").doc(handoffId);
+    await saveDraftOnce(postRef, {
       id: postRef.id,
       userId: ownerId,
       title: `Launch Draft: ${product.title}`.slice(0, 140),
@@ -4842,6 +4884,8 @@ export async function handoffProductToEcosystem(
       isPublished: false,
       scheduledFor: null,
       format: "thread",
+      businessId: productProject.businessId || "default",
+      sourceProjectId: productProject.id,
       sourceProductId: product.id,
       sourceVersionId: pinnedVersion.id,
       notes: `Editable promotional draft transferred from ProductWorks (v${pinnedVersion.versionNumber}). Review before scheduling or publishing.`,
@@ -4868,7 +4912,7 @@ export async function handoffProductToEcosystem(
 
   if (targetApp === "storeworks") {
     // Creates a native StoreWorks DRAFT listing (status: "draft", priceCents: 0 — never auto-published)
-    const listingRef = db.collection("store_listings").doc();
+    const listingRef = db.collection("store_listings").doc(handoffId);
     const description = [
       product.subtitle || product.promisedOutcome,
       "",
@@ -4881,10 +4925,22 @@ export async function handoffProductToEcosystem(
       .join("\n")
       .slice(0, 2000);
 
-    await listingRef.set({
+    const listingTitle = product.title.slice(0, 160);
+    const listingVersion = {
+      version: 1,
+      savedAt: now,
+      title: listingTitle,
+      description,
+      priceCents: 0
+    };
+    await saveDraftOnce(listingRef, {
       id: listingRef.id,
       userId: ownerId,
-      title: product.title.slice(0, 160),
+      businessId: productProject.businessId || "default",
+      sourceProjectId: productProject.id,
+      sourceProductId: product.id,
+      sourceVersionId: pinnedVersion.id,
+      title: listingTitle,
       description,
       priceCents: 0,
       currency: "USD",
@@ -4895,6 +4951,8 @@ export async function handoffProductToEcosystem(
       linkedProductId: product.id,
       linkedVersionId: pinnedVersion.id,
       status: "draft",
+      version: 1,
+      versions: [listingVersion],
       createdAt: now,
       updatedAt: now
     });
@@ -4917,7 +4975,7 @@ export async function handoffProductToEcosystem(
 
   if (targetApp === "deliveryworks") {
     // Creates a native DeliveryWorks DRAFT item populated with modules from actual product sections
-    const deliveryRef = db.collection("delivery_items").doc();
+    const deliveryRef = db.collection("delivery_items").doc(handoffId);
     const modules = completedSections.slice(0, 20).map((s, idx) => ({
       id: s.id,
       title: `${idx + 1}. ${s.title}`,
@@ -4925,19 +4983,29 @@ export async function handoffProductToEcosystem(
       wordCount: s.wordCount
     }));
 
-    await deliveryRef.set({
+    const deliveryTitle = product.title.slice(0, 160);
+    const deliveryType = product.format === "course" ? "course" : "digital_download";
+    const welcomeNote = `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000);
+    const accessInstructions = `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000);
+    await saveDraftOnce(deliveryRef, {
       id: deliveryRef.id,
       userId: ownerId,
-      title: product.title.slice(0, 160),
-      deliveryType: product.format === "course" ? "course" : "digital_download",
-      welcomeNote: `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000),
-      accessInstructions: `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000),
+      businessId: productProject.businessId || "default",
+      sourceProjectId: productProject.id,
+      sourceProductId: product.id,
+      sourceVersionId: pinnedVersion.id,
+      title: deliveryTitle,
+      deliveryType,
+      welcomeNote,
+      accessInstructions,
       modules,
       enrolledEmails: [],
       linkedProductId: product.id,
       linkedVersionId: pinnedVersion.id,
       accessToken: randomUUID().slice(0, 12),
       status: "draft",
+      version: 1,
+      versions: [{ version: 1, savedAt: now, title: deliveryTitle, deliveryType, welcomeNote, accessInstructions, modules }],
       createdAt: now,
       updatedAt: now
     });
@@ -4959,31 +5027,78 @@ export async function handoffProductToEcosystem(
   }
 
   // Structured draft asset handoff to OfferWorks / FunnelWorks
-  const assetRef = db.collection("ecosystem_assets").doc();
-  await assetRef.set({
+  const assetRef = db.collection("ecosystem_assets").doc(handoffId);
+  const tableOfContents = completedSections
+    .map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`)
+    .join("\n");
+  const isOfferWorks = targetApp === "offerworks";
+  const isFunnelWorks = targetApp === "funnelworks";
+  const receiverInputs = isOfferWorks
+    ? { offerIdea: product.title, buyerOutcome: product.promisedOutcome }
+    : isFunnelWorks
+      ? {
+          offerName: product.title,
+          valuePoints: [product.subtitle, `For: ${product.targetAudience}`, `Outcome: ${product.promisedOutcome}`].filter(Boolean).join("\n")
+        }
+      : {};
+  const receiverSections: Record<string, string> = isOfferWorks
+    ? {
+        offerNameOptions: product.title,
+        corePromise: [product.subtitle, `Outcome: ${product.promisedOutcome}`].filter(Boolean).join("\n\n"),
+        deliverables: [
+          `Format: ${formatDef.label}`,
+          `${completedSections.length} completed sections · ${product.totalWordCount} words`,
+          "Included content:",
+          tableOfContents
+        ].join("\n\n"),
+        fitCriteria: `For: ${product.targetAudience}\nNot specified by the source product: define who this offer is not for before launch.`
+      }
+    : isFunnelWorks
+      ? {
+          heroSection: [product.title, product.subtitle, `For ${product.targetAudience}: ${product.promisedOutcome}`].filter(Boolean).join("\n\n"),
+          valueBullets: [
+            `Format: ${formatDef.label}`,
+            `${completedSections.length} completed sections · ${product.totalWordCount} words`,
+            tableOfContents
+          ].filter(Boolean).join("\n\n"),
+          ctaCopy: `Learn more about ${product.title}. Add a verified purchase or contact link before publishing.`
+        }
+      : {
+        productTitle: product.title,
+        subtitle: product.subtitle,
+        format: formatDef.label,
+        targetAudience: product.targetAudience,
+        promisedOutcome: product.promisedOutcome,
+        tableOfContents,
+        wordCount: String(product.totalWordCount),
+        qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
+        pinnedVersionId: pinnedVersion.id
+      };
+  await saveDraftOnce(assetRef, {
     id: assetRef.id,
     userId: ownerId,
     appId: targetApp,
-    toolId: "productworks_handoff",
+    // OfferWorks consumes its native editor schema so the receiver opens with
+    // usable fields instead of an unrelated generic ProductWorks payload.
+    toolId: isOfferWorks ? "core_offer_builder" : isFunnelWorks ? "landing_page_copy" : "productworks_handoff",
     title: `${product.title} (${formatDef.label})`,
     projectId: product.projectId,
+    sourceProjectId: productProject.id,
+    businessId: productProject.businessId || "default",
     sourceProductId: product.id,
     sourceVersionId: pinnedVersion.id,
+    inputs: receiverInputs,
     status: "draft",
     provenance: "user_provided_fact",
     isolatedExperiment: false,
     version: pinnedVersion.versionNumber,
-    sections: {
-      productTitle: product.title,
-      subtitle: product.subtitle,
-      format: formatDef.label,
-      targetAudience: product.targetAudience,
-      promisedOutcome: product.promisedOutcome,
-      tableOfContents: completedSections.map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`).join("\n"),
-      wordCount: String(product.totalWordCount),
-      qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
-      pinnedVersionId: pinnedVersion.id
-    },
+    versions: [{
+      version: pinnedVersion.versionNumber,
+      savedAt: now,
+      sections: receiverSections,
+      inputs: receiverInputs
+    }],
+    sections: receiverSections,
     createdAt: now,
     updatedAt: now
   });
@@ -5002,4 +5117,81 @@ export async function handoffProductToEcosystem(
     versionId: pinnedVersion.id,
     summary: `Transferred saved product blueprint (v${pinnedVersion.versionNumber}) as a draft asset to ${targetApp}.`
   };
+}
+
+export interface ProductCampaignDraftInput {
+  requestId: string;
+  objective: string;
+  requestedCount: number;
+  posts: Array<{ title?: string; hook?: string; singlePost?: string; threadParts?: string[]; category?: string }>;
+}
+
+/** Persist generated campaign drafts atomically in the native ThreadsWorks library. */
+export async function createProductCampaignDrafts(
+  db: Firestore,
+  ownerId: string,
+  productId: string,
+  rawInput: ProductCampaignDraftInput
+): Promise<{ campaign: Record<string, any>; posts: Array<Record<string, any>>; reused: boolean; intelligenceSynced: boolean }> {
+  const requestId = typeof rawInput.requestId === "string" ? rawInput.requestId.trim().slice(0, 120) : "";
+  const objective = typeof rawInput.objective === "string" ? rawInput.objective.trim().slice(0, 280) : "";
+  const requestedCount = Number(rawInput.requestedCount);
+  if (!requestId || !objective || !Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 7 || !Array.isArray(rawInput.posts) || rawInput.posts.length !== requestedCount) {
+    throw new ProductWorksValidationError("A campaign needs a request key, objective, and the complete selected set of 1, 4, or 7 posts.");
+  }
+  if (![1, 4, 7].includes(requestedCount)) throw new ProductWorksValidationError("Choose 1, 4, or 7 campaign posts.");
+
+  const product = await getProduct(db, ownerId, productId);
+  const project = await getProject(db, ownerId, product.projectId);
+  const businessId = project.businessId || "default";
+  const completedSections = product.sections.filter((section) => section.status === "completed" && section.blocks.length > 0);
+  if (completedSections.length === 0) throw new ProductWorksConflictError("Finish and save at least one product section before creating a campaign.");
+  const version = await ensureImmutableVersionForProduct(db, product, `Campaign source v${product.currentVersion}`, "product_content_campaign");
+  const posts = rawInput.posts.map((post, index) => {
+    const text = String(post?.singlePost || post?.threadParts?.[0] || "").trim();
+    if (!text || text.length > 500) throw new ProductWorksValidationError(`Campaign post ${index + 1} must contain 1–500 characters.`);
+    const hook = String(post?.hook || text.split(/\n|[.!?]/, 1)[0] || "").trim().slice(0, 260);
+    return { title: String(post?.title || `${product.title} — Campaign ${index + 1}`).trim().slice(0, 140), hook, singlePost: text, category: ["attention", "trust", "sales"].includes(String(post?.category)) ? String(post.category) : "trust" };
+  });
+  const campaignId = `pwc_${createHash("sha256").update([ownerId, businessId, product.id, version.id, requestId].join("\u0000")).digest("hex").slice(0, 36)}`;
+  const campaignRef = db.collection(PRODUCTWORKS_COLLECTIONS.CAMPAIGNS).doc(campaignId);
+  const now = new Date().toISOString();
+  const postRefs = posts.map((_, index) => db.collection("posts").doc(`pwcpost_${createHash("sha256").update(`${campaignId}\u0000${index}`).digest("hex").slice(0, 32)}`));
+  const campaign = {
+    id: campaignId, ownerId, businessId: businessId, projectId: project.id, productId: product.id,
+    productVersionId: version.id, sourceAppId: "productworks", targetAppId: "threadsworks", objective,
+    cadence: "daily", status: "drafts_created", postIds: postRefs.map((ref) => ref.id), requestedCount,
+    createdAt: now, updatedAt: now
+  };
+  let reused = false;
+  await db.runTransaction(async (tx: any) => {
+    const existing = await tx.get(campaignRef);
+    if (existing.exists) {
+      const stored = existing.data() || {};
+      if (stored.ownerId !== ownerId || stored.businessId !== businessId || stored.productId !== product.id || stored.productVersionId !== version.id) throw new ProductWorksAccessError();
+      if (stored.objective !== objective || stored.requestedCount !== requestedCount) throw new ProductWorksConflictError("This campaign request key belongs to a different objective or post count. Start a new campaign.");
+      reused = true;
+      return;
+    }
+    const existingPosts = await Promise.all(postRefs.map((ref) => tx.get(ref)));
+    if (existingPosts.some((snap: any) => snap.exists)) throw new ProductWorksConflictError("A campaign draft already uses this idempotency key but has no matching campaign receipt.");
+    tx.set(campaignRef, campaign);
+    postRefs.forEach((ref, index) => tx.set(ref, {
+      id: ref.id, userId: ownerId, businessId: businessId, projectId: project.id,
+      title: posts[index].title, hook: posts[index].hook, singlePost: posts[index].singlePost,
+      threadParts: [posts[index].singlePost], topic: product.title, pillarTitle: "ProductWorks Campaign",
+      category: posts[index].category, stage: "Draft", status: "draft", isPublished: false,
+      scheduledFor: null, format: "single", sourceProductId: product.id, sourceVersionId: version.id,
+      sourceCampaignId: campaignId, notes: `Editable draft from ProductWorks campaign (product version ${version.versionNumber}). Review before scheduling or publishing.`,
+      createdAt: now, updatedAt: now, isFavorite: false
+    }));
+  });
+
+  if (!reused) recordProductWorksEvent(db, ownerId, "product_content_campaign_created", { campaignId, productId: product.id, productVersionId: version.id, postCount: requestedCount }).catch(() => {});
+  const postSnapshots = await Promise.all(postRefs.map((ref) => ref.get()));
+  const savedPosts = postSnapshots.map((snap: any) => snap.data()).filter(Boolean);
+  if (savedPosts.length !== requestedCount) throw new ProductWorksConflictError("Campaign drafts were not fully saved. Retry safely to reconcile the saved campaign.");
+  const syncResults = await Promise.all(savedPosts.map((post: any) => syncHistoricalPostFromCanonicalStore(db, ownerId, post.id)));
+  const storedCampaign = await campaignRef.get();
+  return { campaign: storedCampaign.data() || campaign, posts: savedPosts, reused, intelligenceSynced: syncResults.every((result) => result.indexed) };
 }
