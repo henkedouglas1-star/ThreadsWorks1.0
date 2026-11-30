@@ -1320,6 +1320,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const [scheduleModalPost, setScheduleModalPost] = useState<GeneratedPost | null>(null);
   const [fillAfterGeneration,setFillAfterGeneration] = useState(false);
   const [gapGenerationNotice,setGapGenerationNotice] = useState("");
+  const [gapPreview,setGapPreview] = useState<{owner:string;day:string;count:string;times:string[]}|null>(null);
+  const [gapPreviewBusy,setGapPreviewBusy] = useState(false);
   const [isAddAllModalOpen, setIsAddAllModalOpen] = useState(false);
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
 
@@ -1749,6 +1751,13 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     }
     isGeneratingRef.current = true;
     const fillRequested = fillAfterGeneration;
+    const approvedPreview = gapPreview;
+    if (fillRequested && (!approvedPreview || approvedPreview.owner !== auth.currentUser?.uid || approvedPreview.day !== formatLocalDateKey(new Date()) || approvedPreview.count !== normalizedPostsToCreate)) {
+      isGeneratingRef.current = false;
+      setGapGenerationNotice("Preview today’s slots before generating.");
+      return;
+    }
+    setGapPreview(null);
     const fillOwner = auth.currentUser?.uid;
     const fillDay = new Date();
     setGapGenerationNotice("");
@@ -2127,6 +2136,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           const snapshot = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",fillOwner),where("status","==","Scheduled")));
           const times = snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
           const plan = planDailyGapAssignments(fillDay,ids,times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
+          if (plan.slots.some((slot,index)=>slot.scheduledFor!==approvedPreview?.times[index])) throw new Error("Calendar gaps changed. Generated posts were saved as drafts; review Calendar before scheduling.");
           if (plan.slots.length) {
             const slots=plan.slots.map(slot=>({...revisions.find(r=>r.id===slot.id)!,scheduledFor:slot.scheduledFor}));
             const token=await auth.currentUser?.getIdToken();
@@ -3038,9 +3048,26 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
 
         <label className="flex items-center gap-2 text-xs text-text-secondary">
-          <input type="checkbox" checked={fillAfterGeneration} disabled={isGeneratingRef.current} onChange={e=>setFillAfterGeneration(e.target.checked)}/>
+          <input type="checkbox" checked={fillAfterGeneration} disabled={isGeneratingRef.current} onChange={e=>{setFillAfterGeneration(e.target.checked);setGapPreview(null);}}/>
           Fill today's available Calendar gaps after generation (overflow saved as drafts)
         </label>
+        {fillAfterGeneration && <div className="space-y-2 text-xs">
+          <button type="button" disabled={gapPreviewBusy || isGeneratingRef.current} onClick={async()=>{
+            setGapPreviewBusy(true);setGapPreview(null);setGapGenerationNotice("");
+            try {
+              const owner=auth.currentUser?.uid;
+              if(!owner) throw new Error("Sign in first.");
+              const day=new Date();
+              const count=normalizedPostsToCreate;
+              const snapshot=await getDocsFromServer(query(collection(db,"posts"),where("userId","==",owner),where("status","==","Scheduled")));
+              if(auth.currentUser?.uid!==owner) throw new Error("Account changed.");
+              const times=snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
+              const plan=planDailyGapAssignments(day,Array.from({length:Number(count)},(_,i)=>String(i)),times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
+              setGapPreview({owner,day:formatLocalDateKey(day),count,times:plan.slots.map(s=>s.scheduledFor)});
+            }catch(e){setGapGenerationNotice(e instanceof Error?e.message:"Preview failed.");}finally{setGapPreviewBusy(false);}
+          }} className="rounded-lg border border-border-primary px-3 py-2">{gapPreviewBusy?"Checking…":"Preview available slots"}</button>
+          {gapPreview && gapPreview.count===normalizedPostsToCreate && <p>{gapPreview.times.map(t=>new Date(t).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})).join(", ") || "No open slots"} · {Number(gapPreview.count)-gapPreview.times.length} overflow drafts</p>}
+        </div>}
         {gapGenerationNotice && <p role="status" className="text-xs text-text-secondary">{gapGenerationNotice}</p>}
         {/* Free Plan Allowance & Upgrade Display inside Card */}
         {!isPro && !dailyLimitReached && !isLimitReached && (
