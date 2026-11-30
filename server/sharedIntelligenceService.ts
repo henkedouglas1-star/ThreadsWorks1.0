@@ -13,6 +13,7 @@ import type {
 } from "../src/types/sharedIntelligence";
 import { loadBusinessProfile } from "./businessProfileService";
 import { loadApprovedDiscoveryContextSummary } from "./businessDiscoveryService";
+import { getHistoricalContentBackfillStatus } from "./historicalContentBackfillService";
 
 /**
  * Shared Intelligence Infrastructure (Commercial Foundation 1)
@@ -128,6 +129,7 @@ export interface SharedIntelligenceResponse {
     provenance: "user_provided_fact";
     items: Array<{
       id: string;
+      projectId?: string;
       title: string;
       subtitle?: string;
       audience?: string;
@@ -136,11 +138,24 @@ export interface SharedIntelligenceResponse {
       version?: number;
     }>;
   };
+  approvedProductKnowledge?: {
+    provenance: "user_provided_fact";
+    items: Array<{
+      id: string;
+      sourceProjectId: string;
+      sourceUnitId: string;
+      content: string;
+      type: string;
+      updatedAt?: string;
+    }>;
+  };
   contentContext?: {
     provenance: "verified_platform_data";
     recentTopics: string[];
     totalSavedPosts: number;
     hasContentHistory: boolean;
+    historySource?: "complete_historical_index" | "current_library_sample";
+    examples?: Array<{ sourcePostId: string; topic: string; textSnippet: string; publishedAt: string; isFavorite: boolean; metrics?: Record<string, number> }>;
   };
   performanceSignals?: {
     provenance: "verified_platform_data";
@@ -149,6 +164,8 @@ export interface SharedIntelligenceResponse {
     medianViews: number | null;
     avgEngagementRate: number | null;
     topPerformingTopics: string[];
+    staleMetricsCount?: number;
+    historySource?: "complete_historical_index" | "current_analytics_sample";
   };
   savedContributions: ProvenanceTaggedFact[];
   discoveryIntelligence?: {
@@ -302,6 +319,28 @@ function getDb(dbOverride?: Firestore): Firestore {
   return dbOverride || getFirestore();
 }
 
+/** Resolves the business scope for a selected canonical ProductWorks product. */
+export async function resolveProductBusinessId(
+  db: Firestore,
+  userId: string,
+  productId: string
+): Promise<string> {
+  const productSnap = await db.collection("productworks_products").doc(productId).get();
+  if (!productSnap.exists) return DEFAULT_BUSINESS_ID; // Legacy ProductWorks/FunnelWorks records remain default-business only.
+  const product = productSnap.data() || {};
+  if (product.ownerId !== userId || typeof product.projectId !== "string" || !product.projectId) {
+    throw new ProjectOwnershipError("Access denied: selected ProductWorks asset is not available to this account.");
+  }
+  const projectSnap = await db.collection("productworks_projects").doc(product.projectId).get();
+  const project = projectSnap.exists ? projectSnap.data() : undefined;
+  if (!project || project.ownerId !== userId) {
+    throw new ProjectOwnershipError("Access denied: selected ProductWorks project is not available to this account.");
+  }
+  return typeof project.businessId === "string" && project.businessId.trim()
+    ? project.businessId.trim()
+    : DEFAULT_BUSINESS_ID;
+}
+
 function computeMedian(numbers: number[]): number | null {
   if (numbers.length === 0) return null;
   const sorted = [...numbers].sort((a, b) => a - b);
@@ -310,6 +349,125 @@ function computeMedian(numbers: number[]): number | null {
     return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
   }
   return Math.round(sorted[mid]);
+}
+
+function sanitizeHistoricalSnippet(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email]")
+    .replace(/https?:\/\/\S+/gi, "[link]")
+    .replace(/\+?\d[\d\s().-]{7,}\d/g, "[phone]")
+    .trim()
+    .slice(0, 280);
+}
+
+interface HistoricalIndexSummary {
+  totalPosts: number;
+  recentTopics: string[];
+  examples: Array<{ sourcePostId: string; topic: string; textSnippet: string; publishedAt: string; isFavorite: boolean; metrics?: Record<string, number> }>;
+  hasRealMetrics: boolean;
+  analyzedPostsCount: number;
+  medianViews: number | null;
+  avgEngagementRate: number | null;
+  topPerformingTopics: string[];
+  staleMetricsCount: number;
+}
+
+async function loadCompletedHistoricalIndex(
+  db: Firestore,
+  userId: string,
+  businessId: string
+): Promise<HistoricalIndexSummary | null> {
+  const status = await getHistoricalContentBackfillStatus(db, userId, businessId);
+  if (status.status !== "complete" || status.schemaVersion !== 2) return null;
+
+  const postsByCanonicalId = new Map<string, { sourceId: string; topic: string; publishedAt: string; status: string; textSnippet: string; isFavorite: boolean }>();
+  const metricsByPost = new Map<string, Record<string, any>>();
+  let cursor: string | null = null;
+  while (true) {
+    let query: any = db.collection("shared_intelligence_historical_content")
+      .where("ownerId", "==", userId)
+      .orderBy("__name__");
+    if (cursor) query = query.startAfter(cursor);
+    const snapshot = await query.limit(100).get();
+    if (snapshot.empty) break;
+    for (const doc of snapshot.docs) {
+      const record = doc.data() || {};
+      if (record.schemaVersion !== 2 || record.businessId !== businessId) continue;
+      if (record.sourceCollection === "posts") {
+        const sourceId = String(record.sourceId || "");
+        const ids = Array.isArray(record.platformIds) ? record.platformIds.filter((id: unknown): id is string => typeof id === "string") : [];
+        const canonicalId = ids.find((id: string) => id !== sourceId) || sourceId;
+        const post = {
+          sourceId,
+          topic: typeof record.topic === "string" ? record.topic.trim() : "",
+          publishedAt: String(record.publishedAt || record.createdAt || ""),
+          status: String(record.status || ""),
+          textSnippet: sanitizeHistoricalSnippet(record.textSummary),
+          isFavorite: record.isFavorite === true
+        };
+        const existing = postsByCanonicalId.get(canonicalId);
+        if (!existing || post.publishedAt > existing.publishedAt) postsByCanonicalId.set(canonicalId, post);
+      } else if (record.sourceCollection === "analytics_posts" && record.status === "published" && record.metricsAvailable === true && typeof record.linkedPostId === "string") {
+        const prior = metricsByPost.get(record.linkedPostId);
+        const observedAt = String(record.observedAt || "");
+        if (!prior || observedAt > String(prior.observedAt || "")) metricsByPost.set(record.linkedPostId, record);
+      }
+    }
+    cursor = snapshot.docs[snapshot.docs.length - 1]?.id || null;
+    if (snapshot.size < 100) break;
+  }
+
+  const posts = Array.from(postsByCanonicalId.values());
+  const examples = posts.filter((post) => post.status === "published" && post.textSnippet)
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 8)
+    .map((post) => {
+      const analytics = metricsByPost.get(post.sourceId);
+      const availability = analytics?.metricFieldAvailability || {};
+      const sourceMetrics = analytics?.metrics || {};
+      const metrics: Record<string, number> = {};
+      for (const key of ["views", "likes", "replies", "reposts", "quotes"]) {
+        if (availability[key] === true && typeof sourceMetrics[key] === "number" && Number.isFinite(sourceMetrics[key]) && sourceMetrics[key] >= 0) metrics[key] = sourceMetrics[key];
+      }
+      return { sourcePostId: post.sourceId, topic: post.topic, textSnippet: post.textSnippet, publishedAt: post.publishedAt, isFavorite: post.isFavorite, ...(Object.keys(metrics).length ? { metrics } : {}) };
+    });
+  const topics = new Set<string>();
+  for (const post of [...posts].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))) {
+    if (post.topic) topics.add(post.topic);
+    if (topics.size >= 8) break;
+  }
+  const topicsByPost = new Map(posts.map((post) => [post.sourceId, post.topic]));
+  const views: number[] = [];
+  const engagementRates: number[] = [];
+  const topicScores = new Map<string, number>();
+  let staleMetricsCount = 0;
+  for (const item of metricsByPost.values()) {
+    if (item.metricFreshness === "stale") staleMetricsCount++;
+    const metrics = item.metrics || {};
+    const available = item.metricFieldAvailability || {};
+    const hasViews = available.views === true && typeof metrics.views === "number";
+    const allInteractions = ["likes", "replies", "reposts", "quotes"].every((key) => available[key] === true && typeof metrics[key] === "number");
+    const viewsValue = hasViews ? metrics.views : null;
+    const interactions = allInteractions ? metrics.likes + metrics.replies + metrics.reposts + metrics.quotes : null;
+    if (viewsValue !== null) views.push(viewsValue);
+    if (viewsValue !== null && viewsValue > 0 && interactions !== null) {
+      engagementRates.push((interactions / viewsValue) * 100);
+      const topic = topicsByPost.get(String(item.linkedPostId)) || "";
+      if (topic) topicScores.set(topic, (topicScores.get(topic) || 0) + interactions + viewsValue * 0.01);
+    }
+  }
+  const topPerformingTopics = Array.from(topicScores.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([topic]) => topic);
+  return {
+    totalPosts: posts.length,
+    recentTopics: Array.from(topics),
+    examples,
+    hasRealMetrics: metricsByPost.size > 0,
+    analyzedPostsCount: metricsByPost.size,
+    medianViews: computeMedian(views),
+    avgEngagementRate: engagementRates.length ? Number((engagementRates.reduce((sum, rate) => sum + rate, 0) / engagementRates.length).toFixed(2)) : null,
+    topPerformingTopics,
+    staleMetricsCount
+  };
 }
 
 /**
@@ -329,6 +487,10 @@ export async function retrieveSharedIntelligenceContext(
   const businessId = request.businessId || DEFAULT_BUSINESS_ID;
   const budgetChars = Math.max(1500, Math.min(request.maxContextChars || DEFAULT_MAX_CONTEXT_CHARS, 24000));
   const targetDomains = normalizeRequestedDomains(appId || "threadsworks", domains);
+  const selectedProject = projectId ? await db.collection("projects").doc(projectId).get() : undefined;
+  if (selectedProject && (!selectedProject.exists || selectedProject.data()?.userId !== userId || (selectedProject.data()?.businessId || DEFAULT_BUSINESS_ID) !== businessId)) {
+    throw new ProjectOwnershipError();
+  }
 
   const response: SharedIntelligenceResponse = {
     savedContributions: [],
@@ -348,6 +510,12 @@ export async function retrieveSharedIntelligenceContext(
       actualChars: 0,
       budgetTruncated: false
     }
+  };
+
+  let historicalIndex: HistoricalIndexSummary | null | undefined;
+  const getHistoricalIndex = async () => {
+    if (historicalIndex === undefined) historicalIndex = await loadCompletedHistoricalIndex(db, userId, businessId);
+    return historicalIndex;
   };
 
   let loadedBusinessProfile: BusinessProfileRecord | null = null;
@@ -501,8 +669,8 @@ export async function retrieveSharedIntelligenceContext(
   }
 
   // 2. Active Project Context — STRICT OWNERSHIP CHECK (403 on cross-user access)
-  if (targetDomains.includes("projects") && projectId) {
-    const projectSnap = await db.collection("projects").doc(projectId).get();
+  if (targetDomains.includes("projects") && selectedProject) {
+    const projectSnap = selectedProject;
     if (projectSnap.exists) {
       const proj = projectSnap.data() || {};
       if (proj.userId !== userId) {
@@ -522,34 +690,94 @@ export async function retrieveSharedIntelligenceContext(
     }
   }
 
-  // 3. Saved ProductWorks Products
+  // 3. Saved ProductWorks Products and explicitly approved reusable knowledge.
+  // Product documents are canonical in productworks_products; their business scope
+  // is resolved through the owner-checked ProductWorks project record.
   if (targetDomains.includes("products")) {
     try {
-      const prodSnap = await db
-        .collection("funnelworks_projects")
-        .doc(userId)
-        .collection("projects")
-        .limit(8)
-        .get();
+      const [productSnap, knowledgeSnap] = await Promise.all([
+        db.collection("productworks_products").where("ownerId", "==", userId).limit(50).get(),
+        db.collection("productworks_knowledge").where("ownerId", "==", userId).limit(100).get()
+      ]);
 
-      const items = prodSnap.docs.map((doc) => {
-        const d = doc.data() || {};
-        return {
-          id: doc.id,
-          title: String(d.playbook?.title || d.title || "Untitled Product"),
-          subtitle: d.playbook?.subtitle ? String(d.playbook.subtitle) : undefined,
-          audience: d.audience ? String(d.audience) : undefined,
-          outcome: d.outcome ? String(d.outcome) : undefined,
-          price: d.price ? String(d.price) : undefined,
-          version: typeof d.version === "number" ? d.version : 1
-        };
-      });
+      const projectIds = Array.from(new Set(productSnap.docs
+        .map((doc) => String(doc.data()?.projectId || ""))
+        .filter(Boolean)));
+      const projectEntries = await Promise.all(projectIds.map(async (id) => {
+        const snap = await db.collection("productworks_projects").doc(id).get();
+        const project = snap.exists ? snap.data() : undefined;
+        if (!project || project.ownerId !== userId || project.businessId !== businessId || project.status === "archived") return null;
+        return [id, project] as const;
+      }));
+      const projects = new Map(projectEntries.filter((entry): entry is NonNullable<typeof entry> => entry !== null));
+
+      const currentProducts = productSnap.docs
+        .filter((doc) => {
+          const d = doc.data() || {};
+          return d.ownerId === userId && projects.has(String(d.projectId || ""));
+        })
+        .map((doc) => {
+          const d = doc.data() || {};
+          return {
+            id: doc.id,
+            projectId: String(d.projectId),
+            title: String(d.blueprint?.title || d.title || "Untitled Product"),
+            subtitle: d.blueprint?.subtitle ? String(d.blueprint.subtitle) : undefined,
+            audience: d.targetAudience ? String(d.targetAudience) : undefined,
+            outcome: d.promisedOutcome ? String(d.promisedOutcome) : undefined,
+            version: typeof d.currentVersion === "number" ? d.currentVersion : undefined,
+            updatedAt: String(d.updatedAt || "")
+          };
+        })
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 8);
+      const items: NonNullable<SharedIntelligenceResponse["savedProducts"]>["items"] = currentProducts.map(
+        ({ updatedAt: _updatedAt, ...item }) => item
+      );
+
+      // Read legacy FunnelWorks product projects only for the default business.
+      // Their nested user path supplies owner scope; no legacy record is promoted
+      // into another business where its ownership cannot be resolved.
+      if (businessId === DEFAULT_BUSINESS_ID) {
+        const legacySnap = await db.collection("funnelworks_projects").doc(userId).collection("projects").limit(50).get();
+        const seen = new Set(items.map((item) => item.id));
+        for (const doc of legacySnap.docs) {
+          if (items.length >= 8 || seen.has(doc.id)) continue;
+          const d = doc.data() || {};
+          items.push({
+            id: doc.id,
+            title: String(d.playbook?.title || d.title || "Untitled Product"),
+            subtitle: d.playbook?.subtitle ? String(d.playbook.subtitle) : undefined,
+            audience: d.audience ? String(d.audience) : undefined,
+            outcome: d.outcome ? String(d.outcome) : undefined,
+            price: d.price ? String(d.price) : undefined,
+            version: typeof d.version === "number" ? d.version : 1
+          });
+          seen.add(doc.id);
+        }
+      }
+
+      const approvedKnowledge = knowledgeSnap.docs
+        .map((doc) => ({ id: doc.id, ...(doc.data() || {}) } as Record<string, any> & { id: string }))
+        .filter((item) => item.ownerId === userId && item.businessId === businessId && item.approvalStatus === "approved")
+        .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+        .slice(0, 8)
+        .map((item) => ({
+          id: item.id,
+          sourceProjectId: String(item.sourceProjectId || ""),
+          sourceUnitId: String(item.sourceUnitId || ""),
+          content: String(item.content || "").slice(0, 1200),
+          type: String(item.type || "fact"),
+          updatedAt: item.updatedAt ? String(item.updatedAt) : undefined
+        }))
+        .filter((item) => item.content && item.sourceProjectId && item.sourceUnitId);
 
       response.savedProducts = {
         provenance: "user_provided_fact",
         items
       };
-      response.provenanceSummary.userProvidedFactCount += items.length;
+      response.approvedProductKnowledge = { provenance: "user_provided_fact", items: approvedKnowledge };
+      response.provenanceSummary.userProvidedFactCount += items.length + approvedKnowledge.length;
       response.metadata.domainsLoaded.push("products");
     } catch (err) {
       console.warn("[SHARED_INTELLIGENCE] Failed reading ProductWorks products:", err);
@@ -559,26 +787,34 @@ export async function retrieveSharedIntelligenceContext(
   // 4. Content Context (Real posts in Firestore)
   if (targetDomains.includes("content")) {
     try {
-      const postsSnap = await db
-        .collection("posts")
-        .where("userId", "==", userId)
-        .limit(15)
-        .get();
-
-      const topics = new Set<string>();
-      postsSnap.docs.forEach((doc) => {
-        const d = doc.data() || {};
-        if (typeof d.topic === "string" && d.topic.trim()) topics.add(d.topic.trim());
-        if (typeof d.pillarTitle === "string" && d.pillarTitle.trim()) topics.add(d.pillarTitle.trim());
-      });
-
-      response.contentContext = {
-        provenance: "verified_platform_data",
-        recentTopics: Array.from(topics).slice(0, 8),
-        totalSavedPosts: postsSnap.size,
-        hasContentHistory: postsSnap.size > 0
-      };
-      if (postsSnap.size > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
+      const history = await getHistoricalIndex();
+      if (history) {
+        response.contentContext = {
+          provenance: "verified_platform_data",
+          recentTopics: history.recentTopics,
+          totalSavedPosts: history.totalPosts,
+          hasContentHistory: history.totalPosts > 0,
+          historySource: "complete_historical_index",
+          examples: history.examples
+        };
+        if (history.totalPosts > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
+      } else {
+        const postsSnap = await db.collection("posts").where("userId", "==", userId).limit(15).get();
+        const topics = new Set<string>();
+        postsSnap.docs.forEach((doc) => {
+          const d = doc.data() || {};
+          if (typeof d.topic === "string" && d.topic.trim()) topics.add(d.topic.trim());
+          if (typeof d.pillarTitle === "string" && d.pillarTitle.trim()) topics.add(d.pillarTitle.trim());
+        });
+        response.contentContext = {
+          provenance: "verified_platform_data",
+          recentTopics: Array.from(topics).slice(0, 8),
+          totalSavedPosts: postsSnap.size,
+          hasContentHistory: postsSnap.size > 0,
+          historySource: "current_library_sample"
+        };
+        if (postsSnap.size > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
+      }
       response.metadata.domainsLoaded.push("content");
     } catch (err) {
       console.warn("[SHARED_INTELLIGENCE] Failed reading posts:", err);
@@ -588,6 +824,21 @@ export async function retrieveSharedIntelligenceContext(
   // 5. Real Performance Signals (STRICTLY from analytics_posts; NEVER fabricated 50 / 3.5!)
   if (targetDomains.includes("performance")) {
     try {
+      const history = await getHistoricalIndex();
+      if (history) {
+        response.performanceSignals = {
+          provenance: "verified_platform_data",
+          hasRealMetrics: history.hasRealMetrics,
+          analyzedPostsCount: history.analyzedPostsCount,
+          medianViews: history.medianViews,
+          avgEngagementRate: history.avgEngagementRate,
+          topPerformingTopics: history.topPerformingTopics,
+          staleMetricsCount: history.staleMetricsCount,
+          historySource: "complete_historical_index"
+        };
+        if (history.hasRealMetrics) response.provenanceSummary.verifiedPlatformDataCount += 1;
+        response.metadata.domainsLoaded.push("performance");
+      } else {
       const analyticsSnap = await db
         .collection("analytics_posts")
         .where("userId", "==", userId)
@@ -597,29 +848,28 @@ export async function retrieveSharedIntelligenceContext(
       const viewsList: number[] = [];
       const engagementRates: number[] = [];
       const rankedTopics: Array<{ text: string; score: number }> = [];
+      let analyzedPostsCount = 0;
 
       analyticsSnap.docs.forEach((doc) => {
         const d = doc.data() || {};
         const metrics = (d.metrics as Record<string, any>) || {};
-        const views = typeof metrics.views === "number" && metrics.views >= 0 ? metrics.views : null;
-        const likes = typeof metrics.likes === "number" ? metrics.likes : 0;
-        const replies = typeof metrics.replies === "number" ? metrics.replies : 0;
-        const reposts = typeof metrics.reposts === "number" ? metrics.reposts : 0;
-        const quotes = typeof metrics.quotes === "number" ? metrics.quotes : 0;
-        const interactions = likes + replies + reposts + quotes;
+        const available = (d.metricFieldAvailability as Record<string, boolean>) || {};
+        const views = available.views === true && typeof metrics.views === "number" && metrics.views >= 0 ? metrics.views : null;
+        const hasInteractions = ["likes", "replies", "reposts", "quotes"].every((key) => available[key] === true && typeof metrics[key] === "number");
+        const interactions = hasInteractions ? metrics.likes + metrics.replies + metrics.reposts + metrics.quotes : null;
+        if (views !== null || interactions !== null) analyzedPostsCount++;
 
         if (views !== null) {
           viewsList.push(views);
-          if (views > 0) {
-            engagementRates.push((interactions / views) * 100);
-          }
+          if (views > 0 && interactions !== null) engagementRates.push((interactions / views) * 100);
         }
         if (typeof d.text === "string" && d.text.trim()) {
-          rankedTopics.push({ text: d.text.trim().slice(0, 90), score: interactions + (views || 0) * 0.01 });
+          const score = (interactions ?? 0) + (views ?? 0) * 0.01;
+          if (views !== null || interactions !== null) rankedTopics.push({ text: d.text.trim().slice(0, 90), score });
         }
       });
 
-      const hasRealMetrics = analyticsSnap.size > 0;
+      const hasRealMetrics = analyzedPostsCount > 0;
       const medianViews = hasRealMetrics ? computeMedian(viewsList) : null;
       const avgEngagementRate =
         hasRealMetrics && engagementRates.length > 0
@@ -631,13 +881,15 @@ export async function retrieveSharedIntelligenceContext(
       response.performanceSignals = {
         provenance: "verified_platform_data",
         hasRealMetrics,
-        analyzedPostsCount: analyticsSnap.size,
+        analyzedPostsCount,
         medianViews,
         avgEngagementRate,
-        topPerformingTopics: rankedTopics.slice(0, 3).map((t) => t.text)
+        topPerformingTopics: rankedTopics.slice(0, 3).map((t) => t.text),
+        historySource: "current_analytics_sample"
       };
       if (hasRealMetrics) response.provenanceSummary.verifiedPlatformDataCount += 1;
       response.metadata.domainsLoaded.push("performance");
+      }
     } catch (err) {
       console.warn("[SHARED_INTELLIGENCE] Failed reading analytics_posts:", err);
     }
@@ -686,6 +938,34 @@ export async function retrieveSharedIntelligenceContext(
       else response.provenanceSummary.recommendationCount += 1;
     });
 
+    // Read current canonical app assets, not stale copies of their generated text.
+    // Page owner-scoped records before applying sharing and business filters.
+    // Bound each read, but do not let private records hide later approved assets.
+    let assetCursor: string | undefined;
+    for (;;) {
+      let assetQuery = db.collection("ecosystem_assets").where("userId", "==", userId).orderBy("__name__");
+      if (assetCursor) assetQuery = assetQuery.startAfter(assetCursor);
+      const assetSnap = await assetQuery.limit(50).get();
+      for (const doc of assetSnap.docs) {
+        const asset = doc.data();
+        if (asset.userId !== userId || asset.appId === "projectz" || asset.isolatedExperiment === true) continue;
+        if (asset.projectId && asset.projectId !== projectId) continue;
+        if ((asset.businessId || DEFAULT_BUSINESS_ID) !== businessId) continue;
+        if (asset.contributeToIntelligence !== true) continue;
+        contributions.push({
+          id: doc.id, category: "business", factType: String(asset.toolId || "asset"),
+          sourceAppId: String(asset.appId || "workspace"),
+          provenance: asset.provenance === "user_provided_fact" ? "user_provided_fact" : "recommendation",
+          confidence: "medium",
+          data: { title: String(asset.title || ""), sections: asset.sections, version: asset.version },
+          updatedAt: String(asset.updatedAt || "")
+        });
+        if (asset.provenance === "user_provided_fact") response.provenanceSummary.userProvidedFactCount += 1;
+        else response.provenanceSummary.recommendationCount += 1;
+      }
+      if (assetSnap.docs.length < 50) break;
+      assetCursor = assetSnap.docs[assetSnap.docs.length - 1].id;
+    }
     response.savedContributions = contributions;
   } catch (err) {
     console.warn("[SHARED_INTELLIGENCE] Failed reading intelligence_contributions:", err);
@@ -709,6 +989,11 @@ export async function retrieveSharedIntelligenceContext(
     if (response.savedProducts && measure() > budgetChars) {
       while (response.savedProducts.items.length > 2 && measure() > budgetChars) {
         response.savedProducts.items.pop();
+      }
+    }
+    if (response.approvedProductKnowledge && measure() > budgetChars) {
+      while (response.approvedProductKnowledge.items.length > 2 && measure() > budgetChars) {
+        response.approvedProductKnowledge.items.pop();
       }
     }
     if (response.businessContext && measure() > budgetChars) {
@@ -750,7 +1035,7 @@ export async function contributeSharedIntelligence(
   // Enforce project ownership if projectId is supplied
   if (contribution.projectId) {
     const projectSnap = await db.collection("projects").doc(contribution.projectId).get();
-    if (projectSnap.exists && projectSnap.data()?.userId !== contribution.userId) {
+    if (!projectSnap.exists || projectSnap.data()?.userId !== contribution.userId) {
       throw new ProjectOwnershipError();
     }
   }
@@ -759,7 +1044,7 @@ export async function contributeSharedIntelligence(
     contribution.userId,
     contribution.category,
     contribution.factType,
-    contribution.data
+    { data: contribution.data, sourceAppId: contribution.sourceAppId || "workspace", projectId: contribution.projectId || null, provenance: contribution.provenance || (contribution.sourceAppId === "projectz" ? "ai_hypothesis" : "user_provided_fact") }
   );
 
   // Check for existing identical contribution for this user (deduplication)
