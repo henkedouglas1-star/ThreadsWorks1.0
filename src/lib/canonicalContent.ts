@@ -11,6 +11,7 @@ import {
   updateDoc,
   deleteDoc,
   Timestamp,
+  runTransaction,
 } from "firebase/firestore";
 import { UserProfile } from "../types";
 
@@ -475,7 +476,8 @@ export function invalidateCanonicalCache(userId?: string) {
  */
 export async function saveCanonicalRecord(
   payload: Partial<CanonicalContentRecord> & { singlePost?: string },
-  profile?: UserProfile | null
+  profile?: UserProfile | null,
+  options?: { createOnce?: boolean }
 ): Promise<CanonicalContentRecord> {
   const activeUid = auth.currentUser?.uid || profile?.uid || payload.userId || "anonymous";
   const now = new Date().toISOString();
@@ -558,6 +560,27 @@ export async function saveCanonicalRecord(
     },
     activeUid
   );
+
+  // Idempotent generation saves must never overwrite a previously committed record.
+  if (options?.createOnce) {
+    if (!auth.currentUser || auth.currentUser.uid !== activeUid || isLocalOnlyId(record.id) || !record.id.startsWith("gapdraft_")) throw new Error("Invalid retry-safe draft identity.");
+    const ref = doc(db, "posts", record.id);
+    const committed = await runTransaction(db, async tx => {
+      const existing = await tx.get(ref);
+      if (existing.exists()) {
+        const data = existing.data();
+        if (data.userId !== activeUid) throw new Error("Draft ownership mismatch.");
+        return normalizeCanonicalRecord({...data,id:ref.id},activeUid);
+      }
+      tx.set(ref,buildFirestorePayload(record));
+      return record;
+    });
+    if (auth.currentUser?.uid !== activeUid) throw new Error("Account changed.");
+    upsertLocalCanonicalRecord(activeUid,committed);
+    invalidateCanonicalCache(activeUid);
+    emitContentUpdatedEvent({userId:activeUid,recordId:committed.id,action:"save"});
+    return committed;
+  }
 
   // 1. Optimistically persist to localStorage
   upsertLocalCanonicalRecord(activeUid, record);
