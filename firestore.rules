@@ -8,9 +8,31 @@ service cloud.firestore {
       return request.auth != null && (request.auth.uid == targetUid || (isFounder(request.auth.uid) && isFounder(targetUid)));
     }
 
+    function hasSafeInitialBillingProfile() {
+      let data = request.resource.data;
+      return (!('subscriptionStatus' in data) || data.subscriptionStatus in ['free', 'inactive'])
+        && (!('subscriptionTier' in data) || data.subscriptionTier == 'free')
+        && (!('subscriptionActive' in data) || data.subscriptionActive == false)
+        && (!('activePlanIds' in data) || (data.activePlanIds is list && data.activePlanIds.size() == 0))
+        && (!('stripeCustomerId' in data) || data.stripeCustomerId == null)
+        && (!('stripeSubscriptionId' in data) || data.stripeSubscriptionId == null)
+        && (!('stripePriceId' in data) || data.stripePriceId == null)
+        && (!('cancelAtPeriodEnd' in data) || data.cancelAtPeriodEnd == false);
+    }
+
     // User profile documents - isolated by authenticated UID
     match /users/{userId} {
-      allow read, write: if canAccessUser(userId);
+      allow read: if canAccessUser(userId);
+      // Initial client-created profiles cannot grant or represent paid access.
+      allow create: if canAccessUser(userId) && hasSafeInitialBillingProfile();
+      // Billing state is written by the trusted webhook/Admin SDK only.
+      allow update: if canAccessUser(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'subscriptionStatus', 'subscriptionTier', 'subscriptionActive', 'activePlanIds',
+          'stripeCustomerId', 'stripeSubscriptionId', 'stripePriceId', 'billingInterval',
+          'currentPeriodEnd', 'cancelAtPeriodEnd', 'lastPaymentDate', 'nextBillingDate'
+        ]);
+      allow delete: if canAccessUser(userId);
       match /saved_tabs/{tabId} {
         allow read, write: if canAccessUser(userId);
       }
