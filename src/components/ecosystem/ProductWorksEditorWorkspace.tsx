@@ -2149,7 +2149,7 @@ function ProductCampaignCreator({
     if (!user) { setError("Sign in again before creating campaign drafts."); return; }
     if (!objective.trim()) { setError("Add a campaign objective first."); return; }
     setError(""); setResult(null); setBusy("generating");
-    const keyName = `productworks_campaign_request:${user.uid}:${product.id}:v${product.currentVersion}`;
+    const keyName = `productworks_campaign_request:${user.uid}:${product.id}:v${product.currentVersion}:${count}:${encodeURIComponent(objective.trim())}`;
     let requestId = "";
     try {
       requestId = window.sessionStorage.getItem(keyName) || createIdempotencyKey();
@@ -2239,11 +2239,11 @@ function ProductCampaignCreator({
       </div>
       <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300">
         Campaign objective
-        <textarea value={objective} onChange={(event) => setObjective(event.target.value)} maxLength={280} rows={2} className="mt-1 w-full rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-[#111115] p-2 text-xs font-normal text-slate-900 dark:text-white" />
+        <textarea value={objective} disabled={Boolean(busy)} onChange={(event) => setObjective(event.target.value)} maxLength={280} rows={2} className="mt-1 w-full rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-[#111115] p-2 text-xs font-normal text-slate-900 dark:text-white" />
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">Posts
-          <select value={count} onChange={(event) => setCount(Number(event.target.value) as 1 | 4 | 7)} className="ml-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-[#111115] px-2 py-2 text-xs text-slate-900 dark:text-white">
+          <select value={count} disabled={Boolean(busy)} onChange={(event) => setCount(Number(event.target.value) as 1 | 4 | 7)} className="ml-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-[#111115] px-2 py-2 text-xs text-slate-900 dark:text-white">
             <option value={1}>1</option><option value={4}>4</option><option value={7}>7</option>
           </select>
         </label>
