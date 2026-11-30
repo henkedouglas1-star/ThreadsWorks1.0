@@ -9,7 +9,6 @@ import {
   AlertTriangle,
   ArrowRight,
   CopyCheck,
-  Layers,
 } from "lucide-react";
 import { CanonicalContentRecord, CanonicalStage } from "../../lib/canonicalContent";
 import {
@@ -59,34 +58,16 @@ export default function SmartRecommendationsBar({
     accent: string;
     icon: React.ReactNode;
   }> = [
-    {
-      stage: "Idea",
-      label: "Ideas",
-      count: counts.Idea,
-      accent: "text-sky-800 dark:text-sky-400 border-sky-300 dark:border-sky-500/20 bg-sky-50 dark:bg-sky-500/5 hover:border-sky-400 dark:hover:border-sky-500/40",
-      icon: <Lightbulb className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />,
-    },
+
     {
       stage: "Draft",
       label: "Drafts",
-      count: counts.Draft,
+      count: counts.Idea + counts.Draft + counts.Ready + counts.Planned,
       accent: "text-text-primary border-border-primary bg-bg-card dark:bg-bg-app hover:border-slate-400 dark:hover:border-zinc-500/40",
       icon: <FileText className="h-3.5 w-3.5 text-text-secondary" />,
     },
-    {
-      stage: "Ready",
-      label: "Ready",
-      count: counts.Ready,
-      accent: "text-teal-800 dark:text-teal-400 border-teal-300 dark:border-teal-500/20 bg-teal-50 dark:bg-teal-500/5 hover:border-teal-400 dark:hover:border-teal-500/40",
-      icon: <CheckCircle2 className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />,
-    },
-    {
-      stage: "Planned",
-      label: "Planned",
-      count: counts.Planned,
-      accent: "text-status-warning-text border-status-warning-border bg-status-warning-bg hover:border-amber-500",
-      icon: <Layers className="h-3.5 w-3.5 text-status-warning-text" />,
-    },
+
+
     {
       stage: "Scheduled",
       label: "Scheduled",
@@ -123,12 +104,12 @@ export default function SmartRecommendationsBar({
   return (
     <div className="space-y-3" id="smart-recommendations-bar">
       {/* Lifecycle Overview Strip */}
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+      <div className="grid grid-cols-3 gap-2">
         {pipelineCards.map((card) => (
           <button
             key={card.stage}
             type="button"
-            onClick={() => onSelectStageFilter(card.stage)}
+            onClick={() => onSelectStageFilter(card.stage === "Draft" ? "all" : card.stage)}
             className={`rounded-xl border px-3 py-2.5 transition cursor-pointer flex items-center justify-between gap-2 ${card.accent}`}
           >
             <div className="flex items-center gap-1.5 min-w-0">
