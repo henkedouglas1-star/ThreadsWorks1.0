@@ -3,7 +3,7 @@ on:
   push:
     branches: [feature/integrate-funnelworks]
   pull_request:
-    branches: [main]
+    branches: [main, productworks/studio-membership-experience]
   workflow_dispatch:
 jobs:
   validate:
