@@ -33,6 +33,7 @@ import {
   fetchProductDocument,
   fetchProductJob,
   fetchProductWorksProducts,
+  fetchProductWorksProjects,
   fetchProductWorksStatus,
   retryProductJob,
   startProductGeneration
@@ -222,6 +223,31 @@ export function ProductWorksStudio({
       setErrorMessage(err?.message || "Could not start product generation.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const retryLock = useRef(false);
+  const [retryingProductId, setRetryingProductId] = useState<string | null>(null);
+  const handleRetryProduct = async (product: ProductDocument) => {
+    if (retryLock.current) return;
+    retryLock.current = true;
+    setRetryingProductId(product.id);
+    setErrorMessage(null);
+    try {
+      const { projects } = await fetchProductWorksProjects();
+      const project = projects.find(p => p.id === product.projectId && p.activeProductId === product.id);
+      if (!project?.latestJobId) throw new Error("No matching generation job found for this product.");
+      const { job } = await fetchProductJob(project.latestJobId);
+      if (job.productId !== product.id || job.projectId !== product.projectId) throw new Error("Generation job does not match this product.");
+      const res = await retryProductJob(job.id);
+      setActiveJob(res.job);
+      if (typeof window !== "undefined") window.sessionStorage.setItem(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+      setView("create");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not retry this project.");
+    } finally {
+      retryLock.current = false;
+      setRetryingProductId(null);
     }
   };
 
@@ -921,6 +947,14 @@ export function ProductWorksStudio({
                         {new Date(prod.updatedAt).toLocaleDateString()}
                       </div>
                     </div>
+                    {(prod.status === "failed" || prod.status === "partially_completed") && (
+                      <button type="button" disabled={retryingProductId !== null || submitting || Boolean(activeJob && !["ready_for_review", "partially_completed", "failed", "cancelled"].includes(activeJob.status))}
+                        onClick={() => void handleRetryProduct(prod)}
+                        className="w-full min-h-11 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2">
+                        <RefreshCw className={retryingProductId === prod.id ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+                        {retryingProductId === prod.id ? "Retrying Project…" : "Retry Project"}
+                      </button>
+                    )}
                     <button type="button" disabled={knowledgeBusy || !prod.knowledgeUnits?.length} className="underline min-h-10 text-sm" onClick={() => { setView("knowledge"); void runKnowledgeAction(() => saveKnowledgeFromProduct(prod.id)); }}>Save knowledge</button>
                     <button
                       type="button"
