@@ -109,7 +109,7 @@ export default function SmartRecommendationsBar({
           <button
             key={card.stage}
             type="button"
-            onClick={() => onSelectStageFilter(card.stage === "Draft" ? "all" : card.stage)}
+            onClick={() => onSelectStageFilter(card.stage)}
             className={`rounded-xl border px-3 py-2.5 transition cursor-pointer flex items-center justify-between gap-2 ${card.accent}`}
           >
             <div className="flex items-center gap-1.5 min-w-0">
