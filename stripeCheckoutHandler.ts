@@ -4,6 +4,8 @@ import { initializeApp, getApps, getApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { verifyFirebaseBearerToken } from "./server/verifiedFirebaseToken";
+import { resolveConfiguredThreadsWorksPrice, resolveTrustedAppOrigin, type ThreadsWorksBillingCycle } from "./server/threadsWorksBillingConfig";
+import { resolveOwnedStripeCustomer } from "./server/stripeCustomerOwnership";
 import fs from "fs";
 import path from "path";
 
@@ -70,37 +72,20 @@ export async function createCheckoutSessionHandler(req: Request, res: Response) 
     }
 
     const stripe = getStripe();
-    const origin = req.headers.origin || req.headers.referer || "http://localhost:3000";
-    const cleanOrigin = origin.replace(/\/+$/, "");
+    const cleanOrigin = resolveTrustedAppOrigin(req.headers.origin);
+    let priceId: string;
+    try {
+      // Check the exact approved recurring price before creating Stripe customers or sessions.
+      priceId = await resolveConfiguredThreadsWorksPrice(stripe, billingCycle as ThreadsWorksBillingCycle);
+    } catch (priceErr) {
+      console.error("[STRIPE_CHECKOUT] Configured plan price is unavailable or invalid.", priceErr);
+      return res.status(503).json({ error: "This billing option is temporarily unavailable. Please try again later." });
+    }
 
-    // 2. Look up existing Stripe Customer by email
+    // 2. Resolve only a server-mapped or UID-verified Stripe customer.
     let customerId: string | null = null;
-    
-    // Check local Firestore if available (wrapped in non-blocking try-catch)
-    if (db) {
-      try {
-        const custDoc = await db.collection("stripe_customers_by_user").doc(userId).get();
-        if (custDoc.exists) {
-          customerId = custDoc.data()?.customerId || null;
-          console.log(`[STRIPE_CHECKOUT] Found existing Customer ID from stripe_customers_by_user: ${customerId}`);
-        }
-      } catch (dbErr: any) {
-        console.warn("[STRIPE_CHECKOUT] Optional Firestore customer lookup bypassed:", dbErr.message);
-      }
-    }
-
-    // Lookup customer directly on Stripe
-    if (!customerId && email) {
-      try {
-        const existingCustomers = await stripe.customers.list({ email, limit: 1 });
-        if (existingCustomers.data.length > 0) {
-          customerId = existingCustomers.data[0].id;
-          console.log(`[STRIPE_CHECKOUT] Resolved existing Customer ID from Stripe API list: ${customerId}`);
-        }
-      } catch (stripeCustErr: any) {
-        console.warn("[STRIPE_CHECKOUT] Error querying Stripe customers list:", stripeCustErr.message);
-      }
-    }
+    const ownedCustomer = await resolveOwnedStripeCustomer(db, stripe, userId, email);
+    if (ownedCustomer) customerId = ownedCustomer.id;
 
     // If customer exists, check for an existing active subscription directly on Stripe
     if (customerId) {
@@ -161,71 +146,6 @@ export async function createCheckoutSessionHandler(req: Request, res: Response) 
         }, { merge: true });
       } catch (saveErr: any) {
         console.warn("[STRIPE_CHECKOUT] Optional Firestore save bypassed:", saveErr.message);
-      }
-    }
-
-    // 3. Resolve Price ID
-    const targetInterval = billingCycle === "yearly" ? "year" : "month";
-    const expectedAmount = billingCycle === "yearly" ? 5900 : 700; // $59/year vs $7/month
-    let priceId = billingCycle === "yearly" ? process.env.STRIPE_YEARLY_PRICE_ID : process.env.STRIPE_MONTHLY_PRICE_ID;
-    
-    // Verify configured price ID is valid and active on Stripe
-    if (priceId) {
-      try {
-        const retrievedPrice = await stripe.prices.retrieve(priceId);
-        if (!retrievedPrice || !retrievedPrice.active) {
-          console.warn(`[STRIPE_CHECKOUT] Configured price ${priceId} is inactive or archived in Stripe. Bypassing and auto-resolving an active price.`);
-          priceId = undefined;
-        } else {
-          console.log(`[STRIPE_CHECKOUT] Verified configured price ${priceId} is active on Stripe.`);
-        }
-      } catch (checkErr: any) {
-        console.warn(`[STRIPE_CHECKOUT] Error retrieving configured price ${priceId}: ${checkErr.message}. Bypassing and auto-resolving an active price.`);
-        priceId = undefined;
-      }
-    }
-
-    if (!priceId) {
-      console.log(`[STRIPE_CHECKOUT] Auto-resolving active recurring price for interval: ${targetInterval}`);
-      
-      try {
-        const prices = await stripe.prices.list({ active: true, limit: 50, type: "recurring" });
-        const matchingPrice = prices.data.find(p => 
-          p.active &&
-          p.recurring?.interval === targetInterval && 
-          (p.unit_amount === expectedAmount || !p.unit_amount)
-        ) || prices.data.find(p => p.active && p.recurring?.interval === targetInterval);
-        
-        if (matchingPrice) {
-          priceId = matchingPrice.id;
-          console.log(`[STRIPE_CHECKOUT] Found active price with matching interval (${targetInterval}): ${priceId}`);
-        } else {
-          console.log(`[STRIPE_CHECKOUT] No active Stripe price with interval '${targetInterval}' found. Creating price on Stripe...`);
-          let productId: string;
-          const products = await stripe.products.list({ active: true, limit: 5 });
-          if (products.data.length > 0) {
-            productId = products.data[0].id;
-          } else {
-            const product = await stripe.products.create({
-              name: "ThreadsWorks Pro Plan",
-              description: "Unlimited AI content generation, advanced scheduling, and automated direct-to-Threads publishing.",
-            });
-            productId = product.id;
-          }
-
-          const price = await stripe.prices.create({
-            product: productId,
-            unit_amount: expectedAmount,
-            currency: "usd",
-            recurring: { interval: targetInterval },
-            active: true,
-          });
-          priceId = price.id;
-          console.log(`[STRIPE_CHECKOUT] Automatically created active price for ${billingCycle} ($${expectedAmount / 100}): ${priceId}`);
-        }
-      } catch (priceErr: any) {
-        console.error("[STRIPE_CHECKOUT] Error resolving/creating active price:", priceErr);
-        return res.status(500).json({ error: `Stripe Price resolution failed: ${priceErr.message}` });
       }
     }
 
