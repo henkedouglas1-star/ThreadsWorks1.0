@@ -8,6 +8,7 @@ export interface UserEntitlements {
   userId: string;
   activePlanIds: string[];
   accessibleAppIds: string[];
+  isFounder?: boolean;
   isBundleSubscriber: boolean;
   isClubSubscriber: boolean;
   isProSubscriber: boolean;
@@ -60,11 +61,13 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
   }
 
   // Complimentary founder access is based only on the authoritative Auth record.
+  let isFounder = false;
   const founderEmail = (process.env.CONTENTPAYS_FOUNDER_EMAIL || "").trim().toLowerCase();
   if (founderEmail) {
     try {
       const account = await getAuth().getUser(userId);
       if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
+        isFounder = true;
         activePlanIds = Array.from(new Set([...activePlanIds, "contentpaysbundle"])).sort();
       }
     } catch {
@@ -91,6 +94,7 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
     userId,
     activePlanIds,
     accessibleAppIds: Array.from(new Set(accessibleAppIds)).sort(),
+    isFounder,
     isBundleSubscriber,
     isClubSubscriber,
     isProSubscriber,
