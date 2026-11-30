@@ -304,6 +304,64 @@ test("Shared Intelligence eliminates fabricated defaults, enforces ownership, de
   assert.equal(delOwn.deleted, true);
 });
 
+test("Shared Intelligence retrieves canonical ProductWorks assets and only approved knowledge for the requested business", async () => {
+  const db = createMockFirestore({
+    productworks_projects: {
+      project_primary: { ownerId: "user_a", businessId: "primary", status: "ready" },
+      project_other_business: { ownerId: "user_a", businessId: "second-business", status: "ready" },
+      project_foreign: { ownerId: "user_b", businessId: "primary", status: "ready" }
+    },
+    productworks_products: {
+      product_primary: {
+        ownerId: "user_a", projectId: "project_primary", currentVersion: 3,
+        blueprint: { title: "First Sale Guide", subtitle: "A practical guide" },
+        targetAudience: "New creators", promisedOutcome: "Build a first offer", updatedAt: "2026-11-20T00:00:00.000Z"
+      },
+      product_other_business: {
+        ownerId: "user_a", projectId: "project_other_business", currentVersion: 1,
+        blueprint: { title: "Private second business product" }
+      },
+      product_foreign: {
+        ownerId: "user_a", projectId: "project_foreign", currentVersion: 1,
+        blueprint: { title: "Foreign project product" }
+      }
+    },
+    productworks_knowledge: {
+      approved_primary: {
+        ownerId: "user_a", businessId: "primary", sourceProjectId: "project_primary", sourceUnitId: "unit_1",
+        approvalStatus: "approved", type: "framework", content: "Use one practical promise.", updatedAt: "2026-11-21T00:00:00.000Z"
+      },
+      pending_primary: {
+        ownerId: "user_a", businessId: "primary", sourceProjectId: "project_primary", sourceUnitId: "unit_2",
+        approvalStatus: "pending", type: "fact", content: "Not yet approved."
+      },
+      approved_other_business: {
+        ownerId: "user_a", businessId: "second-business", sourceProjectId: "project_other_business", sourceUnitId: "unit_3",
+        approvalStatus: "approved", type: "fact", content: "Second business only."
+      }
+    },
+    "funnelworks_projects/user_a/projects": {
+      legacy_product: { title: "Legacy product", audience: "Creators", outcome: "Start selling", price: "$29", version: 2 }
+    }
+  });
+
+  const primary = await retrieveSharedIntelligenceContext(
+    { userId: "user_a", appId: "threadsworks", taskType: "content_plan", businessId: "primary", domains: ["products"] },
+    db
+  );
+  assert.deepEqual(primary.savedProducts?.items.map((product) => product.id).sort(), ["legacy_product", "product_primary"]);
+  assert.equal(primary.savedProducts?.items.find((product) => product.id === "product_primary")?.version, 3);
+  assert.deepEqual(primary.approvedProductKnowledge?.items.map((item) => item.id), ["approved_primary"]);
+
+  const second = await retrieveSharedIntelligenceContext(
+    { userId: "user_a", appId: "threadsworks", taskType: "content_plan", businessId: "second-business", domains: ["products"] },
+    db
+  );
+  assert.deepEqual(second.savedProducts?.items.map((product) => product.id), ["product_other_business"]);
+  assert.deepEqual(second.approvedProductKnowledge?.items.map((item) => item.id), ["approved_other_business"]);
+  assert.equal(second.savedProducts?.items.some((product) => product.id === "legacy_product"), false);
+});
+
 test("First Sale Engine enforces strict verified-sale exclusions and dynamically computes milestones", () => {
   // Strictly excluded transactions
   assert.equal(
