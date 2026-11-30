@@ -47,7 +47,7 @@ test("checkout webhook consumes the matching intent and releases the membership 
   process.env.STRIPE_BUNDLE_PRICE_ID = "price_bundle_test";
   try {
     const db = new MemoryWebhookDb();
-    const now = Date.now();
+    const now = Math.floor(Date.now() / 1000) * 1000 + 500;
     const reference = `mbr_${"a".repeat(64)}`;
     const userId = "membership-owner";
     const session = {
@@ -64,12 +64,14 @@ test("checkout webhook consumes the matching intent and releases the membership 
     let subscription = { id: "sub_membership", customer: "cus_membership", livemode: false, status: "active", items: { data: [{ quantity: 1, price }], has_more: false } };
     db.records.set(`${MEMBERSHIP_INTENT_COLLECTION}/${reference}`, {
       userId, planId: "contentpaysclub", reference, checkoutSessionId: session.id, priceId: price.id,
-      livemode: false, createdAt: now - 1000, expiresAt: now + 60_000, status: "ready"
+      livemode: false, createdAt: now, expiresAt: now + 60_000, status: "ready"
     });
     db.records.set(`${MEMBERSHIP_LOCK_COLLECTION}/${membershipCheckoutLockId(userId)}`, { userId, reference, expiresAt: now + 60_000 });
     const stripe = { subscriptions: { retrieve: async () => subscription } };
     const event = { id: "evt_checkout", type: "checkout.session.completed", created: Math.floor(now / 1000), livemode: false, data: { object: session } };
 
+    assert.equal(await handleMembershipEvent(db as any, stripe, { ...event, data: { object: { ...session, created: session.created - 1 } } }), true);
+    assert.equal(db.records.has(`${MEMBERSHIP_SUBSCRIPTIONS}/sub_membership`), false);
     assert.equal(await handleMembershipEvent(db as any, stripe, event), true);
     const saved = db.records.get(`${MEMBERSHIP_SUBSCRIPTIONS}/sub_membership`);
     assert.equal(saved?.userId, userId);
