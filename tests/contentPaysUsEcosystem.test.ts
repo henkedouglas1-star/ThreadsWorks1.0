@@ -24,7 +24,8 @@ import {
   contributeSharedIntelligence,
   deleteSharedIntelligenceContribution,
   listSharedIntelligenceContributions,
-  retrieveSharedIntelligenceContext
+  retrieveSharedIntelligenceContext,
+  resolveProductBusinessId
 } from "../server/sharedIntelligenceService";
 
 /**
@@ -352,6 +353,9 @@ test("Shared Intelligence retrieves canonical ProductWorks assets and only appro
   assert.deepEqual(primary.savedProducts?.items.map((product) => product.id).sort(), ["legacy_product", "product_primary"]);
   assert.equal(primary.savedProducts?.items.find((product) => product.id === "product_primary")?.version, 3);
   assert.deepEqual(primary.approvedProductKnowledge?.items.map((item) => item.id), ["approved_primary"]);
+  assert.equal(await resolveProductBusinessId(db as any, "user_a", "product_primary"), "primary");
+  await assert.rejects(() => resolveProductBusinessId(db as any, "user_b", "product_primary"), ProjectOwnershipError);
+  await assert.rejects(() => resolveProductBusinessId(db as any, "user_a", "product_foreign"), ProjectOwnershipError);
 
   const second = await retrieveSharedIntelligenceContext(
     { userId: "user_a", appId: "threadsworks", taskType: "content_plan", businessId: "second-business", domains: ["products"] },
