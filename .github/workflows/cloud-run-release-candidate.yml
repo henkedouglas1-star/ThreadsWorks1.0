@@ -1,0 +1,42 @@
+name: Cloud Run release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full reviewed commit SHA on main
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: threadsworks-release-candidate
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewed main revision
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run validate
+        env:
+          THREADSWORKS_TEST_OFFLINE: '1'
+      - name: Record candidate
+        run: |
+          echo "Validated source: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "No production deployment was performed." >> "$GITHUB_STEP_SUMMARY"
