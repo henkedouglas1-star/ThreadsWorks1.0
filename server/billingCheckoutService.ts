@@ -19,10 +19,16 @@ export async function createBillingCheckoutSession(
   }
 
   // Resolve price ID from environment or default
-  let priceId = process.env[plan.stripePriceIdEnv]?.trim() || plan.defaultPriceId;
+  const priceId = process.env[plan.stripePriceIdEnv]?.trim() || plan.defaultPriceId;
   if (!priceId || !priceId.startsWith("price_")) {
-    // If no test price ID exists in env, create a dynamic price or use fallback
-    priceId = plan.defaultPriceId;
+    throw new Error("Subscription pricing is not configured.");
+  }
+  if (plan.id === "app-productworks") {
+    const price = await stripe.prices.retrieve(priceId);
+    if (!price.active || price.currency !== "usd" || price.unit_amount !== 900 ||
+        price.recurring?.interval !== "month" || price.recurring.interval_count !== 1) {
+      throw new Error("ProductWorks subscription price configuration is invalid.");
+    }
   }
 
   // Check if customer already exists for this user in Firestore
@@ -45,7 +51,7 @@ export async function createBillingCheckoutSession(
         quantity: 1,
       },
     ],
-    success_url: `${successUrl}?session_id={CHECKOUT_SESSION_ID}&plan=${planId}`,
+    success_url: `${successUrl}${successUrl.includes("?") ? "&" : "?"}session_id={CHECKOUT_SESSION_ID}&plan=${encodeURIComponent(planId)}`,
     cancel_url: cancelUrl,
     client_reference_id: userId,
     metadata: {
