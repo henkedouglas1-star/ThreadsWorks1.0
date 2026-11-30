@@ -128,12 +128,24 @@ export interface SharedIntelligenceResponse {
     provenance: "user_provided_fact";
     items: Array<{
       id: string;
+      projectId?: string;
       title: string;
       subtitle?: string;
       audience?: string;
       outcome?: string;
       price?: string;
       version?: number;
+    }>;
+  };
+  approvedProductKnowledge?: {
+    provenance: "user_provided_fact";
+    items: Array<{
+      id: string;
+      sourceProjectId: string;
+      sourceUnitId: string;
+      content: string;
+      type: string;
+      updatedAt?: string;
     }>;
   };
   contentContext?: {
@@ -300,6 +312,28 @@ export function computeContributionFingerprint(
 
 function getDb(dbOverride?: Firestore): Firestore {
   return dbOverride || getFirestore();
+}
+
+/** Resolves the business scope for a selected canonical ProductWorks product. */
+export async function resolveProductBusinessId(
+  db: Firestore,
+  userId: string,
+  productId: string
+): Promise<string> {
+  const productSnap = await db.collection("productworks_products").doc(productId).get();
+  if (!productSnap.exists) return DEFAULT_BUSINESS_ID; // Legacy ProductWorks/FunnelWorks records remain default-business only.
+  const product = productSnap.data() || {};
+  if (product.ownerId !== userId || typeof product.projectId !== "string" || !product.projectId) {
+    throw new ProjectOwnershipError("Access denied: selected ProductWorks asset is not available to this account.");
+  }
+  const projectSnap = await db.collection("productworks_projects").doc(product.projectId).get();
+  const project = projectSnap.exists ? projectSnap.data() : undefined;
+  if (!project || project.ownerId !== userId) {
+    throw new ProjectOwnershipError("Access denied: selected ProductWorks project is not available to this account.");
+  }
+  return typeof project.businessId === "string" && project.businessId.trim()
+    ? project.businessId.trim()
+    : DEFAULT_BUSINESS_ID;
 }
 
 function computeMedian(numbers: number[]): number | null {
@@ -522,34 +556,94 @@ export async function retrieveSharedIntelligenceContext(
     }
   }
 
-  // 3. Saved ProductWorks Products
+  // 3. Saved ProductWorks Products and explicitly approved reusable knowledge.
+  // Product documents are canonical in productworks_products; their business scope
+  // is resolved through the owner-checked ProductWorks project record.
   if (targetDomains.includes("products")) {
     try {
-      const prodSnap = await db
-        .collection("funnelworks_projects")
-        .doc(userId)
-        .collection("projects")
-        .limit(8)
-        .get();
+      const [productSnap, knowledgeSnap] = await Promise.all([
+        db.collection("productworks_products").where("ownerId", "==", userId).limit(50).get(),
+        db.collection("productworks_knowledge").where("ownerId", "==", userId).limit(100).get()
+      ]);
 
-      const items = prodSnap.docs.map((doc) => {
-        const d = doc.data() || {};
-        return {
-          id: doc.id,
-          title: String(d.playbook?.title || d.title || "Untitled Product"),
-          subtitle: d.playbook?.subtitle ? String(d.playbook.subtitle) : undefined,
-          audience: d.audience ? String(d.audience) : undefined,
-          outcome: d.outcome ? String(d.outcome) : undefined,
-          price: d.price ? String(d.price) : undefined,
-          version: typeof d.version === "number" ? d.version : 1
-        };
-      });
+      const projectIds = Array.from(new Set(productSnap.docs
+        .map((doc) => String(doc.data()?.projectId || ""))
+        .filter(Boolean)));
+      const projectEntries = await Promise.all(projectIds.map(async (id) => {
+        const snap = await db.collection("productworks_projects").doc(id).get();
+        const project = snap.exists ? snap.data() : undefined;
+        if (!project || project.ownerId !== userId || project.businessId !== businessId || project.status === "archived") return null;
+        return [id, project] as const;
+      }));
+      const projects = new Map(projectEntries.filter((entry): entry is NonNullable<typeof entry> => entry !== null));
+
+      const currentProducts = productSnap.docs
+        .filter((doc) => {
+          const d = doc.data() || {};
+          return d.ownerId === userId && projects.has(String(d.projectId || ""));
+        })
+        .map((doc) => {
+          const d = doc.data() || {};
+          return {
+            id: doc.id,
+            projectId: String(d.projectId),
+            title: String(d.blueprint?.title || d.title || "Untitled Product"),
+            subtitle: d.blueprint?.subtitle ? String(d.blueprint.subtitle) : undefined,
+            audience: d.targetAudience ? String(d.targetAudience) : undefined,
+            outcome: d.promisedOutcome ? String(d.promisedOutcome) : undefined,
+            version: typeof d.currentVersion === "number" ? d.currentVersion : undefined,
+            updatedAt: String(d.updatedAt || "")
+          };
+        })
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 8);
+      const items: NonNullable<SharedIntelligenceResponse["savedProducts"]>["items"] = currentProducts.map(
+        ({ updatedAt: _updatedAt, ...item }) => item
+      );
+
+      // Read legacy FunnelWorks product projects only for the default business.
+      // Their nested user path supplies owner scope; no legacy record is promoted
+      // into another business where its ownership cannot be resolved.
+      if (businessId === DEFAULT_BUSINESS_ID) {
+        const legacySnap = await db.collection("funnelworks_projects").doc(userId).collection("projects").limit(50).get();
+        const seen = new Set(items.map((item) => item.id));
+        for (const doc of legacySnap.docs) {
+          if (items.length >= 8 || seen.has(doc.id)) continue;
+          const d = doc.data() || {};
+          items.push({
+            id: doc.id,
+            title: String(d.playbook?.title || d.title || "Untitled Product"),
+            subtitle: d.playbook?.subtitle ? String(d.playbook.subtitle) : undefined,
+            audience: d.audience ? String(d.audience) : undefined,
+            outcome: d.outcome ? String(d.outcome) : undefined,
+            price: d.price ? String(d.price) : undefined,
+            version: typeof d.version === "number" ? d.version : 1
+          });
+          seen.add(doc.id);
+        }
+      }
+
+      const approvedKnowledge = knowledgeSnap.docs
+        .map((doc) => ({ id: doc.id, ...(doc.data() || {}) } as Record<string, any> & { id: string }))
+        .filter((item) => item.ownerId === userId && item.businessId === businessId && item.approvalStatus === "approved")
+        .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))
+        .slice(0, 8)
+        .map((item) => ({
+          id: item.id,
+          sourceProjectId: String(item.sourceProjectId || ""),
+          sourceUnitId: String(item.sourceUnitId || ""),
+          content: String(item.content || "").slice(0, 1200),
+          type: String(item.type || "fact"),
+          updatedAt: item.updatedAt ? String(item.updatedAt) : undefined
+        }))
+        .filter((item) => item.content && item.sourceProjectId && item.sourceUnitId);
 
       response.savedProducts = {
         provenance: "user_provided_fact",
         items
       };
-      response.provenanceSummary.userProvidedFactCount += items.length;
+      response.approvedProductKnowledge = { provenance: "user_provided_fact", items: approvedKnowledge };
+      response.provenanceSummary.userProvidedFactCount += items.length + approvedKnowledge.length;
       response.metadata.domainsLoaded.push("products");
     } catch (err) {
       console.warn("[SHARED_INTELLIGENCE] Failed reading ProductWorks products:", err);
@@ -709,6 +803,11 @@ export async function retrieveSharedIntelligenceContext(
     if (response.savedProducts && measure() > budgetChars) {
       while (response.savedProducts.items.length > 2 && measure() > budgetChars) {
         response.savedProducts.items.pop();
+      }
+    }
+    if (response.approvedProductKnowledge && measure() > budgetChars) {
+      while (response.approvedProductKnowledge.items.length > 2 && measure() > budgetChars) {
+        response.approvedProductKnowledge.items.pop();
       }
     }
     if (response.businessContext && measure() > budgetChars) {
