@@ -1663,8 +1663,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           notes: cleanText,
           sourceApp: "create-content",
         },
-        profile,
-        {createOnce}
+        profile
       );
       setSavingIdeaState("saved");
       setTimeout(() => setSavingIdeaState("idle"), 2500);
