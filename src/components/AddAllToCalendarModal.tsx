@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { verifyGapDrafts } from "../lib/verifyGapDrafts";
 import { planDailyGapAssignments } from "../lib/calendarGapPlanner";
 import { getDocsFromServer } from "firebase/firestore";
 import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ArrowRight } from "lucide-react";
@@ -166,6 +167,42 @@ export default function AddAllToCalendarModal({
       if (!plan.slots.length) setErrorMessage("No available gaps on this day.");
     } catch(e) { setErrorMessage(e instanceof Error ? e.message : "Unable to preview gaps."); }
     finally { gapLock.current=false; setGapBusy(false); }
+  }
+
+  async function confirmGaps() {
+    if (gapLock.current || !gapPreview.length) return;
+    gapLock.current = true; setGapBusy(true); setErrorMessage("");
+    const uid = auth.currentUser?.uid;
+    try {
+      if (!uid) throw new Error("Sign in before scheduling.");
+      const ids = gapPreview.map(slot => {
+        const post = unscheduledPosts.find(p => p.id === slot.id);
+        if (!post?.savedRecordId) throw new Error("Save each selected post as a draft before confirming gaps.");
+        return post.savedRecordId;
+      });
+      const revisions = await verifyGapDrafts(uid, ids);
+      const slots = gapPreview.map((slot,i) => ({...revisions[i],scheduledFor:slot.scheduledFor}));
+      const token = await auth.currentUser?.getIdToken();
+      if (!token || auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+      const response = await fetch("/api/posts/bulk-schedule", {
+        method:"POST", headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+        body:JSON.stringify({slots,fillGaps:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})
+      });
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result.scheduled) || result.scheduled.length !== slots.length || result.scheduled.some((s:any,i:number)=>s.id!==slots[i].id || s.scheduledFor!==slots[i].scheduledFor)) throw new Error(result.error || "Scheduling could not be confirmed. Refresh Calendar before retrying.");
+      if (auth.currentUser?.uid !== uid) return;
+      setAlreadyScheduledIds(old=>new Set([...old,...gapPreview.map(s=>s.id)]));
+      setScheduledCount(slots.length);
+      setGapPreview([]);
+      setErrorMessage(`${slots.length} posts scheduled. Remaining posts were not changed.`);
+    } catch(e) { setGapPreview([]); setErrorMessage(e instanceof Error?e.message:"Refresh Calendar before retrying."); }
+    finally {
+      if (uid && auth.currentUser?.uid === uid) {
+        invalidateCanonicalCache(uid);
+        emitContentUpdatedEvent({userId:uid,action:"refresh"});
+      }
+      gapLock.current=false;setGapBusy(false);
+    }
   }
 
   // Parse start date & calculate end date
@@ -632,7 +669,8 @@ export default function AddAllToCalendarModal({
               {gapMode && <div className="space-y-2">
                 <button type="button" disabled={gapBusy || checkingDuplicates || !startDate} onClick={previewGaps} className="rounded-xl border border-border-primary px-4 py-2 text-sm">{gapBusy ? "Checking…" : "Preview available gaps"}</button>
                 {gapPreview.map(slot=><p key={slot.id} className="text-sm">{unscheduledPosts.find(p=>p.id===slot.id)?.title}: {new Date(slot.scheduledFor).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</p>)}
-                <p className="text-xs text-text-secondary">Preview only. Scheduling confirmation is not yet available in this mode.</p>
+                <p className="text-xs text-text-secondary">Save selected posts as drafts first. Your plan limits are enforced on confirmation.</p>
+                <button type="button" disabled={gapBusy || !gapPreview.length} onClick={confirmGaps} className="rounded-xl bg-purple-600 text-white px-4 py-2 text-sm disabled:opacity-50">Confirm {gapPreview.length} posts</button>
               </div>}
               {/* Confirmation Preview Card */}
               {!gapMode && startDate && postingTime && (
