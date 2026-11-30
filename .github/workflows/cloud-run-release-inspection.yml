@@ -1,0 +1,42 @@
+name: Cloud Run release inspection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Inspect compatibility without exposing environment values
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud run services describe threadsworks --region=us-west1 --format=json | python3 -c '
+          import json,sys
+          s=json.load(sys.stdin)
+          t=s["spec"]["template"]["spec"]
+          c=t["containers"]
+          print("Container count:",len(c))
+          for x in c:
+              print("Image:",x.get("image"))
+              print("Ports:",[p.get("containerPort") for p in x.get("ports",[])])
+              print("Custom command:",bool(x.get("command")))
+              print("Custom arguments:",bool(x.get("args")))
+              print("Volume mount count:",len(x.get("volumeMounts",[])))
+              print("Environment variable count:",len(x.get("env",[])))
+          print("Volume count:",len(t.get("volumes",[])))
+          print("Ready revision:",s.get("status",{}).get("latestReadyRevisionName"))
+          print("Traffic:",[{k:x.get(k) for k in ("revisionName","percent","latestRevision")} for x in s.get("status",{}).get("traffic",[])])
+          ' >> "$GITHUB_STEP_SUMMARY"
