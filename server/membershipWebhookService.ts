@@ -41,7 +41,7 @@ export async function handleMembershipEvent(db: Firestore, stripe: any, event: a
       if (lockSnap.exists && lockSnap.data()?.reference !== obj.client_reference_id) return;
       // Use signed session creation time for delayed deliveries, not receipt time.
       const created = Number(obj.created) * 1000;
-      if (!Number.isFinite(created) || !intent || created < intent.createdAt) return;
+      if (!Number.isFinite(created) || !intent || !Number.isFinite(intent.createdAt) || created < Math.floor(intent.createdAt / 1000) * 1000) return;
       const plan = validateMembershipCheckout(obj, subscription, intent, prices, created);
       if (!plan || intent.priceId !== subscription.items.data[0].price.id) return;
       tx.create(record, {userId: intent.userId, planId: plan, subscriptionId, customerId: subscription.customer,
