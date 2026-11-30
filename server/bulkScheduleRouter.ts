@@ -58,6 +58,8 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
     try {
       const single = req.body?.single;
       const weekly = req.body?.weekly === true;
+      const fillGaps = req.body?.fillGaps === true;
+      if (fillGaps && (single || weekly)) throw new ScheduleConflict("Choose one scheduling mode.");
       if (single && weekly) throw new ScheduleConflict("Choose one scheduling mode.");
       if (single !== undefined && (!single || typeof single !== "object" || Array.isArray(single) || (single.id !== undefined && (typeof single.id !== "string" || !single.id)))) throw new ScheduleConflict("Invalid single-post selection.");
       if (single && req.body?.slots) throw new ScheduleConflict("Choose one scheduling mode.");
@@ -77,6 +79,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
       let formatter: Intl.DateTimeFormat;
       try { formatter = new Intl.DateTimeFormat("en-CA", {timeZone: zone, year:"numeric",month:"2-digit",day:"2-digit"}); }
       catch { throw new ScheduleConflict("Invalid calendar timezone."); }
+      const slotClock = new Intl.DateTimeFormat("en-GB", {timeZone: zone, hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
       const day = (date: Date) => {
         const parts = formatter.formatToParts(date);
         return ["year","month","day"].map(key => parts.find(p=>p.type===key)?.value).join("-");
@@ -91,6 +94,11 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const pro = ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
         const current = await tx.get(db.collection("posts").where("userId","==",uid).where("status","==","Scheduled"));
         const occupied = new Set<number>();
+        const occupiedIntervals = new Set<string>();
+        const intervalKey = (date: Date) => {
+          const [hour, minute] = slotClock.format(date).split(":").map(Number);
+          return `${day(date)}:${hour}:${Math.floor(minute / 20)}`;
+        };
         const counts = new Map<string, number>();
         for (const doc of current.docs) {
           if (single && doc.id === slots[0].id) continue;
@@ -98,6 +106,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
           if (!time) continue;
           const date = new Date(time);
           occupied.add(Math.floor(date.getTime()/60000));
+          occupiedIntervals.add(intervalKey(date));
           const key = day(date);
           counts.set(key,(counts.get(key)||0)+1);
         }
@@ -109,6 +118,12 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
           if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Ready","Planned","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken || data.cancelRequested || data.isCanceled || data.isCancelled)) : !isBulkScheduleEligible(data, uid, slot.updatedAt, key, weekly)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
           const parts = edit ? edit.threadParts : Array.isArray(data?.threadParts) && data.threadParts.length ? data.threadParts : [data?.singlePost];
           if (parts.length > 15 || parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
+          if (fillGaps) {
+            const [hour, minute, second] = slotClock.format(slot.date).split(":").map(Number);
+            const interval = intervalKey(slot.date);
+            if (hour < 6 || minute % 20 !== 0 || second !== 0 || slot.date.getUTCMilliseconds() !== 0 || occupiedIntervals.has(interval)) throw new ScheduleConflict("A calendar gap is no longer available. Preview again.");
+            occupiedIntervals.add(interval);
+          }
           reserveScheduleSlot(occupied, counts, slot.minute, key, pro);
         }
         for (let i=0;i<slots.length;i++) {
