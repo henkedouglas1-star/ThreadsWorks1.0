@@ -89,6 +89,11 @@ test("checkout webhook consumes the matching intent and releases the membership 
     const canceled = db.records.get(`${MEMBERSHIP_SUBSCRIPTIONS}/sub_membership`);
     assert.equal(canceled?.active, false);
     assert.equal(canceled?.status, "canceled");
+    await handleMembershipEvent(db as any, stripe, {
+      id: "evt_same_second", type: "customer.subscription.updated", created: event.created + 10, livemode: false,
+      data: { object: { id: subscription.id } }
+    });
+    assert.equal(db.records.get(`${MEMBERSHIP_SUBSCRIPTIONS}/sub_membership`)?.active, false);
     // Older lifecycle events cannot restore the revoked membership.
     await handleMembershipEvent(db as any, stripe, {
       id: "evt_old", type: "customer.subscription.updated", created: event.created + 5, livemode: false,
