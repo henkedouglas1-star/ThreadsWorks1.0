@@ -34,7 +34,7 @@ export async function createBillingCheckoutSession(
   // Never trust customer IDs from client-writable user profiles.
   const customerRecord = await db.collection("stripe_customers_by_user").doc(userId).get();
   const customerData = customerRecord.data();
-  const customerId = typeof customerData?.customerId === "string" && customerData.customerId.startsWith("cus_") ? customerData.customerId : undefined;
+  const customerId = typeof customerData?.customerId === "string" && customerData.customerId.startsWith("cus_") && customerData.livemode === (process.env.MEMBERSHIP_STRIPE_MODE === "live") ? customerData.customerId : undefined;
 
   const sessionParams: any = {
     payment_method_types: ["card"],
@@ -99,7 +99,7 @@ export async function createBillingCustomerPortalSession(
   const stripe = getStripe();
   const userDoc = await db.collection("stripe_customers_by_user").doc(userId).get();
   
-  if (!userDoc.exists || !userDoc.data()?.customerId) {
+  if (!userDoc.exists || !userDoc.data()?.customerId || userDoc.data()?.livemode !== (process.env.MEMBERSHIP_STRIPE_MODE === "live")) {
     throw new Error("No active Stripe customer found for this user account.");
   }
 
