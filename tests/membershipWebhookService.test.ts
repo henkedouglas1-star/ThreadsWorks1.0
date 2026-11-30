@@ -78,7 +78,8 @@ test("checkout webhook consumes the matching intent and releases the membership 
     assert.equal(db.records.get(`${MEMBERSHIP_INTENT_COLLECTION}/${reference}`)?.consumedAt > 0, true);
     assert.equal(db.records.has(`${MEMBERSHIP_LOCK_COLLECTION}/${membershipCheckoutLockId(userId)}`), false);
 
-    subscription = { ...subscription, status: "canceled" };
+    // A signed deletion must revoke access even if Stripe retrieval still reports active.
+    subscription = { ...subscription, status: "active" };
     assert.equal(await handleMembershipEvent(db as any, stripe, {
       id: "evt_canceled", type: "customer.subscription.deleted", created: event.created + 10, livemode: false,
       data: { object: { id: subscription.id } }
@@ -86,6 +87,12 @@ test("checkout webhook consumes the matching intent and releases the membership 
     const canceled = db.records.get(`${MEMBERSHIP_SUBSCRIPTIONS}/sub_membership`);
     assert.equal(canceled?.active, false);
     assert.equal(canceled?.status, "canceled");
+    // Older lifecycle events cannot restore the revoked membership.
+    await handleMembershipEvent(db as any, stripe, {
+      id: "evt_old", type: "customer.subscription.updated", created: event.created + 5, livemode: false,
+      data: { object: { id: subscription.id } }
+    });
+    assert.equal(db.records.get(`${MEMBERSHIP_SUBSCRIPTIONS}/sub_membership`)?.active, false);
   } finally {
     for (const [key, value] of Object.entries({ MEMBERSHIP_STRIPE_MODE: previous.mode, STRIPE_CLUB_PRICE_ID: previous.club, STRIPE_BUNDLE_PRICE_ID: previous.bundle })) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
