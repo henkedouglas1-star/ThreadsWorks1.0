@@ -758,6 +758,22 @@ test("Cancellation, stale-job detection, cross-user ownership isolation, and dra
   assert.equal(createdAssetSnap.exists, true);
   assert.equal(createdAssetSnap.data().appId, "offerworks");
   assert.equal(createdAssetSnap.data().status, "draft");
+  const fwHandoff = await handoffProductToEcosystem(db, "owner_1", created.product.id, "funnelworks");
+  const funnel = await db.collection("ecosystem_assets").doc(fwHandoff.createdId).get();
+  assert.equal(funnel.data().toolId, "landing_page_copy");
+  assert.equal(funnel.data().status, "draft");
+  assert.equal(createdAssetSnap.data().toolId, "core_offer_builder");
+
+  for (const first of [twHandoff, swHandoff, dwHandoff, owHandoff, fwHandoff]) {
+    const ref = db.collection(first.collectionName).doc(first.createdId);
+    await ref.set({ title: "Creator edited draft" }, { merge: true });
+    const retry = await handoffProductToEcosystem(db, "owner_1", created.product.id, first.targetApp);
+    assert.equal(retry.createdId, first.createdId);
+    assert.equal(retry.versionId, first.versionId);
+    assert.equal((await ref.get()).data().title, "Creator edited draft");
+    await assert.rejects(() => handoffProductToEcosystem(db, "attacker_2", created.product.id, first.targetApp), ProductWorksAccessError);
+  }
+
 });
 
 test("HTTP /api/productworks router enforces auth, returns 202 for generation, blocks cross-user access (403), and streams verified private downloads", async () => {
