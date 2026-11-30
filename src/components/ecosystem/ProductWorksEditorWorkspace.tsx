@@ -68,7 +68,7 @@ interface ProductWorksEditorWorkspaceProps {
   onProductUpdated: (next: ProductDocument) => void;
   onBackToList: () => void;
   onNavigateToThreadsWorksLibrary?: () => void;
-  onOpenEcosystemDraft?: (appId: "offerworks", assetId: string) => void;
+  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks", assetId: string) => void;
 }
 
 type EditorTab = "edit" | "design" | "validate" | "export" | "versions";
@@ -1997,13 +1997,13 @@ export function ProductWorksEditorWorkspace({
                     Open ThreadsWorks Content Library →
                   </button>
                 )}
-                {handoffResult.targetApp === "offerworks" && onOpenEcosystemDraft && (
+                {(handoffResult.targetApp === "offerworks" || handoffResult.targetApp === "funnelworks") && onOpenEcosystemDraft && (
                   <button
                     type="button"
-                    onClick={() => onOpenEcosystemDraft("offerworks", handoffResult.createdId)}
+                    onClick={() => onOpenEcosystemDraft(handoffResult.targetApp as "offerworks" | "funnelworks", handoffResult.createdId)}
                     className="font-bold underline cursor-pointer"
                   >
-                    Open this OfferWorks draft →
+                    Open this {handoffResult.targetApp === "funnelworks" ? "FunnelWorks" : "OfferWorks"} draft →
                   </button>
                 )}
               </div>

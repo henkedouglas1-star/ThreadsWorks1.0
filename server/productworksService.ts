@@ -3556,9 +3556,15 @@ export async function handoffProductToEcosystem(
     .map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`)
     .join("\n");
   const isOfferWorks = targetApp === "offerworks";
+  const isFunnelWorks = targetApp === "funnelworks";
   const receiverInputs = isOfferWorks
     ? { offerIdea: product.title, buyerOutcome: product.promisedOutcome }
-    : {};
+    : isFunnelWorks
+      ? {
+          offerName: product.title,
+          valuePoints: [product.subtitle, `For: ${product.targetAudience}`, `Outcome: ${product.promisedOutcome}`].filter(Boolean).join("\n")
+        }
+      : {};
   const receiverSections: Record<string, string> = isOfferWorks
     ? {
         offerNameOptions: product.title,
@@ -3571,7 +3577,17 @@ export async function handoffProductToEcosystem(
         ].join("\n\n"),
         fitCriteria: `For: ${product.targetAudience}\nNot specified by the source product: define who this offer is not for before launch.`
       }
-    : {
+    : isFunnelWorks
+      ? {
+          heroSection: [product.title, product.subtitle, `For ${product.targetAudience}: ${product.promisedOutcome}`].filter(Boolean).join("\n\n"),
+          valueBullets: [
+            `Format: ${formatDef.label}`,
+            `${completedSections.length} completed sections · ${product.totalWordCount} words`,
+            tableOfContents
+          ].filter(Boolean).join("\n\n"),
+          ctaCopy: `Learn more about ${product.title}. Add a verified purchase or contact link before publishing.`
+        }
+      : {
         productTitle: product.title,
         subtitle: product.subtitle,
         format: formatDef.label,
@@ -3588,7 +3604,7 @@ export async function handoffProductToEcosystem(
     appId: targetApp,
     // OfferWorks consumes its native editor schema so the receiver opens with
     // usable fields instead of an unrelated generic ProductWorks payload.
-    toolId: isOfferWorks ? "core_offer_builder" : "productworks_handoff",
+    toolId: isOfferWorks ? "core_offer_builder" : isFunnelWorks ? "landing_page_copy" : "productworks_handoff",
     title: `${product.title} (${formatDef.label})`,
     projectId: product.projectId,
     sourceProjectId: productProject.id,
