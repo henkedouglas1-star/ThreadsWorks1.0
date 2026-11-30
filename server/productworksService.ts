@@ -5130,6 +5130,7 @@ export async function createProductCampaignDrafts(
     if (existing.exists) {
       const stored = existing.data() || {};
       if (stored.ownerId !== ownerId || stored.businessId !== businessId || stored.productId !== product.id || stored.productVersionId !== version.id) throw new ProductWorksAccessError();
+      if (stored.objective !== objective || stored.requestedCount !== requestedCount) throw new ProductWorksConflictError("This campaign request key belongs to a different objective or post count. Start a new campaign.");
       reused = true;
       return;
     }
