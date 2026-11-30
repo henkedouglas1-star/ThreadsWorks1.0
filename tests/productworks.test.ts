@@ -958,7 +958,7 @@ test("ProductWorks FunnelWorks receiver can load, edit, save, and reopen its exa
   const server = app.listen(0);
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}/api/ecosystem/assets`;
-  const getAssets = (token: string) => fetch(`${baseUrl}?appId=offerworks`, {
+  const getAssets = (token: string) => fetch(`${baseUrl}?appId=funnelworks`, {
     headers: { Authorization: `Bearer ${token}` }
   });
 
@@ -988,11 +988,11 @@ test("ProductWorks FunnelWorks receiver can load, edit, save, and reopen its exa
 
     const save = await fetch(`${baseUrl}/${handoff.createdId}`, {
       method: "PUT",
-      headers: { Authorization: "Bearer offer_owner_token", "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer funnel_owner_token", "Content-Type": "application/json" },
       body: JSON.stringify({
         title: offer.title,
         inputs: { ...offer.inputs, offerName: "Reviewed landing page title" },
-        sections: { ...offer.sections, corePromise: "Reviewed landing page value copy." }
+        sections: { ...offer.sections, valueBullets: "Reviewed landing page value copy." }
       })
     });
     assert.equal(save.status, 200);
