@@ -973,21 +973,52 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
 
     const now = new Date().toISOString();
     const ref = db.collection("delivery_items").doc();
+    const deliveryType = req.body?.deliveryType === "course" ? "course" : "digital_download";
+    const welcomeNote = cleanString(req.body?.welcomeNote, 2000);
+    const accessInstructions = cleanString(req.body?.accessInstructions, 2000);
+    const modules = Array.isArray(req.body?.modules) ? req.body.modules.slice(0, 20) : [];
     const item = {
       id: ref.id,
       userId: caller.uid,
       title,
-      deliveryType: req.body?.deliveryType === "course" ? "course" : "digital_download",
-      welcomeNote: cleanString(req.body?.welcomeNote, 2000),
-      accessInstructions: cleanString(req.body?.accessInstructions, 2000),
-      modules: Array.isArray(req.body?.modules) ? req.body.modules.slice(0, 20) : [],
+      deliveryType,
+      welcomeNote,
+      accessInstructions,
+      modules,
       enrolledEmails: Array.isArray(req.body?.enrolledEmails) ? req.body.enrolledEmails.slice(0, 50) : [],
       accessToken: randomUUID().slice(0, 12),
+      version: 1,
+      versions: [{ version: 1, savedAt: now, title, deliveryType, welcomeNote, accessInstructions, modules }],
       createdAt: now,
       updatedAt: now
     };
     await ref.set(item);
     return res.json({ item });
+  });
+
+  router.put("/delivery/items/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const ref = db.collection("delivery_items").doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: "Item not found." });
+    const existing = snap.data() || {};
+    if (existing.userId !== caller.uid) return res.status(403).json({ error: "Access denied." });
+
+    const title = cleanString(req.body?.title, 160);
+    const deliveryType = req.body?.deliveryType === "course" ? "course" : req.body?.deliveryType === "digital_download" ? "digital_download" : null;
+    if (!title || !deliveryType) return res.status(400).json({ error: "A title and supported delivery type are required." });
+    const welcomeNote = cleanString(req.body?.welcomeNote, 2000);
+    const accessInstructions = cleanString(req.body?.accessInstructions, 2000);
+    const now = new Date().toISOString();
+    const version = (Number.isSafeInteger(existing.version) && existing.version > 0 ? existing.version : 1) + 1;
+    const snapshot = {
+      version, savedAt: now, title, deliveryType, welcomeNote, accessInstructions,
+      modules: Array.isArray(existing.modules) ? existing.modules : []
+    };
+    const versions = [...(Array.isArray(existing.versions) ? existing.versions : []), snapshot].slice(-10);
+    await ref.set({ title, deliveryType, welcomeNote, accessInstructions, version, versions, updatedAt: now }, { merge: true });
+    const updated = await ref.get();
+    return res.json({ item: { id: updated.id, ...updated.data() } });
   });
 
   router.delete("/delivery/items/:id", async (req, res) => {

@@ -60,3 +60,7 @@ ProductWorks maps verified product title, audience, promised outcome, summary an
 
 ### Proposed PR #61 — ProductWorks to StoreWorks receiver
 The StoreWorks handoff now creates a draft listing with a zero price, a versioned source reference, and owner/business/project lineage. The ProductWorks result opens that exact listing inside StoreWorks. StoreWorks supports owner-scoped edits with explicit price entry, preserves the draft status, and records each saved revision. Automated tests cover exact draft retrieval, no invented price, invalid-price and cross-owner denial, edit/save/reopen, and source/version lineage. Score remains 5/100 until production/mobile receiver acceptance and checkout configuration are verified.
+
+
+### Proposed PR #62 — ProductWorks to DeliveryWorks receiver
+ProductWorks now opens its exact native DeliveryWorks draft, preserving modules, empty enrollment state, access token, business/project/product/version lineage and revision history. DeliveryWorks edits are owner checked, validate delivery type and title, and preserve draft status and original modules when saving. Automated tests cover exact retrieval, invalid type and cross-owner denial, edit/save/reopen, source lineage and no automatic enrollment. Score remains 5/100 until production/mobile acceptance, live delivery permissions and fulfillment behavior are verified.

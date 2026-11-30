@@ -3531,19 +3531,29 @@ export async function handoffProductToEcosystem(
       wordCount: s.wordCount
     }));
 
+    const deliveryTitle = product.title.slice(0, 160);
+    const deliveryType = product.format === "course" ? "course" : "digital_download";
+    const welcomeNote = `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000);
+    const accessInstructions = `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000);
     await deliveryRef.set({
       id: deliveryRef.id,
       userId: ownerId,
-      title: product.title.slice(0, 160),
-      deliveryType: product.format === "course" ? "course" : "digital_download",
-      welcomeNote: `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000),
-      accessInstructions: `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000),
+      businessId: productProject.businessId,
+      sourceProjectId: productProject.id,
+      sourceProductId: product.id,
+      sourceVersionId: pinnedVersion.id,
+      title: deliveryTitle,
+      deliveryType,
+      welcomeNote,
+      accessInstructions,
       modules,
       enrolledEmails: [],
       linkedProductId: product.id,
       linkedVersionId: pinnedVersion.id,
       accessToken: randomUUID().slice(0, 12),
       status: "draft",
+      version: 1,
+      versions: [{ version: 1, savedAt: now, title: deliveryTitle, deliveryType, welcomeNote, accessInstructions, modules }],
       createdAt: now,
       updatedAt: now
     });

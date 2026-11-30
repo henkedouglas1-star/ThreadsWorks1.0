@@ -19,6 +19,9 @@ ProductWorks maps approved source-product fields into FunnelWorks' `landing_page
 ### StoreWorks implementation checkpoint
 ProductWorks creates a native StoreWorks catalog draft at a zero price and exposes an exact-record callback. StoreWorks edit/save validates non-negative cents, checks listing ownership, and preserves draft state and linked source version. Automated receiver lifecycle and owner-isolation tests are added. Live/mobile edit acceptance and Stripe Connect checkout/payout verification remain open.
 
+### DeliveryWorks implementation checkpoint
+ProductWorks creates a versioned draft portal with source/business lineage and no enrolled users. The handoff opens the exact DeliveryWorks item. Owner-only updates preserve source modules, access token and draft state while recording welcome/access edits. Automated receiver lifecycle tests are added. Live/mobile portal and authorized fulfillment acceptance remain open.
+
 ## Shared contract
 Return destination app, destination record ID, source product ID, immutable source version ID, schema version and state. Use explicit user confirmation with a preview of the fields shared. Never transfer unrelated personal data or private source notes. Preserve source provenance; generated text is not verified user fact. Verify source ownership and destination authorization on the server. Deny cross-user or cross-business access. Use stable idempotency keys scoped to owner, source version and destination; atomic creation or safe reconciliation prevents duplicate drafts on retries. Save edits before pinning the source version. Never overwrite user edits on retry. A new source version may create a new draft or explicitly update an existing one with confirmation. Return a usable Open Draft action pointing at the exact receiving record; handle unavailable apps gracefully. No automatic publishing, charging, emailing or enrollment.
 
