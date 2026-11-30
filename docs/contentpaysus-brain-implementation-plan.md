@@ -1,3 +1,22 @@
+# Sole development objective — ContentPaysUs AI Business Operating System
+
+This mandate supersedes competing feature-expansion priorities. Freeze unrelated additions. Prioritize functional existing applications, shared intelligence, operational handoffs, and a centralized business operations control layer. Membership, storefront, studio usability, security and reliability work remain in scope only insofar as they enable the connected system.
+
+## Business Operations Control
+Build on existing workspace, projects, shared intelligence and automation services. Do not create competing intelligence stores or a second workflow engine without an audited necessity. Provide a central view of business objectives, connected assets, tasks, operational workflows, outstanding decisions, dependencies, failures and verified outcomes. AI proposes a prioritized plan using authorized current context; a deterministic execution layer validates app capabilities, user permissions, prerequisites and schemas. Persist each workflow and step, inputs, output references, approval state, attempts and audit history. Support pause, cancel, retry, resume and reconciliation without duplicate side effects.
+
+Read-only analysis and internal draft preparation may run within authorized scope. External publishing, messages, purchases, financial actions, customer enrollment, disclosure of private information and destructive changes require appropriate explicit authorization and safeguards. Never execute arbitrary model-generated commands. Use allowlisted typed actions, server-side authorization, idempotency, resource and cost limits, and human review where required. Show the difference between planned, blocked, running, completed and verified. Never present a draft as a completed business outcome.
+
+## Priority and completion
+P0: inventory all existing features and persistence paths; fix ownership, scope and intelligence retrieval gaps. Establish shared contracts and a tested ProductWorks-to-receiver vertical slice.
+P1: implement and validate each remaining feature adapter and receiving workflow; integrate eligible historical assets and lifecycle changes.
+P2: expose the central operations control layer using proven adapters; test multi-app workflows, interruption recovery, user approval and outcome verification.
+P3: finish missing dependencies and live acceptance; maintain evidence-based feature coverage and readiness.
+
+Deliver incremental reviewed releases with regression tests. No unrelated new features. Completion requires demonstrated end-to-end operations across all registered applications and eligible features, with explicit tracking of any external dependency blockers. Documentation or successful database writes alone do not qualify as operational completion.
+
+---
+
 # ContentPaysUs Brain — implementation plan
 
 ## Objective
