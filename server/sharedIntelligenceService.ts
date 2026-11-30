@@ -13,6 +13,7 @@ import type {
 } from "../src/types/sharedIntelligence";
 import { loadBusinessProfile } from "./businessProfileService";
 import { loadApprovedDiscoveryContextSummary } from "./businessDiscoveryService";
+import { getHistoricalContentBackfillStatus } from "./historicalContentBackfillService";
 
 /**
  * Shared Intelligence Infrastructure (Commercial Foundation 1)
@@ -153,6 +154,7 @@ export interface SharedIntelligenceResponse {
     recentTopics: string[];
     totalSavedPosts: number;
     hasContentHistory: boolean;
+    historySource?: "complete_historical_index" | "current_library_sample";
   };
   performanceSignals?: {
     provenance: "verified_platform_data";
@@ -161,6 +163,8 @@ export interface SharedIntelligenceResponse {
     medianViews: number | null;
     avgEngagementRate: number | null;
     topPerformingTopics: string[];
+    staleMetricsCount?: number;
+    historySource?: "complete_historical_index" | "current_analytics_sample";
   };
   savedContributions: ProvenanceTaggedFact[];
   discoveryIntelligence?: {
@@ -346,6 +350,98 @@ function computeMedian(numbers: number[]): number | null {
   return Math.round(sorted[mid]);
 }
 
+interface HistoricalIndexSummary {
+  totalPosts: number;
+  recentTopics: string[];
+  hasRealMetrics: boolean;
+  analyzedPostsCount: number;
+  medianViews: number | null;
+  avgEngagementRate: number | null;
+  topPerformingTopics: string[];
+  staleMetricsCount: number;
+}
+
+async function loadCompletedHistoricalIndex(
+  db: Firestore,
+  userId: string,
+  businessId: string
+): Promise<HistoricalIndexSummary | null> {
+  const status = await getHistoricalContentBackfillStatus(db, userId, businessId);
+  if (status.status !== "complete" || status.schemaVersion !== 2) return null;
+
+  const postsByCanonicalId = new Map<string, { sourceId: string; topic: string; publishedAt: string }>();
+  const metricsByPost = new Map<string, Record<string, any>>();
+  let cursor: string | null = null;
+  while (true) {
+    let query: any = db.collection("shared_intelligence_historical_content")
+      .where("ownerId", "==", userId)
+      .orderBy("__name__");
+    if (cursor) query = query.startAfter(cursor);
+    const snapshot = await query.limit(100).get();
+    if (snapshot.empty) break;
+    for (const doc of snapshot.docs) {
+      const record = doc.data() || {};
+      if (record.schemaVersion !== 2 || record.businessId !== businessId) continue;
+      if (record.sourceCollection === "posts") {
+        const sourceId = String(record.sourceId || "");
+        const ids = Array.isArray(record.platformIds) ? record.platformIds.filter((id: unknown): id is string => typeof id === "string") : [];
+        const canonicalId = ids.find((id: string) => id !== sourceId) || sourceId;
+        const post = {
+          sourceId,
+          topic: typeof record.topic === "string" ? record.topic.trim() : "",
+          publishedAt: String(record.publishedAt || record.createdAt || "")
+        };
+        const existing = postsByCanonicalId.get(canonicalId);
+        if (!existing || post.publishedAt > existing.publishedAt) postsByCanonicalId.set(canonicalId, post);
+      } else if (record.sourceCollection === "analytics_posts" && record.status === "published" && record.metricsAvailable === true && typeof record.linkedPostId === "string") {
+        const prior = metricsByPost.get(record.linkedPostId);
+        const observedAt = String(record.observedAt || "");
+        if (!prior || observedAt > String(prior.observedAt || "")) metricsByPost.set(record.linkedPostId, record);
+      }
+    }
+    cursor = snapshot.docs[snapshot.docs.length - 1]?.id || null;
+    if (snapshot.size < 100) break;
+  }
+
+  const posts = Array.from(postsByCanonicalId.values());
+  const topics = new Set<string>();
+  for (const post of [...posts].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))) {
+    if (post.topic) topics.add(post.topic);
+    if (topics.size >= 8) break;
+  }
+  const topicsByPost = new Map(posts.map((post) => [post.sourceId, post.topic]));
+  const views: number[] = [];
+  const engagementRates: number[] = [];
+  const topicScores = new Map<string, number>();
+  let staleMetricsCount = 0;
+  for (const item of metricsByPost.values()) {
+    if (item.metricFreshness === "stale") staleMetricsCount++;
+    const metrics = item.metrics || {};
+    const available = item.metricFieldAvailability || {};
+    const hasViews = available.views === true && typeof metrics.views === "number";
+    const allInteractions = ["likes", "replies", "reposts", "quotes"].every((key) => available[key] === true && typeof metrics[key] === "number");
+    const viewsValue = hasViews ? metrics.views : null;
+    const interactions = allInteractions ? metrics.likes + metrics.replies + metrics.reposts + metrics.quotes : null;
+    if (viewsValue !== null) views.push(viewsValue);
+    if (viewsValue !== null && viewsValue > 0 && interactions !== null) {
+      engagementRates.push((interactions / viewsValue) * 100);
+      const topic = topicsByPost.get(String(item.linkedPostId)) || "";
+      if (topic) topicScores.set(topic, (topicScores.get(topic) || 0) + interactions + viewsValue * 0.01);
+    }
+  }
+  const topPerformingTopics = Array.from(topicScores.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([topic]) => topic);
+  return {
+    totalPosts: posts.length,
+    recentTopics: Array.from(topics),
+    hasRealMetrics: metricsByPost.size > 0,
+    analyzedPostsCount: metricsByPost.size,
+    medianViews: computeMedian(views),
+    avgEngagementRate: engagementRates.length ? Number((engagementRates.reduce((sum, rate) => sum + rate, 0) / engagementRates.length).toFixed(2)) : null,
+    topPerformingTopics,
+    staleMetricsCount
+  };
+}
+
 /**
  * Retrieves real, ownership-verified, provenance-labeled Shared Intelligence context.
  * Never fabricates fallback audience pain points, offers, or analytics metrics.
@@ -382,6 +478,12 @@ export async function retrieveSharedIntelligenceContext(
       actualChars: 0,
       budgetTruncated: false
     }
+  };
+
+  let historicalIndex: HistoricalIndexSummary | null | undefined;
+  const getHistoricalIndex = async () => {
+    if (historicalIndex === undefined) historicalIndex = await loadCompletedHistoricalIndex(db, userId, businessId);
+    return historicalIndex;
   };
 
   let loadedBusinessProfile: BusinessProfileRecord | null = null;
@@ -653,26 +755,33 @@ export async function retrieveSharedIntelligenceContext(
   // 4. Content Context (Real posts in Firestore)
   if (targetDomains.includes("content")) {
     try {
-      const postsSnap = await db
-        .collection("posts")
-        .where("userId", "==", userId)
-        .limit(15)
-        .get();
-
-      const topics = new Set<string>();
-      postsSnap.docs.forEach((doc) => {
-        const d = doc.data() || {};
-        if (typeof d.topic === "string" && d.topic.trim()) topics.add(d.topic.trim());
-        if (typeof d.pillarTitle === "string" && d.pillarTitle.trim()) topics.add(d.pillarTitle.trim());
-      });
-
-      response.contentContext = {
-        provenance: "verified_platform_data",
-        recentTopics: Array.from(topics).slice(0, 8),
-        totalSavedPosts: postsSnap.size,
-        hasContentHistory: postsSnap.size > 0
-      };
-      if (postsSnap.size > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
+      const history = await getHistoricalIndex();
+      if (history) {
+        response.contentContext = {
+          provenance: "verified_platform_data",
+          recentTopics: history.recentTopics,
+          totalSavedPosts: history.totalPosts,
+          hasContentHistory: history.totalPosts > 0,
+          historySource: "complete_historical_index"
+        };
+        if (history.totalPosts > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
+      } else {
+        const postsSnap = await db.collection("posts").where("userId", "==", userId).limit(15).get();
+        const topics = new Set<string>();
+        postsSnap.docs.forEach((doc) => {
+          const d = doc.data() || {};
+          if (typeof d.topic === "string" && d.topic.trim()) topics.add(d.topic.trim());
+          if (typeof d.pillarTitle === "string" && d.pillarTitle.trim()) topics.add(d.pillarTitle.trim());
+        });
+        response.contentContext = {
+          provenance: "verified_platform_data",
+          recentTopics: Array.from(topics).slice(0, 8),
+          totalSavedPosts: postsSnap.size,
+          hasContentHistory: postsSnap.size > 0,
+          historySource: "current_library_sample"
+        };
+        if (postsSnap.size > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
+      }
       response.metadata.domainsLoaded.push("content");
     } catch (err) {
       console.warn("[SHARED_INTELLIGENCE] Failed reading posts:", err);
@@ -682,6 +791,21 @@ export async function retrieveSharedIntelligenceContext(
   // 5. Real Performance Signals (STRICTLY from analytics_posts; NEVER fabricated 50 / 3.5!)
   if (targetDomains.includes("performance")) {
     try {
+      const history = await getHistoricalIndex();
+      if (history) {
+        response.performanceSignals = {
+          provenance: "verified_platform_data",
+          hasRealMetrics: history.hasRealMetrics,
+          analyzedPostsCount: history.analyzedPostsCount,
+          medianViews: history.medianViews,
+          avgEngagementRate: history.avgEngagementRate,
+          topPerformingTopics: history.topPerformingTopics,
+          staleMetricsCount: history.staleMetricsCount,
+          historySource: "complete_historical_index"
+        };
+        if (history.hasRealMetrics) response.provenanceSummary.verifiedPlatformDataCount += 1;
+        response.metadata.domainsLoaded.push("performance");
+      } else {
       const analyticsSnap = await db
         .collection("analytics_posts")
         .where("userId", "==", userId)
@@ -691,29 +815,28 @@ export async function retrieveSharedIntelligenceContext(
       const viewsList: number[] = [];
       const engagementRates: number[] = [];
       const rankedTopics: Array<{ text: string; score: number }> = [];
+      let analyzedPostsCount = 0;
 
       analyticsSnap.docs.forEach((doc) => {
         const d = doc.data() || {};
         const metrics = (d.metrics as Record<string, any>) || {};
-        const views = typeof metrics.views === "number" && metrics.views >= 0 ? metrics.views : null;
-        const likes = typeof metrics.likes === "number" ? metrics.likes : 0;
-        const replies = typeof metrics.replies === "number" ? metrics.replies : 0;
-        const reposts = typeof metrics.reposts === "number" ? metrics.reposts : 0;
-        const quotes = typeof metrics.quotes === "number" ? metrics.quotes : 0;
-        const interactions = likes + replies + reposts + quotes;
+        const available = (d.metricFieldAvailability as Record<string, boolean>) || {};
+        const views = available.views === true && typeof metrics.views === "number" && metrics.views >= 0 ? metrics.views : null;
+        const hasInteractions = ["likes", "replies", "reposts", "quotes"].every((key) => available[key] === true && typeof metrics[key] === "number");
+        const interactions = hasInteractions ? metrics.likes + metrics.replies + metrics.reposts + metrics.quotes : null;
+        if (views !== null || interactions !== null) analyzedPostsCount++;
 
         if (views !== null) {
           viewsList.push(views);
-          if (views > 0) {
-            engagementRates.push((interactions / views) * 100);
-          }
+          if (views > 0 && interactions !== null) engagementRates.push((interactions / views) * 100);
         }
         if (typeof d.text === "string" && d.text.trim()) {
-          rankedTopics.push({ text: d.text.trim().slice(0, 90), score: interactions + (views || 0) * 0.01 });
+          const score = (interactions ?? 0) + (views ?? 0) * 0.01;
+          if (views !== null || interactions !== null) rankedTopics.push({ text: d.text.trim().slice(0, 90), score });
         }
       });
 
-      const hasRealMetrics = analyticsSnap.size > 0;
+      const hasRealMetrics = analyzedPostsCount > 0;
       const medianViews = hasRealMetrics ? computeMedian(viewsList) : null;
       const avgEngagementRate =
         hasRealMetrics && engagementRates.length > 0
@@ -725,13 +848,15 @@ export async function retrieveSharedIntelligenceContext(
       response.performanceSignals = {
         provenance: "verified_platform_data",
         hasRealMetrics,
-        analyzedPostsCount: analyticsSnap.size,
+        analyzedPostsCount,
         medianViews,
         avgEngagementRate,
-        topPerformingTopics: rankedTopics.slice(0, 3).map((t) => t.text)
+        topPerformingTopics: rankedTopics.slice(0, 3).map((t) => t.text),
+        historySource: "current_analytics_sample"
       };
       if (hasRealMetrics) response.provenanceSummary.verifiedPlatformDataCount += 1;
       response.metadata.domainsLoaded.push("performance");
+      }
     } catch (err) {
       console.warn("[SHARED_INTELLIGENCE] Failed reading analytics_posts:", err);
     }
