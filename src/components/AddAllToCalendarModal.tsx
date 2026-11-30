@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { planDailyGapAssignments } from "../lib/calendarGapPlanner";
+import { getDocsFromServer } from "firebase/firestore";
 import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ArrowRight } from "lucide-react";
 import { GeneratedPost } from "../context/ContentPersistenceContext";
 import { db, auth, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
@@ -28,6 +30,10 @@ export default function AddAllToCalendarModal({
   onNavigateToTab,
   onSuccess
 }: AddAllToCalendarModalProps) {
+  const [gapMode, setGapMode] = useState(false);
+  const [gapPreview, setGapPreview] = useState<{id:string; scheduledFor:string}[]>([]);
+  const [gapBusy, setGapBusy] = useState(false);
+  const gapLock = useRef(false);
   const [startDate, setStartDate] = useState<string>("");
   const [postingTime, setPostingTime] = useState<string>("09:00");
   const [alreadyScheduledIds, setAlreadyScheduledIds] = useState<Set<string>>(new Set());
@@ -145,6 +151,23 @@ export default function AddAllToCalendarModal({
   const alreadyScheduledCount = alreadyScheduledIds.size;
   const isAllAlreadyScheduled = totalPostsCount > 0 && unscheduledCount === 0;
 
+  async function previewGaps() {
+    if (gapLock.current) return;
+    gapLock.current = true; setGapBusy(true); setErrorMessage(""); setGapPreview([]);
+    try {
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error("Sign in before previewing gaps.");
+      const snapshot = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",uid),where("status","==","Scheduled")));
+      if (auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+      const times = snapshot.docs.map(d => d.data().scheduledFor).map(t => typeof t?.toDate === "function" ? t.toDate() : new Date(t)).filter(d => Number.isFinite(d.getTime())).map(d => d.toISOString());
+      const day = new Date(startDate + "T00:00:00");
+      const plan = planDailyGapAssignments(day, unscheduledPosts.map(p=>p.id), times);
+      setGapPreview(plan.slots);
+      if (!plan.slots.length) setErrorMessage("No available gaps on this day.");
+    } catch(e) { setErrorMessage(e instanceof Error ? e.message : "Unable to preview gaps."); }
+    finally { gapLock.current=false; setGapBusy(false); }
+  }
+
   // Parse start date & calculate end date
   const computeDates = () => {
     if (!startDate || !postingTime) {
@@ -176,6 +199,7 @@ export default function AddAllToCalendarModal({
   // Handle batch scheduling
   const handleConfirmAddAll = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (gapMode) return;
 
     if (unscheduledCount === 0) {
       return;
@@ -552,7 +576,7 @@ export default function AddAllToCalendarModal({
 
                 <div className="rounded-xl border border-border-primary bg-bg-app p-3 space-y-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted font-mono">Frequency</span>
-                  <p className="text-xs font-bold text-brand-text-strong pt-1">1 post per day</p>
+                  <p className="text-xs font-bold text-brand-text-strong pt-1">{gapMode ? "20-minute gaps" : "1 post per day"}</p>
                 </div>
               </div>
 
@@ -566,6 +590,7 @@ export default function AddAllToCalendarModal({
                 </div>
               )}
 
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={gapMode} disabled={gapBusy} onChange={e=>{setGapMode(e.target.checked);setGapPreview([]);setErrorMessage("");}}/>Fill Calendar Gaps</label>
               {/* Date and Time Inputs */}
               <div className="space-y-4">
                 <div>
@@ -584,7 +609,7 @@ export default function AddAllToCalendarModal({
                       const dd = String(now.getDate()).padStart(2, "0");
                       return `${yyyy}-${mm}-${dd}`;
                     })()}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {setStartDate(e.target.value);setGapPreview([]);}}
                     className="w-full rounded-xl border border-border-primary bg-bg-app px-3.5 py-2.5 text-xs text-text-primary focus:border-purple-500 focus:outline-none transition"
                   />
                 </div>
@@ -604,8 +629,13 @@ export default function AddAllToCalendarModal({
                 </div>
               </div>
 
+              {gapMode && <div className="space-y-2">
+                <button type="button" disabled={gapBusy || checkingDuplicates || !startDate} onClick={previewGaps} className="rounded-xl border border-border-primary px-4 py-2 text-sm">{gapBusy ? "Checking…" : "Preview available gaps"}</button>
+                {gapPreview.map(slot=><p key={slot.id} className="text-sm">{unscheduledPosts.find(p=>p.id===slot.id)?.title}: {new Date(slot.scheduledFor).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</p>)}
+                <p className="text-xs text-text-secondary">Preview only. Scheduling confirmation is not yet available in this mode.</p>
+              </div>}
               {/* Confirmation Preview Card */}
-              {startDate && postingTime && (
+              {!gapMode && startDate && postingTime && (
                 <div className="rounded-xl border border-border-secondary bg-bg-app/70 p-4 space-y-2.5">
                   <div className="flex items-center justify-between border-b border-border-primary pb-2">
                     <span className="text-xs font-bold text-text-primary">Ready To Add {unscheduledCount} Posts</span>
@@ -653,6 +683,7 @@ export default function AddAllToCalendarModal({
                 <button
                   type="submit"
                   id="confirm-add-all-btn"
+                  disabled={gapMode || gapBusy || checkingDuplicates}
                   className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-5 py-2.5 text-xs transition shadow-lg shadow-purple-500/20 cursor-pointer active:scale-[0.98]"
                 >
                   <Calendar className="h-4 w-4" />
