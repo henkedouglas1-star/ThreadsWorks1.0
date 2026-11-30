@@ -59,6 +59,7 @@ import { MyProductsView } from "./productworks/MyProductsView";
 
 interface ProductWorksStudioProps {
   onNavigateToThreadsWorksLibrary?: () => void;
+  onOpenEcosystemDraft?: (appId: "offerworks" | "funnelworks" | "storeworks" | "deliveryworks", assetId: string) => void;
   onOpenOriginalStudio?: () => void;
 }
 
@@ -94,6 +95,7 @@ function safeSessionRemove(key: string): void {
 
 export function ProductWorksStudio({
   onNavigateToThreadsWorksLibrary,
+  onOpenEcosystemDraft,
   onOpenOriginalStudio
 }: ProductWorksStudioProps) {
   const [view, setView] = useState<StudioView>("create");
@@ -1265,6 +1267,7 @@ export function ProductWorksStudio({
           }}
           onBackToList={() => setView("products")}
           onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
+          onOpenEcosystemDraft={onOpenEcosystemDraft}
         />
       )}
 
