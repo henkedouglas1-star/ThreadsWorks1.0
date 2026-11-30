@@ -4790,6 +4790,7 @@ export async function handoffProductToEcosystem(
   }
 
   const product = await getProduct(db, ownerId, productId);
+  const productProject = await getProject(db, ownerId, product.projectId);
   const completedSections = product.sections.filter((s) => s.status === "completed" && s.blocks.length > 0);
   if (completedSections.length === 0) {
     throw new ProductWorksConflictError(
@@ -4842,6 +4843,8 @@ export async function handoffProductToEcosystem(
       isPublished: false,
       scheduledFor: null,
       format: "thread",
+      businessId: productProject.businessId || "default",
+      sourceProjectId: productProject.id,
       sourceProductId: product.id,
       sourceVersionId: pinnedVersion.id,
       notes: `Editable promotional draft transferred from ProductWorks (v${pinnedVersion.versionNumber}). Review before scheduling or publishing.`,
@@ -4881,10 +4884,22 @@ export async function handoffProductToEcosystem(
       .join("\n")
       .slice(0, 2000);
 
+    const listingTitle = product.title.slice(0, 160);
+    const listingVersion = {
+      version: 1,
+      savedAt: now,
+      title: listingTitle,
+      description,
+      priceCents: 0
+    };
     await listingRef.set({
       id: listingRef.id,
       userId: ownerId,
-      title: product.title.slice(0, 160),
+      businessId: productProject.businessId || "default",
+      sourceProjectId: productProject.id,
+      sourceProductId: product.id,
+      sourceVersionId: pinnedVersion.id,
+      title: listingTitle,
       description,
       priceCents: 0,
       currency: "USD",
@@ -4895,6 +4910,8 @@ export async function handoffProductToEcosystem(
       linkedProductId: product.id,
       linkedVersionId: pinnedVersion.id,
       status: "draft",
+      version: 1,
+      versions: [listingVersion],
       createdAt: now,
       updatedAt: now
     });
@@ -4925,19 +4942,29 @@ export async function handoffProductToEcosystem(
       wordCount: s.wordCount
     }));
 
+    const deliveryTitle = product.title.slice(0, 160);
+    const deliveryType = product.format === "course" ? "course" : "digital_download";
+    const welcomeNote = `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000);
+    const accessInstructions = `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000);
     await deliveryRef.set({
       id: deliveryRef.id,
       userId: ownerId,
-      title: product.title.slice(0, 160),
-      deliveryType: product.format === "course" ? "course" : "digital_download",
-      welcomeNote: `Welcome to "${product.title}". ${product.promisedOutcome}`.slice(0, 2000),
-      accessInstructions: `Work through all ${completedSections.length} sections in order and complete the checklists and exercises in each chapter.`.slice(0, 2000),
+      businessId: productProject.businessId || "default",
+      sourceProjectId: productProject.id,
+      sourceProductId: product.id,
+      sourceVersionId: pinnedVersion.id,
+      title: deliveryTitle,
+      deliveryType,
+      welcomeNote,
+      accessInstructions,
       modules,
       enrolledEmails: [],
       linkedProductId: product.id,
       linkedVersionId: pinnedVersion.id,
       accessToken: randomUUID().slice(0, 12),
       status: "draft",
+      version: 1,
+      versions: [{ version: 1, savedAt: now, title: deliveryTitle, deliveryType, welcomeNote, accessInstructions, modules }],
       createdAt: now,
       updatedAt: now
     });
@@ -4960,30 +4987,77 @@ export async function handoffProductToEcosystem(
 
   // Structured draft asset handoff to OfferWorks / FunnelWorks
   const assetRef = db.collection("ecosystem_assets").doc();
+  const tableOfContents = completedSections
+    .map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`)
+    .join("\n");
+  const isOfferWorks = targetApp === "offerworks";
+  const isFunnelWorks = targetApp === "funnelworks";
+  const receiverInputs = isOfferWorks
+    ? { offerIdea: product.title, buyerOutcome: product.promisedOutcome }
+    : isFunnelWorks
+      ? {
+          offerName: product.title,
+          valuePoints: [product.subtitle, `For: ${product.targetAudience}`, `Outcome: ${product.promisedOutcome}`].filter(Boolean).join("\n")
+        }
+      : {};
+  const receiverSections: Record<string, string> = isOfferWorks
+    ? {
+        offerNameOptions: product.title,
+        corePromise: [product.subtitle, `Outcome: ${product.promisedOutcome}`].filter(Boolean).join("\n\n"),
+        deliverables: [
+          `Format: ${formatDef.label}`,
+          `${completedSections.length} completed sections · ${product.totalWordCount} words`,
+          "Included content:",
+          tableOfContents
+        ].join("\n\n"),
+        fitCriteria: `For: ${product.targetAudience}\nNot specified by the source product: define who this offer is not for before launch.`
+      }
+    : isFunnelWorks
+      ? {
+          heroSection: [product.title, product.subtitle, `For ${product.targetAudience}: ${product.promisedOutcome}`].filter(Boolean).join("\n\n"),
+          valueBullets: [
+            `Format: ${formatDef.label}`,
+            `${completedSections.length} completed sections · ${product.totalWordCount} words`,
+            tableOfContents
+          ].filter(Boolean).join("\n\n"),
+          ctaCopy: `Learn more about ${product.title}. Add a verified purchase or contact link before publishing.`
+        }
+      : {
+        productTitle: product.title,
+        subtitle: product.subtitle,
+        format: formatDef.label,
+        targetAudience: product.targetAudience,
+        promisedOutcome: product.promisedOutcome,
+        tableOfContents,
+        wordCount: String(product.totalWordCount),
+        qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
+        pinnedVersionId: pinnedVersion.id
+      };
   await assetRef.set({
     id: assetRef.id,
     userId: ownerId,
     appId: targetApp,
-    toolId: "productworks_handoff",
+    // OfferWorks consumes its native editor schema so the receiver opens with
+    // usable fields instead of an unrelated generic ProductWorks payload.
+    toolId: isOfferWorks ? "core_offer_builder" : isFunnelWorks ? "landing_page_copy" : "productworks_handoff",
     title: `${product.title} (${formatDef.label})`,
     projectId: product.projectId,
+    sourceProjectId: productProject.id,
+    businessId: productProject.businessId || "default",
     sourceProductId: product.id,
     sourceVersionId: pinnedVersion.id,
+    inputs: receiverInputs,
     status: "draft",
     provenance: "user_provided_fact",
     isolatedExperiment: false,
     version: pinnedVersion.versionNumber,
-    sections: {
-      productTitle: product.title,
-      subtitle: product.subtitle,
-      format: formatDef.label,
-      targetAudience: product.targetAudience,
-      promisedOutcome: product.promisedOutcome,
-      tableOfContents: completedSections.map((s, i) => `${i + 1}. ${s.title} — ${s.summary}`).join("\n"),
-      wordCount: String(product.totalWordCount),
-      qualityScore: product.validationReport ? `${product.validationReport.overallScore}/100` : "Not yet validated",
-      pinnedVersionId: pinnedVersion.id
-    },
+    versions: [{
+      version: pinnedVersion.versionNumber,
+      savedAt: now,
+      sections: receiverSections,
+      inputs: receiverInputs
+    }],
+    sections: receiverSections,
     createdAt: now,
     updatedAt: now
   });
