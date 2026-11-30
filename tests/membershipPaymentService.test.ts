@@ -42,3 +42,10 @@ test("checkout requires matching unconsumed intent, subscription, customer and p
   assert.equal(validateMembershipCheckout(session, { ...subscription, livemode: true }, intent, prices, 1000), null);
   assert.equal(validateMembershipCheckout(session, subscription, null, prices, 1000), null);
 });
+
+test("server-created single-use checkout validates its exact Checkout Session", () => {
+  const sessionIntent = { userId: "verified_user", reference: "opaque_test_reference", planId: "contentpaysclub", checkoutSessionId: "cs_test", livemode: false, expiresAt: 2000 };
+  const checkoutSession = { id: "cs_test", client_reference_id: "opaque_test_reference", mode: "subscription", payment_status: "paid", subscription: "sub_test", customer: "cus_test", livemode: false };
+  assert.equal(validateMembershipCheckout(checkoutSession, subscription, sessionIntent, prices, 1000), "contentpaysclub");
+  assert.equal(validateMembershipCheckout({ ...checkoutSession, id: "cs_other" }, subscription, sessionIntent, prices, 1000), null);
+});
