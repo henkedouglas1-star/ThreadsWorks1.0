@@ -19,6 +19,7 @@ import {
   dispatchProductWorksTask,
   cancelProductGenerationJob,
   claimProductGenerationJob,
+  createProductCampaignDrafts,
   createProductExport,
   evaluateProductQualityDeterministic,
   executeProductGenerationJob,
@@ -2145,4 +2146,47 @@ test("ProductWorks 2.0: Planning rate limiter bounds repeated uncached strategy 
   assert.equal(bpRes.project.id, savedDraft.id);
 });
 
+
+
+test("ProductWorks campaigns save version-pinned Threads drafts atomically and sync campaign references to intelligence", async () => {
+  const db = createMockFirestore();
+  const created = await startProductGenerationJob(db, {
+    ownerId: "campaign_owner",
+    input: { idea: "A practical guide to building a repeatable creator content workflow.", format: "guide" },
+    aiProvider: createStubAiProvider(),
+    runInline: true
+  });
+  const posts = [1, 2, 3, 4].map((n) => ({ title: `Campaign post ${n}`, hook: `Hook ${n}`, singlePost: `Useful product insight ${n}.`, category: "trust" }));
+  await assert.rejects(() => createProductCampaignDrafts(db, "other_owner", created.product.id, { requestId: "request-campaign-1", objective: "Share this product with the audience", requestedCount: 4, posts }), ProductWorksAccessError);
+  await assert.rejects(() => createProductCampaignDrafts(db, "campaign_owner", created.product.id, { requestId: "bad-count", objective: "Share this product", requestedCount: 3, posts: posts.slice(0, 3) }));
+  await assert.rejects(() => createProductCampaignDrafts(db, "campaign_owner", created.product.id, { requestId: "too-long", objective: "Share this product", requestedCount: 1, posts: [{ singlePost: "x".repeat(501) }] }));
+
+  const first = await createProductCampaignDrafts(db, "campaign_owner", created.product.id, { requestId: "request-campaign-1", objective: "Teach the audience useful product ideas", requestedCount: 4, posts });
+  assert.equal(first.reused, false);
+  assert.equal(first.intelligenceSynced, true);
+  assert.equal(first.campaign.status, "drafts_created");
+  assert.equal(first.campaign.businessId, created.project.businessId);
+  assert.equal(first.campaign.productVersionId, first.posts[0].sourceVersionId);
+  assert.equal(first.campaign.postIds.length, 4);
+  assert.ok(first.posts.every((post) => post.status === "draft" && post.isPublished === false && post.scheduledFor === null));
+  assert.ok(first.posts.every((post) => post.sourceProductId === created.product.id && post.sourceCampaignId === first.campaign.id));
+  const projection = (await db.collection("shared_intelligence_historical_content").doc(
+    (await import("node:crypto")).createHash("sha256").update(["campaign_owner", created.project.businessId, "post", first.posts[0].id].join("\u0000")).digest("hex")
+  ).get()).data();
+  assert.equal(projection?.sourceProductId, created.product.id);
+  assert.equal(projection?.sourceVersionId, first.campaign.productVersionId);
+  assert.equal(projection?.sourceCampaignId, first.campaign.id);
+
+  const retry = await createProductCampaignDrafts(db, "campaign_owner", created.product.id, {
+    requestId: "request-campaign-1", objective: "Teach the audience useful product ideas", requestedCount: 4,
+    posts: posts.map((post) => ({ ...post, singlePost: "A regenerated draft must not overwrite the saved campaign." }))
+  });
+  assert.equal(retry.reused, true);
+  assert.equal(retry.campaign.id, first.campaign.id);
+  assert.equal(retry.posts.length, 4);
+  assert.equal(retry.posts[0].singlePost, posts[0].singlePost);
+  await assert.rejects(() => createProductCampaignDrafts(db, "campaign_owner", created.product.id, { requestId: "request-campaign-1", objective: "Different objective", requestedCount: 4, posts }));
+  await assert.rejects(() => createProductCampaignDrafts(db, "campaign_owner", created.product.id, { requestId: "request-campaign-1", objective: "Teach the audience useful product ideas", requestedCount: 1, posts: posts.slice(0, 1) }));
+  assert.equal(db._store.get("posts")?.size, 4);
+});
 
