@@ -1,6 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { configuredMembershipPrices, resolvePaidMembership, validateMembershipCheckout } from "./membershipPaymentService";
-import { MEMBERSHIP_INTENT_COLLECTION, membershipLinkId } from "./membershipCheckoutIntent";
+import { MEMBERSHIP_INTENT_COLLECTION, MEMBERSHIP_LOCK_COLLECTION, membershipCheckoutLockId, membershipLinkId } from "./membershipCheckoutIntent";
 
 export const MEMBERSHIP_SUBSCRIPTIONS = "membership_subscriptions";
 const validId = (value: unknown, prefix: string): value is string =>
@@ -35,6 +35,10 @@ export async function handleMembershipEvent(db: Firestore, stripe: any, event: a
       const [intentSnap, recordSnap] = await Promise.all([tx.get(intentRef), tx.get(record)]);
       const intent = intentSnap.data();
       if (recordSnap.exists) return;
+      if (!intent?.userId) return;
+      const ownedLockRef = db.collection(MEMBERSHIP_LOCK_COLLECTION).doc(membershipCheckoutLockId(intent.userId));
+      const lockSnap = await tx.get(ownedLockRef);
+      if (lockSnap.exists && lockSnap.data()?.reference !== obj.client_reference_id) return;
       // Use signed session creation time for delayed deliveries, not receipt time.
       const created = Number(obj.created) * 1000;
       if (!Number.isFinite(created) || !intent || created < intent.createdAt) return;
@@ -43,6 +47,7 @@ export async function handleMembershipEvent(db: Firestore, stripe: any, event: a
       tx.create(record, {userId: intent.userId, planId: plan, subscriptionId, customerId: subscription.customer,
         livemode: event.livemode, active: true, status: subscription.status, updatedAt: Date.now(), eventCreated: event.created});
       tx.update(intentRef, {consumedAt: Date.now(), subscriptionId});
+      if (lockSnap.exists) tx.delete(ownedLockRef);
     });
   } else if (existing.exists) {
     await db.runTransaction(async tx => {
