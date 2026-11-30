@@ -40,22 +40,10 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
     const planIdsSet = new Set<string>();
     subSnapshot.docs.forEach(doc => {
       const data = doc.data();
-      if (data.planId && (data.livemode === isLive || mode !== "live")) {
+      if (data.planId && data.livemode === isLive && (mode === "live" || mode === "test")) {
         planIdsSet.add(data.planId);
       }
     });
-
-    // Also check user doc for legacy plan flags
-    const userDoc = await db.collection("users").doc(userId).get();
-    if (userDoc.exists) {
-      const userData = userDoc.data();
-      if (userData?.subscriptionActive || userData?.subscriptionTier === "pro") {
-        planIdsSet.add("threadsworks-pro");
-      }
-      if (userData?.activePlanIds && Array.isArray(userData.activePlanIds)) {
-        userData.activePlanIds.forEach((p: string) => planIdsSet.add(p));
-      }
-    }
 
     activePlanIds = Array.from(planIdsSet).sort();
   } catch (err) {
@@ -113,7 +101,7 @@ export async function checkFeatureAccess(userId: string, appId: string): Promise
     const allowed = await verifyAppAccess(db, userId, appId);
     return { allowed, isExempt: allowed, reason: allowed ? undefined : "Access required." };
   } catch (err) {
-    return { allowed: true, isExempt: true };
+    return { allowed: false, isExempt: false, reason: "Access verification unavailable." };
   }
 }
 
