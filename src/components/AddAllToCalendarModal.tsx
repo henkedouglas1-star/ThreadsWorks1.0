@@ -278,21 +278,24 @@ export default function AddAllToCalendarModal({
           ...(!existingCloudId ? { createdAt: nowIso } : {}),
         });
 
-        // 1. Write to Firestore (update in-place if already saved to library, else create)
-        let docId = existingCloudId || post.id;
-        try {
-          if (existingCloudId) {
-            await withTimeout(setDoc(doc(db, "posts", existingCloudId), payload, { merge: true }), 6000, false);
-            docId = existingCloudId;
-          } else {
-            const collectionRef = collection(db, "posts");
-            const docRef = await withTimeout(addDoc(collectionRef, payload), 6000, false);
-            docId = docRef.id;
-          }
-        } catch (dbErr) {
-          handleFirestoreError(dbErr, existingCloudId ? OperationType.UPDATE : OperationType.CREATE, "posts");
-          console.warn(`Firestore write warning for post ${i + 1}, fallback to offline:`, dbErr);
+        // Only confirmed server transactions may be reflected as scheduled locally.
+        const token = await auth.currentUser?.getIdToken();
+        if (!token || auth.currentUser?.uid !== userId) throw new Error("Sign in again before scheduling.");
+        const response = await fetch("/api/posts/bulk-schedule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            single: { id: existingCloudId || undefined, scheduledFor: postDate.toISOString(), title: postTitle,
+              threadParts: parts, topic: primaryTopic, topics: normalizedTopics, pillarTitle: post.pillarTitle, sourceIdeaId: post.sourceIdeaId }
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.scheduled?.[0]?.id || result.scheduled[0].scheduledFor !== postDate.toISOString()) {
+          throw new Error(result.error || "Scheduling could not be confirmed.");
         }
+        const docId = result.scheduled[0].id;
+        if (auth.currentUser?.uid !== userId) throw new Error("Account changed during scheduling.");
 
         // 2. Write to local offline storage library without creating duplicates
         const localDoc = {
@@ -375,7 +378,7 @@ export default function AddAllToCalendarModal({
       if (onSuccess) onSuccess(successfulAdds);
     } else if (successfulAdds > 0) {
       setStatusState("partial");
-      if (onSuccess) onSuccess(successfulAdds);
+      // Preserve remaining generated posts for retry after partial success.
     } else {
       setStatusState("failed");
       setErrorMessage("Could not schedule posts. Please check your connection and try again.");
