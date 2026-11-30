@@ -155,6 +155,7 @@ export interface SharedIntelligenceResponse {
     totalSavedPosts: number;
     hasContentHistory: boolean;
     historySource?: "complete_historical_index" | "current_library_sample";
+    examples?: Array<{ sourcePostId: string; topic: string; textSnippet: string; publishedAt: string; isFavorite: boolean; metrics?: Record<string, number> }>;
   };
   performanceSignals?: {
     provenance: "verified_platform_data";
@@ -350,9 +351,20 @@ function computeMedian(numbers: number[]): number | null {
   return Math.round(sorted[mid]);
 }
 
+function sanitizeHistoricalSnippet(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email]")
+    .replace(/https?:\/\/\S+/gi, "[link]")
+    .replace(/\+?\d[\d\s().-]{7,}\d/g, "[phone]")
+    .trim()
+    .slice(0, 280);
+}
+
 interface HistoricalIndexSummary {
   totalPosts: number;
   recentTopics: string[];
+  examples: Array<{ sourcePostId: string; topic: string; textSnippet: string; publishedAt: string; isFavorite: boolean; metrics?: Record<string, number> }>;
   hasRealMetrics: boolean;
   analyzedPostsCount: number;
   medianViews: number | null;
@@ -369,7 +381,7 @@ async function loadCompletedHistoricalIndex(
   const status = await getHistoricalContentBackfillStatus(db, userId, businessId);
   if (status.status !== "complete" || status.schemaVersion !== 2) return null;
 
-  const postsByCanonicalId = new Map<string, { sourceId: string; topic: string; publishedAt: string }>();
+  const postsByCanonicalId = new Map<string, { sourceId: string; topic: string; publishedAt: string; status: string; textSnippet: string; isFavorite: boolean }>();
   const metricsByPost = new Map<string, Record<string, any>>();
   let cursor: string | null = null;
   while (true) {
@@ -389,7 +401,10 @@ async function loadCompletedHistoricalIndex(
         const post = {
           sourceId,
           topic: typeof record.topic === "string" ? record.topic.trim() : "",
-          publishedAt: String(record.publishedAt || record.createdAt || "")
+          publishedAt: String(record.publishedAt || record.createdAt || ""),
+          status: String(record.status || ""),
+          textSnippet: sanitizeHistoricalSnippet(record.textSummary),
+          isFavorite: record.isFavorite === true
         };
         const existing = postsByCanonicalId.get(canonicalId);
         if (!existing || post.publishedAt > existing.publishedAt) postsByCanonicalId.set(canonicalId, post);
@@ -404,6 +419,18 @@ async function loadCompletedHistoricalIndex(
   }
 
   const posts = Array.from(postsByCanonicalId.values());
+  const examples = posts.filter((post) => post.status === "published" && post.textSnippet)
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 8)
+    .map((post) => {
+      const analytics = metricsByPost.get(post.sourceId);
+      const availability = analytics?.metricFieldAvailability || {};
+      const sourceMetrics = analytics?.metrics || {};
+      const metrics: Record<string, number> = {};
+      for (const key of ["views", "likes", "replies", "reposts", "quotes"]) {
+        if (availability[key] === true && typeof sourceMetrics[key] === "number" && Number.isFinite(sourceMetrics[key]) && sourceMetrics[key] >= 0) metrics[key] = sourceMetrics[key];
+      }
+      return { sourcePostId: post.sourceId, topic: post.topic, textSnippet: post.textSnippet, publishedAt: post.publishedAt, isFavorite: post.isFavorite, ...(Object.keys(metrics).length ? { metrics } : {}) };
+    });
   const topics = new Set<string>();
   for (const post of [...posts].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))) {
     if (post.topic) topics.add(post.topic);
@@ -433,6 +460,7 @@ async function loadCompletedHistoricalIndex(
   return {
     totalPosts: posts.length,
     recentTopics: Array.from(topics),
+    examples,
     hasRealMetrics: metricsByPost.size > 0,
     analyzedPostsCount: metricsByPost.size,
     medianViews: computeMedian(views),
@@ -762,7 +790,8 @@ export async function retrieveSharedIntelligenceContext(
           recentTopics: history.recentTopics,
           totalSavedPosts: history.totalPosts,
           hasContentHistory: history.totalPosts > 0,
-          historySource: "complete_historical_index"
+          historySource: "complete_historical_index",
+          examples: history.examples
         };
         if (history.totalPosts > 0) response.provenanceSummary.verifiedPlatformDataCount += 1;
       } else {

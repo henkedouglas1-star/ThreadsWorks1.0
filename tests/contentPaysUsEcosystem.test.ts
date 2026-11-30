@@ -536,6 +536,7 @@ test("Shared Intelligence consumes the complete paginated historical index beyon
       sourceId: `source-${i}`,
       platformIds: [`source-${i}`, `platform-${i}`],
       topic: `Topic ${i}`,
+      ...(i === 2 ? { status: "published", textSummary: "A short historical post; contact jane@example.com at 555-123-4567 https://private.example", isFavorite: true } : {}),
       publishedAt: `2026-11-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`
     };
   }
@@ -603,6 +604,10 @@ test("Shared Intelligence consumes the complete paginated historical index beyon
   assert.equal(result.contentContext?.historySource, "complete_historical_index");
   assert.equal(result.contentContext?.totalSavedPosts, 35);
   assert.equal(result.contentContext?.recentTopics.includes("Must not leak"), false);
+  const example = result.contentContext?.examples?.find((item) => item.sourcePostId === "source-2");
+  assert.equal(example?.textSnippet, "A short historical post; contact [email] at [phone] [link]");
+  assert.equal(example?.isFavorite, true);
+  assert.equal(example?.metrics?.views, 2);
   assert.equal(result.performanceSignals?.analyzedPostsCount, 34);
   assert.equal(result.performanceSignals?.medianViews, 19);
   assert.equal(result.performanceSignals?.topPerformingTopics.length, 3);

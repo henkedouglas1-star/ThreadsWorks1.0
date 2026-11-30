@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import express from "express";
 import type { Auth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
+import { retrieveSharedIntelligenceContext } from "./sharedIntelligenceService";
 import {
   cancelProductGenerationJob,
+  createProductCampaignDrafts,
   claimProductGenerationJob,
   createDraftProject,
   createProductExport,
@@ -286,6 +288,26 @@ export function createProductWorksRouter(
     }
   });
 
+  // GET /api/productworks/products/:id/campaign-context
+  router.get("/products/:id/campaign-context", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const product = await getProduct(db, caller.uid, req.params.id);
+      const project = await getProject(db, caller.uid, product.projectId);
+      const context = await retrieveSharedIntelligenceContext({
+        userId: caller.uid,
+        appId: "threadsworks",
+        businessId: project.businessId,
+        taskType: "product_content_campaign",
+        domains: ["identity", "business", "audience", "content", "performance", "products"],
+        maxContextChars: 6000
+      }, db);
+      return res.json({ success: true, businessId: project.businessId, context });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not load approved business and historical campaign context.");
+    }
+  });
+
   // PATCH /api/productworks/products/:id
   router.patch("/products/:id", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
@@ -452,6 +474,17 @@ export function createProductWorksRouter(
       return res.status(200).send(artifact.buffer);
     } catch (err) {
       return handleRouteError(res, err, "Could not download verified export.");
+    }
+  });
+
+  // POST /api/productworks/products/:id/handoff
+  router.post("/products/:id/campaigns", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await createProductCampaignDrafts(db, caller.uid, req.params.id, req.body || {});
+      return res.status(201).json({ success: true, ...result });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not save the ProductWorks campaign drafts.");
     }
   });
 
