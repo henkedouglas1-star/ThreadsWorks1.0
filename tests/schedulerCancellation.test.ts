@@ -334,6 +334,16 @@ test("7. Authorization & ownership check + Published immutability on cancel endp
   });
   assert.equal(pubCancel.ok, false);
   assert.equal(pubCancel.outcome, "already_published");
+
+  const libraryDelete = await cancelScheduledPostTransaction(store, {
+    postId: "published-post",
+    userId: "user-creator-1",
+    mode: "delete",
+    nowMs: AFTER_DUE_MS,
+  });
+  assert.equal(libraryDelete.ok, true);
+  assert.equal(libraryDelete.outcome, "deleted");
+  assert.equal(await store.getPost("published-post"), null, "Removing a published library record must not claim to unpublish it externally");
 });
 
 test("8. Worker restart & future-post durability: canceled/deleted/future posts never fire", async () => {
