@@ -73,6 +73,11 @@ function createMockFirestore() {
             };
           },
           async set(payload: Record<string, any>, opts?: { merge?: boolean }) {
+            if (name === PRODUCTWORKS_COLLECTIONS.JOBS && Array.isArray(payload.sectionStates)) {
+              for (const state of payload.sectionStates) {
+                assert.ok(Object.values(state).every(value => value !== undefined), "Firestore rejects undefined section checkpoint fields");
+              }
+            }
             const col = getCol(name);
             const prev = col.get(docId) || {};
             col.set(
