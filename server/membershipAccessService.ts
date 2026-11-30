@@ -11,12 +11,12 @@ export async function readMembershipAccess(db: Firestore, userId: string, transa
       const account = await getAuth().getUser(userId);
       if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
         const planIds = ["contentpaysbundle"];
-        return { planIds, appIds: resolveMembershipAccess(planIds) };
+        return { planIds, appIds: resolveMembershipAccess(planIds), isFounder: true };
       }
     } catch { /* Identity lookup failure never grants founder access. */ }
   }
   const mode = process.env.MEMBERSHIP_STRIPE_MODE;
-  if (mode !== "live" && mode !== "test") return { planIds: [] as string[], appIds: [] as string[] };
+  if (mode !== "live" && mode !== "test") return { planIds: [] as string[], appIds: [] as string[], isFounder: false };
   // Query only the authenticated owner's server-written records.
   const query = db.collection(MEMBERSHIP_SUBSCRIPTIONS).where("userId", "==", userId);
   const snapshot = transaction ? await transaction.get(query) : await query.get();
@@ -25,5 +25,5 @@ export async function readMembershipAccess(db: Firestore, userId: string, transa
     data.livemode === (mode === "live") &&
     (data.planId === "contentpaysclub" || data.planId === "contentpaysbundle")
   ).map(data => data.planId as string))].sort();
-  return { planIds, appIds: resolveMembershipAccess(planIds) };
+  return { planIds, appIds: resolveMembershipAccess(planIds), isFounder: false };
 }
