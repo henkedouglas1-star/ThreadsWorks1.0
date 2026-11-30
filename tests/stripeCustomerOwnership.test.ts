@@ -53,3 +53,8 @@ test("ignores a cross-user server mapping and malformed customer IDs", async () 
   );
   assert.equal(result, null);
 });
+
+ test("rejects a stale server mapping when Stripe identifies a different owner", async () => {
+  const customer = { id: "cus_conflict123", metadata: { firebaseUid: "uid_2" } };
+  assert.equal(await resolveOwnedStripeCustomer(fakeDb({ uid_1: { customerId: customer.id, userId: "uid_1" } }), fakeStripe([customer]), "uid_1"), null);
+});
