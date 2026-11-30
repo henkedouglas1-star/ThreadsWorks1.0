@@ -41,7 +41,7 @@ import {
 } from "./ecosystemDomainLogic";
 import { getToolDefinition } from "../src/data/ecosystemToolRegistry";
 import { readMembershipAccess } from "./membershipAccessService";
-import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
+import { createMembershipCheckoutIntent, MembershipCheckoutError } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
 import { findAcceleratorPrompt } from "../src/data/academy";
 import { getHistoricalContentBackfillStatus, runHistoricalContentBackfill } from "./historicalContentBackfillService";
@@ -126,11 +126,12 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
     res.set("Cache-Control", "no-store");
     try {
       const access = await readMembershipAccess(db, caller.uid);
-      if (access.planIds.includes(planId) || (planId === "contentpaysclub" && access.planIds.includes("contentpaysbundle"))) {
-        return res.status(409).json({ error: "Your membership already includes this access." });
+      if (access.planIds.length > 0) {
+        return res.status(409).json({ error: "An active membership already exists. Manage your current plan before starting another." });
       }
-      return res.json(await createMembershipCheckoutIntent(db, caller.uid, planId));
-    } catch {
+      return res.json(await createMembershipCheckoutIntent(db, caller.uid, planId, Date.now(), req.headers.origin));
+    } catch (err) {
+      if (err instanceof MembershipCheckoutError) return res.status(err.status).json({ error: err.message });
       return res.status(503).json({ error: "Membership checkout could not be initialized." });
     }
   });
