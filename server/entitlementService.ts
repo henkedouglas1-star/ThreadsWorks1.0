@@ -2,6 +2,7 @@ import { getAuth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import { getBillingRegistry, resolvePlanAccess } from "./billingRegistry";
 import { getAdminFirestore } from "./firebaseAdmin";
+import { readMembershipAccess } from "./membershipAccessService";
 
 export interface UserEntitlements {
   userId: string;
@@ -48,6 +49,14 @@ export async function getUserEntitlements(db: Firestore, userId: string): Promis
     activePlanIds = Array.from(planIdsSet).sort();
   } catch (err) {
     console.error(`[ENTITLEMENTS] Error querying subscriptions for user ${userId}:`, err);
+  }
+
+  // Existing Club and Bundle subscribers use a separate server-owned ledger.
+  try {
+    const membership = await readMembershipAccess(db, userId);
+    activePlanIds = Array.from(new Set([...activePlanIds, ...membership.planIds])).sort();
+  } catch {
+    // A failed membership lookup must not grant access.
   }
 
   // Complimentary founder access is based only on the authoritative Auth record.
