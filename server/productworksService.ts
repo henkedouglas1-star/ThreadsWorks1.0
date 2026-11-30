@@ -2314,9 +2314,10 @@ export async function executeProductGenerationJob(
         }
 
         sectionStates[i] = {
-          ...sectionStates[i],
-          status: "running",
-          error: undefined
+          sectionId: bpSection.id,
+          title: bpSection.title,
+          attempts: sectionStates[i].attempts,
+          status: "running"
         };
         const baseProgress = 35 + Math.round((i / Math.max(1, totalSections)) * 50);
         await updateJob({
