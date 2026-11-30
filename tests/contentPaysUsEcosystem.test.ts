@@ -614,3 +614,16 @@ test("Shared Intelligence consumes the complete paginated historical index beyon
   assert.equal(result.performanceSignals?.staleMetricsCount, 1);
   assert.equal(result.performanceSignals?.historySource, "complete_historical_index");
 });
+
+ test("Brain memory rejects missing projects and separates experimental and production facts", async () => {
+ const db = createMockFirestore({ projects: { p1: { userId: "user_a" }, p2: { userId: "user_a" } } });
+ const fact = { userId: "user_a", sourceAppId: "offerworks", category: "offer" as const, factType: "note", data: { title: "Same idea" } };
+ await assert.rejects(() => contributeSharedIntelligence({ ...fact, projectId: "missing" }, db), ProjectOwnershipError);
+ const first = await contributeSharedIntelligence({ ...fact, projectId: "p1" }, db);
+ const second = await contributeSharedIntelligence({ ...fact, projectId: "p2" }, db);
+ const experiment = await contributeSharedIntelligence({ ...fact, projectId: "p1", sourceAppId: "projectz" }, db);
+ assert.notEqual(first.id, second.id);
+ assert.notEqual(first.id, experiment.id);
+ const repeat = await contributeSharedIntelligence({ ...fact, projectId: "p1" }, db);
+ assert.equal(repeat.id, first.id);
+ });
