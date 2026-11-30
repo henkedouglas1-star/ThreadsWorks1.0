@@ -627,3 +627,10 @@ test("Shared Intelligence consumes the complete paginated historical index beyon
  const repeat = await contributeSharedIntelligence({ ...fact, projectId: "p1" }, db);
  assert.equal(repeat.id, first.id);
  });
+
+ test("Brain validates selected project ownership and business even when project details are not requested", async () => {
+ const db = createMockFirestore({ projects: { foreign: { userId: "user_b" }, other: { userId: "user_a", businessId: "second-business" } } });
+ for (const projectId of ["foreign", "other", "missing"]) {
+ await assert.rejects(() => retrieveSharedIntelligenceContext({ userId: "user_a", appId: "threadsworks", taskType: "content_plan", businessId: "primary", projectId, domains: ["identity"] }, db), ProjectOwnershipError);
+ }
+ });

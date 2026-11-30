@@ -487,6 +487,10 @@ export async function retrieveSharedIntelligenceContext(
   const businessId = request.businessId || DEFAULT_BUSINESS_ID;
   const budgetChars = Math.max(1500, Math.min(request.maxContextChars || DEFAULT_MAX_CONTEXT_CHARS, 24000));
   const targetDomains = normalizeRequestedDomains(appId || "threadsworks", domains);
+  const selectedProject = projectId ? await db.collection("projects").doc(projectId).get() : undefined;
+  if (selectedProject && (!selectedProject.exists || selectedProject.data()?.userId !== userId || (selectedProject.data()?.businessId || DEFAULT_BUSINESS_ID) !== businessId)) {
+    throw new ProjectOwnershipError();
+  }
 
   const response: SharedIntelligenceResponse = {
     savedContributions: [],
@@ -665,8 +669,8 @@ export async function retrieveSharedIntelligenceContext(
   }
 
   // 2. Active Project Context — STRICT OWNERSHIP CHECK (403 on cross-user access)
-  if (targetDomains.includes("projects") && projectId) {
-    const projectSnap = await db.collection("projects").doc(projectId).get();
+  if (targetDomains.includes("projects") && selectedProject) {
+    const projectSnap = selectedProject;
     if (projectSnap.exists) {
       const proj = projectSnap.data() || {};
       if (proj.userId !== userId) {
