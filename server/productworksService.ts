@@ -3473,10 +3473,22 @@ export async function handoffProductToEcosystem(
       .join("\n")
       .slice(0, 2000);
 
+    const listingTitle = product.title.slice(0, 160);
+    const listingVersion = {
+      version: 1,
+      savedAt: now,
+      title: listingTitle,
+      description,
+      priceCents: 0
+    };
     await listingRef.set({
       id: listingRef.id,
       userId: ownerId,
-      title: product.title.slice(0, 160),
+      businessId: productProject.businessId,
+      sourceProjectId: productProject.id,
+      sourceProductId: product.id,
+      sourceVersionId: pinnedVersion.id,
+      title: listingTitle,
       description,
       priceCents: 0,
       currency: "USD",
@@ -3487,6 +3499,8 @@ export async function handoffProductToEcosystem(
       linkedProductId: product.id,
       linkedVersionId: pinnedVersion.id,
       status: "draft",
+      version: 1,
+      versions: [listingVersion],
       createdAt: now,
       updatedAt: now
     });

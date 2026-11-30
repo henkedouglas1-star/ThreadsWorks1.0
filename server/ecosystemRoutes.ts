@@ -895,12 +895,14 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
 
     const now = new Date().toISOString();
     const ref = db.collection("store_listings").doc();
+    const description = cleanString(req.body?.description, 2000);
+    const priceCents = Math.max(0, Math.round(Number(req.body?.priceCents || 0)));
     const listing = {
       id: ref.id,
       userId: caller.uid,
       title,
-      description: cleanString(req.body?.description, 2000),
-      priceCents: Math.max(0, Math.round(Number(req.body?.priceCents || 0))),
+      description,
+      priceCents,
       currency: "USD",
       pricingTier: cleanString(req.body?.pricingTier, 60) || "Standard",
       discountCode: cleanString(req.body?.discountCode, 40).toUpperCase(),
@@ -908,11 +910,38 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       isBundle: req.body?.isBundle === true,
       linkedProductId: cleanString(req.body?.linkedProductId, 120) || null,
       status: req.body?.status === "published" ? "published" : "draft",
+      version: 1,
+      versions: [{ version: 1, savedAt: now, title, description, priceCents }],
       createdAt: now,
       updatedAt: now
     };
     await ref.set(listing);
     return res.json({ listing });
+  });
+
+  router.put("/store/listings/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const ref = db.collection("store_listings").doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: "Listing not found." });
+    const existing = snap.data() || {};
+    if (existing.userId !== caller.uid) return res.status(403).json({ error: "Access denied." });
+
+    const title = cleanString(req.body?.title, 160);
+    const description = cleanString(req.body?.description, 2000);
+    const priceCents = Number(req.body?.priceCents);
+    if (!title) return res.status(400).json({ error: "Listing title is required." });
+    if (!Number.isSafeInteger(priceCents) || priceCents < 0) {
+      return res.status(400).json({ error: "Price must be a non-negative whole number of cents." });
+    }
+
+    const now = new Date().toISOString();
+    const version = (Number.isSafeInteger(existing.version) && existing.version > 0 ? existing.version : 1) + 1;
+    const snapshot = { version, savedAt: now, title, description, priceCents };
+    const versions = [...(Array.isArray(existing.versions) ? existing.versions : []), snapshot].slice(-10);
+    await ref.set({ title, description, priceCents, version, versions, updatedAt: now }, { merge: true });
+    const updated = await ref.get();
+    return res.json({ listing: { id: updated.id, ...updated.data() } });
   });
 
   router.delete("/store/listings/:id", async (req, res) => {

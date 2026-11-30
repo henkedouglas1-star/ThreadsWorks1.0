@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -262,7 +262,7 @@ export function SalesWorksCrmModule({
 // =========================================================================
 // 2. STOREWORKS LISTINGS & DISCOUNTS (Stripe Connect Honestly Gated)
 // =========================================================================
-export function StoreWorksModule() {
+export function StoreWorksModule({ initialListingId, onInitialListingOpened }: { initialListingId?: string | null; onInitialListingOpened?: () => void } = {}) {
   const [listings, setListings] = useState<any[]>([]);
   const [stripeConnectConfigured, setStripeConnectConfigured] = useState(false);
   const [statusNote, setStatusNote] = useState("");
@@ -275,48 +275,82 @@ export function StoreWorksModule() {
   const [discountPercent, setDiscountPercent] = useState("0");
   const [isBundle, setIsBundle] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editingListingId, setEditingListingId] = useState<string | null>(null);
+  const onInitialListingOpenedRef = useRef(onInitialListingOpened);
+  onInitialListingOpenedRef.current = onInitialListingOpened;
 
   useEffect(() => {
     ecosystemFetch<{ listings: any[]; stripeConnectConfigured: boolean; marketplaceStatusNote: string }>(
       "/api/ecosystem/store/listings"
     )
       .then((d) => {
-        setListings(d.listings || []);
+        const loadedListings = d.listings || [];
+        setListings(loadedListings);
         setStripeConnectConfigured(Boolean(d.stripeConnectConfigured));
         setStatusNote(d.marketplaceStatusNote || "");
+        if (initialListingId) {
+          const transferred = loadedListings.find((listing) => listing.id === initialListingId);
+          if (transferred) {
+            setEditingListingId(transferred.id);
+            setTitle(transferred.title || "");
+            setDescription(transferred.description || "");
+            setPriceDollars(String((Number(transferred.priceCents) || 0) / 100));
+            onInitialListingOpenedRef.current?.();
+          } else {
+            setError("The transferred StoreWorks listing is not available in this account.");
+          }
+        }
       })
       .catch((e) => setError(e?.message || "Failed to load StoreWorks catalog."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialListingId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
     setError(null);
+    const priceCents = Math.round((Number(priceDollars) || 0) * 100);
     try {
-      const data = await ecosystemFetch<{ listing: any }>("/api/ecosystem/store/listings", {
-        method: "POST",
-        body: {
-          title: title.trim(),
-          description: description.trim(),
-          priceCents: Math.round((Number(priceDollars) || 0) * 100),
-          discountCode: discountCode.trim(),
-          discountPercent: Number(discountPercent) || 0,
-          isBundle,
-          status: "published"
-        }
-      });
-      setListings((prev) => [data.listing, ...prev]);
+      if (editingListingId) {
+        const data = await ecosystemFetch<{ listing: any }>(`/api/ecosystem/store/listings/${editingListingId}`, {
+          method: "PUT",
+          body: { title: title.trim(), description: description.trim(), priceCents }
+        });
+        setListings((prev) => prev.map((listing) => listing.id === editingListingId ? data.listing : listing));
+        setEditingListingId(null);
+      } else {
+        const data = await ecosystemFetch<{ listing: any }>("/api/ecosystem/store/listings", {
+          method: "POST",
+          body: {
+            title: title.trim(),
+            description: description.trim(),
+            priceCents,
+            discountCode: discountCode.trim(),
+            discountPercent: Number(discountPercent) || 0,
+            isBundle,
+            status: "published"
+          }
+        });
+        setListings((prev) => [data.listing, ...prev]);
+        setDiscountCode("");
+        setDiscountPercent("0");
+      }
       setTitle("");
       setDescription("");
-      setDiscountCode("");
-      setDiscountPercent("0");
+      setPriceDollars("29");
     } catch (err: any) {
       setError(err?.message || "Failed to save listing.");
     } finally {
       setSaving(false);
     }
+  };
+
+  const edit = (listing: any) => {
+    setEditingListingId(listing.id);
+    setTitle(listing.title || "");
+    setDescription(listing.description || "");
+    setPriceDollars(String((Number(listing.priceCents) || 0) / 100));
   };
 
   const remove = async (id: string) => {
@@ -373,7 +407,7 @@ export function StoreWorksModule() {
           </label>
           <button type="submit" disabled={saving} className={BTN_PRIMARY}>
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            Save Listing
+            {editingListingId ? "Save Listing Changes" : "Save Listing"}
           </button>
         </div>
       </form>
@@ -387,7 +421,7 @@ export function StoreWorksModule() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {listings.map((item) => (
-            <div key={item.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col justify-between gap-3">
+            <div key={item.id} className={`rounded-xl border ${item.id === editingListingId ? "border-indigo-500 ring-2 ring-indigo-200 dark:ring-indigo-900" : "border-slate-200 dark:border-zinc-800"} bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col justify-between gap-3`}>
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-slate-950 dark:text-white">{item.title}</span>
@@ -400,7 +434,10 @@ export function StoreWorksModule() {
                   <span>CHECKOUT: {stripeConnectConfigured ? "LIVE" : "AWAITING STRIPE CONNECT"}</span>
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => edit(item)} className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
+                  Edit listing
+                </button>
                 <button type="button" onClick={() => remove(item.id)} className="text-xs text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer">
                   <Trash2 className="h-3.5 w-3.5" /> Remove
                 </button>
