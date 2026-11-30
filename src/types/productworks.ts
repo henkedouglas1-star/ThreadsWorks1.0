@@ -202,6 +202,26 @@ export interface ProductSharedContextSummary {
   retrievedAt: string;
 }
 
+export type ProductWorksErrorCode =
+  | "VALIDATION_ERROR"
+  | "ENTITLEMENT_DENIED"
+  | "RATE_LIMITED"
+  | "CLOUD_TASKS_DISPATCH_FAILED"
+  | "WORKER_AUTH_FAILED"
+  | "WORKER_CLAIM_CONFLICT"
+  | "WORKER_LEASE_EXPIRED"
+  | "AI_AUTH_OR_CONFIG_ERROR"
+  | "AI_MODEL_NOT_FOUND"
+  | "AI_QUOTA_OR_RATE_LIMIT"
+  | "AI_TIMEOUT"
+  | "AI_EMPTY_RESPONSE"
+  | "AI_MALFORMED_JSON"
+  | "AI_SCHEMA_VALIDATION_FAILED"
+  | "SECTION_THIN_OR_PLACEHOLDER"
+  | "FIRESTORE_PERSISTENCE_ERROR"
+  | "SHARED_BRAIN_SYNC_FAILED"
+  | "UNKNOWN_ERROR";
+
 export interface ProductDocument {
   id: string;
   projectId: string;
@@ -220,9 +240,55 @@ export interface ProductDocument {
   theme: BrandTheme;
   validationReport?: ValidationReport | null;
   sharedContextSummary?: ProductSharedContextSummary;
+  latestJobId?: string | null;
+  sharedBrainSyncedAt?: string | null;
+  sharedBrainContributionId?: string | null;
+  sharedBrainSyncError?: string | null;
   totalWordCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export type GuidedWorkflowStage = "idea" | "strategy" | "blueprint" | "create" | "finish";
+
+export type ProductLengthPreference = "concise" | "standard" | "comprehensive";
+
+export interface ProductStrategy {
+  title: string;
+  targetAudience: string;
+  primaryProblem: string;
+  readerStartingPoint: string;
+  primaryObstacle: string;
+  desiredTransformation: string;
+  recommendedFormat: ProductFormatId;
+  formatRationale: string;
+  keyDeliverable: string;
+  recommendedTone: string;
+  positioning: string;
+  relevantKnowledgeIds: string[];
+  relevantKnowledgeHighlights: string[];
+  clarificationQuestion?: string | null;
+  sourceTag: "ai_recommended" | "user_edited";
+  generatedAt: string;
+  inputSignature?: string;
+}
+
+export interface ProductGuidedPreferences {
+  lengthPreference?: ProductLengthPreference;
+  sectionCount?: number;
+  structureNotes?: string;
+}
+
+export interface ProductWorksContextSummary {
+  ready: boolean;
+  businessId: string;
+  businessName?: string;
+  creatorName?: string;
+  targetAudience?: string;
+  voiceStyle?: string;
+  positioning?: string;
+  approvedKnowledgeCount: number;
+  approvedKnowledge: SavedKnowledgeUnit[];
 }
 
 export interface ProductProject {
@@ -240,6 +306,14 @@ export interface ProductProject {
   mode: "quick" | "guided";
   guidedAnswers?: Record<string, string>;
   useSharedIntelligence: boolean;
+  workflowStage?: GuidedWorkflowStage;
+  strategy?: ProductStrategy | null;
+  approvedStrategy?: ProductStrategy | null;
+  approvedBlueprint?: ProductBlueprint | null;
+  selectedKnowledgeIds?: string[];
+  preferences?: ProductGuidedPreferences;
+  themePreset?: BrandThemePresetId;
+  draftRevision?: number;
   activeProductId?: string | null;
   latestJobId?: string | null;
   status: "draft" | "generating" | "ready" | "archived";
@@ -283,6 +357,8 @@ export interface ProductJobSectionState {
   status: "pending" | "running" | "completed" | "failed";
   attempts: number;
   error?: string;
+  errorCode?: ProductWorksErrorCode;
+  durationMs?: number;
 }
 
 export interface ProductJobCostTelemetry {
@@ -312,13 +388,23 @@ export interface ProductJob {
   attempts: number;
   maxAttempts: number;
   workerInstanceId?: string | null;
+  leaseToken?: string | null;
   lastHeartbeatAt?: string | null;
   leaseExpiresAt: number;
+  dispatchMode?: "cloud_tasks" | "inline_fallback" | "manual_recovery" | "inline_test" | null;
+  dispatchedAt?: string | null;
+  dispatchErrorCode?: ProductWorksErrorCode | null;
+  dispatchErrorMessage?: string | null;
   cancelRequested: boolean;
   entitlementCharged: boolean;
   costTelemetry?: ProductJobCostTelemetry;
+  sharedBrainSyncStatus?: "pending" | "synced" | "failed" | "skipped" | null;
+  sharedBrainSyncError?: string | null;
   warnings: string[];
+  errorCode?: ProductWorksErrorCode | null;
   errorMessage?: string | null;
+  stageUpdatedAt?: string | null;
+  recoverySuggested?: boolean;
   createdAt: string;
   updatedAt: string;
   completedAt?: string | null;
@@ -605,6 +691,10 @@ export interface CreateProductInput {
   themePreset?: BrandThemePresetId;
   businessId?: string;
   idempotencyKey?: string;
+  approvedStrategy?: ProductStrategy | null;
+  approvedBlueprint?: ProductBlueprint | null;
+  selectedKnowledgeIds?: string[];
+  preferences?: ProductGuidedPreferences;
 }
 
 export function validateCreateProductInput(raw: unknown): {
@@ -730,3 +820,209 @@ export function resolveRecommendedFormat(
   if (/\b(ebook|book|chapters|manifesto)\b/.test(lower)) return "ebook";
   return "guide";
 }
+
+const VALID_CONTENT_BLOCK_TYPE_SET = new Set<ContentBlockType>([
+  "heading",
+  "paragraph",
+  "list",
+  "steps",
+  "table",
+  "example",
+  "case_study",
+  "exercise",
+  "worksheet",
+  "checklist",
+  "quote",
+  "warning",
+  "definition",
+  "prompt",
+  "citation",
+  "page_break"
+]);
+
+const VALID_PRODUCT_FORMAT_SET = new Set<ProductFormatId>([
+  "guide",
+  "ebook",
+  "workbook",
+  "playbook",
+  "framework",
+  "prompt_library",
+  "course"
+]);
+
+export function sanitizeProductStrategy(
+  raw: unknown,
+  fallbackIdea: string
+): ProductStrategy | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Record<string, unknown>;
+  const rawFormat = typeof s.recommendedFormat === "string" ? s.recommendedFormat.trim().toLowerCase() : "";
+  const recommendedFormat: ProductFormatId = VALID_PRODUCT_FORMAT_SET.has(rawFormat as ProductFormatId)
+    ? (rawFormat as ProductFormatId)
+    : resolveRecommendedFormat("ai_decide", fallbackIdea);
+  const formatDef = getFormatDefinition(recommendedFormat);
+
+  const title =
+    typeof s.title === "string" && s.title.trim()
+      ? s.title.trim().slice(0, PRODUCTWORKS_LIMITS.MAX_TITLE_CHARS)
+      : fallbackIdea.trim().slice(0, 72) || "Untitled Digital Product";
+
+  const cleanStr = (val: unknown, fallback: string, maxLen: number) =>
+    typeof val === "string" && val.trim() ? val.trim().slice(0, maxLen) : fallback;
+
+  const relevantKnowledgeIds = Array.isArray(s.relevantKnowledgeIds)
+    ? Array.from(
+        new Set(
+          s.relevantKnowledgeIds
+            .map((id) => String(id || "").trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 14)
+    : [];
+
+  const relevantKnowledgeHighlights = Array.isArray(s.relevantKnowledgeHighlights)
+    ? s.relevantKnowledgeHighlights
+        .map((h) => String(h || "").trim().slice(0, 240))
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+
+  return {
+    title,
+    targetAudience: cleanStr(s.targetAudience, "Creators and independent builders", PRODUCTWORKS_LIMITS.MAX_AUDIENCE_CHARS),
+    primaryProblem: cleanStr(s.primaryProblem, "Uncertainty about the clearest path from idea to execution.", 400),
+    readerStartingPoint: cleanStr(s.readerStartingPoint, "Motivated to make progress with a clear, structured system.", 320),
+    primaryObstacle: cleanStr(s.primaryObstacle, "Inconsistent execution and lack of a step-by-step roadmap.", 320),
+    desiredTransformation: cleanStr(s.desiredTransformation, "Follow a practical, repeatable system with clarity.", PRODUCTWORKS_LIMITS.MAX_OUTCOME_CHARS),
+    recommendedFormat,
+    formatRationale: cleanStr(
+      s.formatRationale,
+      `${formatDef.label} fits this topic best because it gives readers clear, structured action steps.`,
+      260
+    ),
+    keyDeliverable: cleanStr(s.keyDeliverable, `A complete, actionable ${formatDef.label.toLowerCase()} with practical steps and checklists.`, 320),
+    recommendedTone: cleanStr(s.recommendedTone, "Practical, clear, and encouraging", PRODUCTWORKS_LIMITS.MAX_TONE_CHARS),
+    positioning: cleanStr(s.positioning, "A focused, actionable resource designed for immediate application.", 400),
+    relevantKnowledgeIds,
+    relevantKnowledgeHighlights,
+    clarificationQuestion:
+      typeof s.clarificationQuestion === "string" && s.clarificationQuestion.trim()
+        ? s.clarificationQuestion.trim().slice(0, 240)
+        : null,
+    sourceTag: s.sourceTag === "user_edited" ? "user_edited" : "ai_recommended",
+    generatedAt: typeof s.generatedAt === "string" && s.generatedAt ? s.generatedAt : new Date().toISOString(),
+    ...(typeof s.inputSignature === "string" && s.inputSignature ? { inputSignature: s.inputSignature.slice(0, 80) } : {})
+  };
+}
+
+export function validateApprovedBlueprint(
+  raw: unknown,
+  format: ProductFormatId
+): { valid: boolean; error?: string; blueprint?: ProductBlueprint } {
+  if (!raw || typeof raw !== "object") {
+    return { valid: false, error: "Approved blueprint must be an object." };
+  }
+  const b = raw as Record<string, unknown>;
+  const formatDef = getFormatDefinition(format);
+  const rawSections = Array.isArray(b.sections) ? b.sections : [];
+
+  if (rawSections.length < formatDef.minSections) {
+    return {
+      valid: false,
+      error: `${formatDef.label} requires at least ${formatDef.minSections} sections.`
+    };
+  }
+  if (rawSections.length > PRODUCTWORKS_LIMITS.MAX_SECTIONS) {
+    return {
+      valid: false,
+      error: `Blueprint cannot exceed ${PRODUCTWORKS_LIMITS.MAX_SECTIONS} sections.`
+    };
+  }
+
+  const seenIds = new Set<string>();
+  const sections: BlueprintSection[] = [];
+  for (let idx = 0; idx < rawSections.length; idx++) {
+    const item = rawSections[idx] as Record<string, unknown> | null;
+    const title = typeof item?.title === "string" ? item.title.trim() : "";
+    if (title.length < 3) {
+      return { valid: false, error: `Section ${idx + 1} needs a descriptive title.` };
+    }
+    const baseId =
+      typeof item?.id === "string" && item.id.trim()
+        ? item.id.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)
+        : `sec_${idx + 1}`;
+    let uniqueId = baseId || `sec_${idx + 1}`;
+    while (seenIds.has(uniqueId)) {
+      uniqueId = `${baseId}_${idx + 1}`;
+    }
+    seenIds.add(uniqueId);
+
+    const reqBlocks: ContentBlockType[] = Array.isArray(item?.requiredBlocks)
+      ? item.requiredBlocks
+          .map((bt) => String(bt || "").trim().toLowerCase() as ContentBlockType)
+          .filter((bt) => VALID_CONTENT_BLOCK_TYPE_SET.has(bt))
+      : [...formatDef.requiredBlockTypes];
+
+    sections.push({
+      id: uniqueId,
+      index: idx,
+      title: title.slice(0, 120),
+      objective:
+        typeof item?.objective === "string" && item.objective.trim()
+          ? item.objective.trim().slice(0, 400)
+          : `Deliver practical guidance and clear next steps for ${title.slice(0, 80)}.`,
+      keyConcepts: Array.isArray(item?.keyConcepts)
+        ? item.keyConcepts.map((c) => String(c || "").trim()).filter(Boolean).slice(0, 8)
+        : [],
+      requiredBlocks: reqBlocks.length > 0 ? reqBlocks : [...formatDef.requiredBlockTypes],
+      exampleIdea:
+        typeof item?.exampleIdea === "string" && item.exampleIdea.trim()
+          ? item.exampleIdea.trim().slice(0, 300)
+          : "Walk through a realistic everyday application.",
+      exerciseIdea:
+        typeof item?.exerciseIdea === "string" && item.exerciseIdea.trim()
+          ? item.exerciseIdea.trim().slice(0, 300)
+          : "Provide a concrete self-audit or action checklist.",
+      completionCriteria:
+        typeof item?.completionCriteria === "string" && item.completionCriteria.trim()
+          ? item.completionCriteria.trim().slice(0, 300)
+          : "Complete prose, actionable steps, and practical example."
+    });
+  }
+
+  const title =
+    typeof b.title === "string" && b.title.trim()
+      ? b.title.trim().slice(0, PRODUCTWORKS_LIMITS.MAX_TITLE_CHARS)
+      : "Untitled Digital Product";
+
+  return {
+    valid: true,
+    blueprint: {
+      title,
+      subtitle:
+        typeof b.subtitle === "string" && b.subtitle.trim()
+          ? b.subtitle.trim().slice(0, 240)
+          : formatDef.tagline,
+      format,
+      targetAudience:
+        typeof b.targetAudience === "string" && b.targetAudience.trim()
+          ? b.targetAudience.trim().slice(0, PRODUCTWORKS_LIMITS.MAX_AUDIENCE_CHARS)
+          : "Creators and independent builders",
+      promisedOutcome:
+        typeof b.promisedOutcome === "string" && b.promisedOutcome.trim()
+          ? b.promisedOutcome.trim().slice(0, PRODUCTWORKS_LIMITS.MAX_OUTCOME_CHARS)
+          : "Execute the system step by step with clarity.",
+      tone:
+        typeof b.tone === "string" && b.tone.trim()
+          ? b.tone.trim().slice(0, PRODUCTWORKS_LIMITS.MAX_TONE_CHARS)
+          : "Practical, clear, and encouraging",
+      sections,
+      estimatedReadTimeMinutes:
+        typeof b.estimatedReadTimeMinutes === "number" && b.estimatedReadTimeMinutes > 0
+          ? Math.min(240, Math.round(b.estimatedReadTimeMinutes))
+          : sections.length * 5,
+      createdAt: typeof b.createdAt === "string" && b.createdAt ? b.createdAt : new Date().toISOString()
+    }
+  };
+}
+

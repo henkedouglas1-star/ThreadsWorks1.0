@@ -347,15 +347,52 @@ app.use("/api/funnelworks", createFunnelworksRouter(serverDb, serverAuth));
 app.use(
   "/api/productworks/worker",
   createProductWorksWorkerRouter(serverDb, {
-    verifyOidcToken: async (token: string) => {
-      const audience = (process.env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "").trim();
-      if (!audience) return false;
-      const ticket = await oidcClient.verifyIdToken({ idToken: token, audience });
-      const payload = ticket.getPayload();
-      if (!payload?.email || payload.email_verified !== true) return false;
-      const authorizedSa = (process.env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL || process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL || "").trim();
+    verifyOidcToken: async (token: string, req: express.Request) => {
+      const authorizedSa = (
+        process.env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL ||
+        process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL ||
+        ""
+      ).trim();
       if (!authorizedSa) return false;
-      return payload.email.toLowerCase() === authorizedSa.toLowerCase();
+
+      const rawAudiences = (process.env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "")
+        .split(",")
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const allowedAudiences = new Set<string>(rawAudiences);
+
+      const baseUrlRaw = (process.env.PRODUCTWORKS_WORKER_BASE_URL || "").trim();
+      if (baseUrlRaw) {
+        try {
+          const parsedBase = new URL(baseUrlRaw);
+          if (parsedBase.protocol === "https:") {
+            const origin = parsedBase.origin;
+            const pathOnly = String(req.originalUrl || "").split("?")[0];
+            allowedAudiences.add(origin);
+            if (pathOnly.startsWith("/api/productworks/worker/")) {
+              allowedAudiences.add(`${origin}${pathOnly}`);
+            }
+          }
+        } catch {
+          // Ignore malformed PRODUCTWORKS_WORKER_BASE_URL; rely on explicit OIDC audience
+        }
+      }
+
+      const audienceList = Array.from(allowedAudiences);
+      if (audienceList.length === 0) return false;
+
+      try {
+        const ticket = await oidcClient.verifyIdToken({
+          idToken: token,
+          audience: audienceList.length === 1 ? audienceList[0] : audienceList
+        });
+        const payload = ticket.getPayload();
+        if (!payload?.email || payload.email_verified !== true) return false;
+        return payload.email.toLowerCase() === authorizedSa.toLowerCase();
+      } catch (err: any) {
+        console.warn("[PRODUCTWORKS_WORKER_AUTH] OIDC verification rejected:", err?.message || "invalid_token");
+        return false;
+      }
     }
   })
 );

@@ -484,9 +484,18 @@ export function classifyGeminiError(err: any): ErrorClassification {
     return { type: "SERVER_TRANSIENT", retryable: true, message: err?.message || "Gemini server transient error." };
   }
 
-  // 7. Network Transient
-  if (errStr.includes("econnreset") || errStr.includes("etimedout") || errStr.includes("fetch failed") || errStr.includes("network")) {
-    return { type: "NETWORK_TRANSIENT", retryable: true, message: err?.message || "Transient network failure." };
+  // 7. Network / Timeout Transient
+  if (
+    errStr.includes("econnreset") ||
+    errStr.includes("etimedout") ||
+    errStr.includes("fetch failed") ||
+    errStr.includes("network") ||
+    errStr.includes("timed out") ||
+    errStr.includes("timeout") ||
+    errStr.includes("deadline") ||
+    err?.name === "AbortError"
+  ) {
+    return { type: "NETWORK_TRANSIENT", retryable: true, message: err?.message || "Transient network or timeout failure." };
   }
 
   return { type: "UNKNOWN_ERROR", retryable: false, message: err?.message || "Unclassified error." };
@@ -590,6 +599,19 @@ export function routeModel(complexity: TaskComplexity, requestedModel?: string):
     }
     if (cleanRequested === THREADSWORKS_MODELS.GEMINI_LATEST) {
       return { primaryModel: THREADSWORKS_MODELS.GEMINI_LATEST, fallbackModel: THREADSWORKS_MODELS.FLASH_37 };
+    }
+    // Preserve explicit active Gemini 4, 3, and 2.5 model requests with verified fallback
+    if (cleanRequested === "gemini-4-hydrogen") {
+      return { primaryModel: "gemini-4-hydrogen", fallbackModel: "gemini-2.5-flash" };
+    }
+    if (cleanRequested === "gemini-3-flash-preview" || cleanRequested === "gemini-3.1-pro-preview") {
+      return { primaryModel: cleanRequested, fallbackModel: "gemini-2.5-flash" };
+    }
+    if (cleanRequested === "gemini-2.5-flash" || cleanRequested === "gemini-2.5-pro") {
+      return { primaryModel: cleanRequested, fallbackModel: "gemini-2.5-flash-lite" };
+    }
+    if (cleanRequested === "gemini-2.5-flash-lite") {
+      return { primaryModel: cleanRequested, fallbackModel: "gemini-2.5-flash" };
     }
   }
 

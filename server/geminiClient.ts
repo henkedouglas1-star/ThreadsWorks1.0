@@ -52,6 +52,7 @@ export interface GeminiCallParams {
   optimizationTaskId?: string;
   optimizationComplexity?: TaskComplexity;
   strictContentGeneration?: boolean;
+  timeoutMs?: number;
   contents?: any;
   config?: any;
   [key: string]: any;
@@ -66,7 +67,7 @@ export async function callGenerateContentWithRetry(
   params: GeminiCallParams, 
   maxRetries = 1
 ): Promise<any> {
-  const { strictContentGeneration = false, ...providerParams } = params;
+  const { strictContentGeneration = false, timeoutMs, ...providerParams } = params;
   params = providerParams;
   const taskId = params.optimizationTaskId || "DEFAULT";
   const complexity = params.optimizationComplexity || "LEVEL_2_STANDARD";
@@ -170,17 +171,42 @@ export async function callGenerateContentWithRetry(
         const callStartTime = Date.now();
         try {
           const supportsThinkingLevel = /^gemini-(?:3|4)/i.test(currentModel);
-          const effectiveConfig =
-            supportsThinkingLevel &&
-            complexity !== "LEVEL_3_ADVANCED" &&
-            !params.config?.thinkingConfig
-              ? {
-                  ...params.config,
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-                }
-              : params.config;
+          let effectiveConfig = params.config ? { ...params.config } : {};
+          if (supportsThinkingLevel) {
+            if (complexity !== "LEVEL_3_ADVANCED" && !effectiveConfig.thinkingConfig) {
+              effectiveConfig = {
+                ...effectiveConfig,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+              };
+            }
+          } else if (effectiveConfig.thinkingConfig && "thinkingLevel" in effectiveConfig.thinkingConfig) {
+            // Non-Gemini-3/4 models (e.g. gemini-2.5-flash fallback) reject thinkingLevel; strip cleanly.
+            const { thinkingConfig: _dropThinking, ...restCfg } = effectiveConfig;
+            effectiveConfig = restCfg;
+          }
           const currentParams = { ...params, model: currentModel, config: effectiveConfig };
-          const response = await aiClientInstance.models.generateContent(currentParams);
+          let response: any;
+          if (typeof timeoutMs === "number" && timeoutMs > 0) {
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            try {
+              response = await Promise.race([
+                aiClientInstance.models.generateContent(currentParams),
+                new Promise<never>((_, reject) => {
+                  timer = setTimeout(() => {
+                    const timeoutErr = new Error(
+                      `Gemini request for ${taskId} on ${currentModel} timed out after ${Math.round(timeoutMs / 1000)}s.`
+                    );
+                    (timeoutErr as any).code = "ETIMEDOUT";
+                    reject(timeoutErr);
+                  }, timeoutMs);
+                })
+              ]);
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+          } else {
+            response = await aiClientInstance.models.generateContent(currentParams);
+          }
 
           const latencyMs = Date.now() - callStartTime;
           const usage = response?.usageMetadata || {};
@@ -239,13 +265,21 @@ export async function callGenerateContentWithRetry(
             sawRateLimit = true;
           }
 
+          const hasFallbackRemaining = mIdx < modelsToTry.length - 1 && attemptsCount < MAX_TOTAL_BUDGET;
+          const isModelCompatibilityFailover =
+            hasFallbackRemaining &&
+            (classification.type === "MODEL_NOT_FOUND" ||
+              (classification.type === "INVALID_REQUEST" &&
+                /thinking|unsupported|model/i.test(String(err?.message || ""))));
+
           // Trip global circuit breaker ONLY on non-retryable daily quota, billing (402), or auth failures.
-          // Transient RPM/TPM 429s must back off and fail over cleanly without killing concurrent healthy workers.
+          // Transient RPM/TPM 429s and model-availability 404s must fail over cleanly to the fallback model.
           const isHardTerminalFailure =
-            !classification.retryable ||
-            classification.type === "DAILY_QUOTA" ||
-            classification.type === "AUTH_CONFIGURATION" ||
-            err?.message?.includes("402");
+            !isModelCompatibilityFailover &&
+            (!classification.retryable ||
+              classification.type === "DAILY_QUOTA" ||
+              classification.type === "AUTH_CONFIGURATION" ||
+              err?.message?.includes("402"));
 
           if (isHardTerminalFailure) {
             console.warn(`[GEMINI_CLIENT] Hard quota or non-retryable error (${classification.type}) on ${currentModel}.`);

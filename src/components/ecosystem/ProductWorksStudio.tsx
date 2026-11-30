@@ -1,54 +1,96 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
+  BookMarked,
   BookOpen,
-  CheckCircle2,
+  Check,
   FolderOpen,
-  Layers,
   Loader2,
   PlusCircle,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Wand2,
-  XCircle
+  Sparkles
 } from "lucide-react";
 import {
-  BRAND_THEME_PRESETS,
-  PRODUCT_FORMATS,
   getFormatDefinition,
   type BrandThemePresetId,
+  type GuidedWorkflowStage,
+  type ProductBlueprint,
   type ProductDocument,
-  type SavedKnowledgeUnit,
+  type ProductGuidedPreferences,
   type ProductJob,
+  type ProductProject,
+  type ProductStrategy,
+  type ProductWorksContextSummary,
   type ProductWorksEntitlementStatus,
-  type RequestedProductFormat
+  type SavedKnowledgeUnit
 } from "../../types/productworks";
 import {
+  archiveProductProject,
   cancelProductJob,
-  startProductWorksCheckout,
-  fetchSavedKnowledge,
-  saveKnowledgeFromProduct,
-  updateKnowledgeApproval,
+  createAndDownloadProductExport,
   fetchProductDocument,
   fetchProductJob,
+  fetchProductWorksContext,
   fetchProductWorksProducts,
   fetchProductWorksProjects,
   fetchProductWorksStatus,
+  fetchSavedKnowledge,
+  generateProductBlueprintRequest,
+  generateProductStrategyRequest,
+  retryProductById,
   retryProductJob,
-  startProductGeneration
+  saveGuidedDraft,
+  saveKnowledgeFromProduct,
+  startProductGeneration,
+  startProductWorksCheckout,
+  syncProductToSharedBrain,
+  updateKnowledgeApproval
 } from "../../services/productworksClient";
 import { ProductWorksEditorWorkspace } from "./ProductWorksEditorWorkspace";
 import { ProductWorksEnhancedPanel } from "./ProductWorksEnhancedPanel";
+import { WorkflowProgressBar } from "./productworks/WorkflowProgressBar";
+import { CompactEntitlementBar } from "./productworks/CompactEntitlementBar";
+import { IdeaStageView } from "./productworks/IdeaStageView";
+import { StrategyStageView } from "./productworks/StrategyStageView";
+import { BlueprintStageView } from "./productworks/BlueprintStageView";
+import { CreateProgressStageView } from "./productworks/CreateProgressStageView";
+import { FinishStageView } from "./productworks/FinishStageView";
+import { MyProductsView } from "./productworks/MyProductsView";
 
 interface ProductWorksStudioProps {
   onNavigateToThreadsWorksLibrary?: () => void;
   onOpenOriginalStudio?: () => void;
 }
 
-type StudioView = "knowledge" | "create" | "products" | "editor" | "quick_launch";
+type StudioView = "create" | "products" | "knowledge" | "editor" | "launch_kit";
 
 const ACTIVE_JOB_STORAGE_KEY = "productworks_active_job_id";
+const ACTIVE_DRAFT_STORAGE_KEY = "productworks_active_draft_id";
+const TERMINAL_JOB_STATES = new Set(["ready_for_review", "partially_completed", "failed", "cancelled"]);
+
+function safeSessionGet(key: string): string | null {
+  try {
+    return typeof window !== "undefined" ? window.sessionStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionSet(key: string, value: string): void {
+  try {
+    if (typeof window !== "undefined") window.sessionStorage.setItem(key, value);
+  } catch {
+    // Ignore storage restriction in private iframes
+  }
+}
+
+function safeSessionRemove(key: string): void {
+  try {
+    if (typeof window !== "undefined") window.sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 export function ProductWorksStudio({
   onNavigateToThreadsWorksLibrary,
@@ -57,91 +99,211 @@ export function ProductWorksStudio({
   const [view, setView] = useState<StudioView>("create");
   const [entitlement, setEntitlement] = useState<ProductWorksEntitlementStatus | null>(null);
   const [products, setProducts] = useState<ProductDocument[]>([]);
-  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [projects, setProjects] = useState<ProductProject[]>([]);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [activeProduct, setActiveProduct] = useState<ProductDocument | null>(null);
 
+  // Shared Intelligence & Knowledge Library State
+  const [contextSummary, setContextSummary] = useState<ProductWorksContextSummary | null>(null);
+  const [loadingContext, setLoadingContext] = useState(true);
   const [knowledge, setKnowledge] = useState<SavedKnowledgeUnit[]>([]);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [knowledgeError, setKnowledgeError] = useState("");
-  const runKnowledgeAction = async (action?: () => Promise<unknown>) => {
-    setKnowledgeBusy(true);
-    setKnowledgeError("");
-    try {
-      if (action) await action();
-      setKnowledge((await fetchSavedKnowledge()).knowledge);
-    } catch (err) {
-      setKnowledgeError(err instanceof Error ? err.message : "Knowledge request failed.");
-    } finally { setKnowledgeBusy(false); }
-  };
 
-  // Create Form State
+  // Guided 5-Stage Creation Session State
+  const [workflowStage, setWorkflowStage] = useState<GuidedWorkflowStage>("idea");
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [idea, setIdea] = useState("");
-  const [title, setTitle] = useState("");
   const [sourceNotes, setSourceNotes] = useState("");
-  const [targetAudience, setTargetAudience] = useState("");
-  const [desiredOutcome, setDesiredOutcome] = useState("");
-  const [tone, setTone] = useState("");
-  const [selectedFormat, setSelectedFormat] = useState<RequestedProductFormat>("ai_decide");
-  const [themePreset, setThemePreset] = useState<BrandThemePresetId>("minimal_editorial");
-  const [createMode, setCreateMode] = useState<"quick" | "guided">("quick");
-  const [guidedStartingPoint, setGuidedStartingPoint] = useState("");
-  const [guidedObstacle, setGuidedObstacle] = useState("");
-  const [guidedDeliverable, setGuidedDeliverable] = useState("");
   const [useSharedIntelligence, setUseSharedIntelligence] = useState(true);
+  const [selectedKnowledgeIds, setSelectedKnowledgeIds] = useState<string[]>([]);
+  const [strategy, setStrategy] = useState<ProductStrategy | null>(null);
+  const [blueprint, setBlueprint] = useState<ProductBlueprint | null>(null);
+  const [preferences, setPreferences] = useState<ProductGuidedPreferences>({
+    lengthPreference: "standard"
+  });
+  const [themePreset, setThemePreset] = useState<BrandThemePresetId>("minimal_editorial");
 
-  // Durable Job State
-  const [submitting, setSubmitting] = useState(false);
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const checkoutLock = useRef(false);
-  const upgrade = async () => {
-    if (checkoutLock.current) return;
-    checkoutLock.current = true;
-    setCheckoutBusy(true);
-    setErrorMessage(null);
-    try { await startProductWorksCheckout(); }
-    catch (err) { setErrorMessage(err instanceof Error ? err.message : "Checkout unavailable."); }
-    finally { checkoutLock.current = false; setCheckoutBusy(false); }
-  };
+  // Stage Action Busy States
+  const [buildingStrategy, setBuildingStrategy] = useState(false);
+  const [regeneratingStrategy, setRegeneratingStrategy] = useState(false);
+  const [buildingBlueprint, setBuildingBlueprint] = useState(false);
+  const [regeneratingBlueprint, setRegeneratingBlueprint] = useState(false);
+  const [startingGeneration, setStartingGeneration] = useState(false);
+  const [draftSaving, setDraftSaving] = useState(false);
+  const [showNewConfirm, setShowNewConfirm] = useState(false);
+
+  // Durable Job & Recovery State
   const [activeJob, setActiveJob] = useState<(ProductJob & { stale?: boolean }) | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [retryingJob, setRetryingJob] = useState(false);
+  const [cancellingJob, setCancellingJob] = useState(false);
+  const [retryingProductId, setRetryingProductId] = useState<string | null>(null);
+  const [syncingBrain, setSyncingBrain] = useState(false);
 
-  const loadWorkspaceData = async () => {
-    setLoadingProducts(true);
+  // Commerce & Notifications
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const checkoutLock = useRef(false);
+  const retryLock = useRef(false);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const draftProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => p.status === "draft" && !p.activeProductId && Boolean(p.idea?.trim())
+      ),
+    [projects]
+  );
+
+  const hydrateDraftIntoSession = useCallback((draft: ProductProject) => {
+    setProjectId(draft.id);
+    setIdea(draft.idea || "");
+    setSourceNotes(draft.sourceNotes || "");
+    setUseSharedIntelligence(draft.useSharedIntelligence !== false);
+    setSelectedKnowledgeIds(Array.isArray(draft.selectedKnowledgeIds) ? draft.selectedKnowledgeIds : []);
+    const restoredStrategy = draft.approvedStrategy || draft.strategy || null;
+    const restoredBlueprint = draft.approvedBlueprint || null;
+    setStrategy(restoredStrategy);
+    setBlueprint(restoredBlueprint);
+    setPreferences(draft.preferences || { lengthPreference: "standard" });
+    setThemePreset(draft.themePreset || "minimal_editorial");
+    setActiveJob(null);
+    setActiveProduct(null);
+
+    let nextStage: GuidedWorkflowStage = draft.workflowStage || "idea";
+    if (nextStage === "blueprint" && !restoredBlueprint) {
+      nextStage = restoredStrategy ? "strategy" : "idea";
+    } else if (nextStage === "strategy" && !restoredStrategy) {
+      nextStage = "idea";
+    } else if (nextStage === "create" || nextStage === "finish") {
+      nextStage = restoredBlueprint ? "blueprint" : restoredStrategy ? "strategy" : "idea";
+    }
+    setWorkflowStage(nextStage);
+    safeSessionSet(ACTIVE_DRAFT_STORAGE_KEY, draft.id);
+  }, []);
+
+  const resetCreationSession = useCallback(() => {
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    setProjectId(null);
+    setIdea("");
+    setSourceNotes("");
+    setUseSharedIntelligence(true);
+    setSelectedKnowledgeIds((contextSummary?.approvedKnowledge || []).map((k) => k.id));
+    setStrategy(null);
+    setBlueprint(null);
+    setPreferences({ lengthPreference: "standard" });
+    setThemePreset("minimal_editorial");
+    setActiveJob(null);
+    setActiveProduct(null);
+    setWorkflowStage("idea");
+    setShowNewConfirm(false);
+    setErrorMessage(null);
+    safeSessionRemove(ACTIVE_DRAFT_STORAGE_KEY);
+    safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+  }, [contextSummary]);
+
+  const refreshContextAndKnowledge = useCallback(async () => {
+    setLoadingContext(true);
     try {
-      const [statusRes, prodRes] = await Promise.all([
-        fetchProductWorksStatus().catch(() => null),
-        fetchProductWorksProducts().catch(() => ({ success: true, products: [] as ProductDocument[] }))
+      const [ctxRes, knowledgeRes] = await Promise.all([
+        fetchProductWorksContext().catch(() => null),
+        fetchSavedKnowledge().catch(() => null)
       ]);
+      if (ctxRes?.context) {
+        setContextSummary(ctxRes.context);
+        setSelectedKnowledgeIds((prev) => {
+          if (prev.length > 0) {
+            const approvedSet = new Set(ctxRes.context.approvedKnowledge.map((k) => k.id));
+            return prev.filter((id) => approvedSet.has(id));
+          }
+          return ctxRes.context.approvedKnowledge.map((k) => k.id);
+        });
+      }
+      if (knowledgeRes?.knowledge) {
+        setKnowledge(knowledgeRes.knowledge);
+      }
+    } finally {
+      setLoadingContext(false);
+    }
+  }, []);
+
+  const loadWorkspaceData = useCallback(async () => {
+    setLoadingWorkspace(true);
+    try {
+      const [statusRes, prodRes, projRes, ctxRes, knowledgeRes] = await Promise.all([
+        fetchProductWorksStatus().catch(() => null),
+        fetchProductWorksProducts().catch(() => ({ success: true, products: [] as ProductDocument[] })),
+        fetchProductWorksProjects().catch(() => ({ success: true, projects: [] as ProductProject[] })),
+        fetchProductWorksContext().catch(() => null),
+        fetchSavedKnowledge().catch(() => null)
+      ]);
+
       if (statusRes?.entitlement) setEntitlement(statusRes.entitlement);
       if (prodRes?.products) setProducts(prodRes.products);
+      if (projRes?.projects) setProjects(projRes.projects);
+      if (ctxRes?.context) {
+        setContextSummary(ctxRes.context);
+        setSelectedKnowledgeIds(ctxRes.context.approvedKnowledge.map((k) => k.id));
+      }
+      if (knowledgeRes?.knowledge) setKnowledge(knowledgeRes.knowledge);
 
-      // Reconnect to any durable in-flight job after page reload/disconnect
-      const persistedJobId =
-        (typeof window !== "undefined" ? window.sessionStorage.getItem(ACTIVE_JOB_STORAGE_KEY) : null) ||
-        statusRes?.entitlement?.activeJobId ||
-        null;
+      // 1. Reconnect to any active durable generation job
+      const persistedJobId = safeSessionGet(ACTIVE_JOB_STORAGE_KEY) || statusRes?.entitlement?.activeJobId || null;
       if (persistedJobId) {
         try {
           const jobRes = await fetchProductJob(persistedJobId);
           setActiveJob(jobRes.job);
+          setProjectId(jobRes.job.projectId);
+          if (jobRes.job.status === "ready_for_review" && jobRes.job.productId) {
+            safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+            const full = await fetchProductDocument(jobRes.job.productId).catch(() => null);
+            if (full?.product) {
+              setActiveProduct(full.product);
+              setWorkflowStage("finish");
+              return;
+            }
+          } else if (jobRes.job.status !== "cancelled") {
+            setWorkflowStage("create");
+            return;
+          }
         } catch {
-          if (typeof window !== "undefined") window.sessionStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+          safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+        }
+      }
+
+      // 2. Otherwise restore active draft project pointer from Firestore (no private content in browser storage)
+      const persistedDraftId = safeSessionGet(ACTIVE_DRAFT_STORAGE_KEY);
+      if (persistedDraftId && projRes?.projects) {
+        const foundDraft = projRes.projects.find(
+          (p) => p.id === persistedDraftId && p.status === "draft" && !p.activeProductId
+        );
+        if (foundDraft) {
+          hydrateDraftIntoSession(foundDraft);
+        } else {
+          safeSessionRemove(ACTIVE_DRAFT_STORAGE_KEY);
         }
       }
     } finally {
-      setLoadingProducts(false);
+      setLoadingWorkspace(false);
+      setLoadingContext(false);
     }
-  };
+  }, [hydrateDraftIntoSession]);
 
   useEffect(() => {
-    loadWorkspaceData();
-  }, []);
+    void loadWorkspaceData();
+    return () => {
+      if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
+    };
+  }, [loadWorkspaceData]);
 
   // Real polling for durable async job states
   useEffect(() => {
-    const terminalStates = new Set(["ready_for_review", "partially_completed", "failed", "cancelled"]);
-    if (!activeJob || terminalStates.has(activeJob.status)) {
+    if (!activeJob || TERMINAL_JOB_STATES.has(activeJob.status)) {
       if (pollTimerRef.current) {
         clearInterval(pollTimerRef.current);
         pollTimerRef.current = null;
@@ -153,24 +315,27 @@ export function ProductWorksStudio({
       try {
         const res = await fetchProductJob(activeJob.id);
         setActiveJob(res.job);
-        if (terminalStates.has(res.job.status)) {
-          if (typeof window !== "undefined") window.sessionStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
-          const [prodRes, statusRes] = await Promise.all([
+        if (TERMINAL_JOB_STATES.has(res.job.status)) {
+          safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+          const [prodRes, projRes, statusRes] = await Promise.all([
             fetchProductWorksProducts().catch(() => null),
+            fetchProductWorksProjects().catch(() => null),
             fetchProductWorksStatus().catch(() => null)
           ]);
           if (prodRes?.products) setProducts(prodRes.products);
+          if (projRes?.projects) setProjects(projRes.projects);
           if (statusRes?.entitlement) setEntitlement(statusRes.entitlement);
+
           if (res.job.status === "ready_for_review" && res.job.productId) {
             const full = await fetchProductDocument(res.job.productId).catch(() => null);
             if (full?.product) {
               setActiveProduct(full.product);
-              setView("editor");
+              setWorkflowStage("finish");
             }
           }
         }
       } catch {
-        // Keep retrying smoothly on transient network blips
+        // Keep polling on transient network blips
       }
     }, 2200);
 
@@ -182,67 +347,317 @@ export function ProductWorksStudio({
     };
   }, [activeJob?.id, activeJob?.status]);
 
-  const handleStartGeneration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-    if (idea.trim().length < 10) {
-      setErrorMessage("Please describe your digital product idea in at least 10 characters.");
-      return;
-    }
+  // Debounced Firestore draft auto-save for Strategy & Blueprint edits
+  const scheduleDraftSave = useCallback(
+    (override?: {
+      workflowStage?: GuidedWorkflowStage;
+      strategy?: ProductStrategy | null;
+      blueprint?: ProductBlueprint | null;
+      preferences?: ProductGuidedPreferences;
+      sourceNotes?: string;
+      invalidateBlueprint?: boolean;
+    }) => {
+      const currentIdea = idea.trim();
+      if (currentIdea.length < 10) return;
 
-    setSubmitting(true);
+      if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = setTimeout(async () => {
+        const nextStrategy = override?.strategy !== undefined ? override.strategy : strategy;
+        const nextBlueprint = override?.blueprint !== undefined ? override.blueprint : blueprint;
+        const nextPrefs = override?.preferences !== undefined ? override.preferences : preferences;
+        const nextNotes = override?.sourceNotes !== undefined ? override.sourceNotes : sourceNotes;
+        const nextStage = override?.workflowStage || workflowStage;
+
+        setDraftSaving(true);
+        try {
+          const res = await saveGuidedDraft({
+            projectId: projectId || undefined,
+            idea: currentIdea,
+            title: nextBlueprint?.title || nextStrategy?.title || undefined,
+            sourceNotes: nextNotes,
+            targetAudience: nextBlueprint?.targetAudience || nextStrategy?.targetAudience || undefined,
+            desiredOutcome: nextBlueprint?.promisedOutcome || nextStrategy?.desiredTransformation || undefined,
+            tone: nextBlueprint?.tone || nextStrategy?.recommendedTone || undefined,
+            format: nextBlueprint?.format || nextStrategy?.recommendedFormat || "ai_decide",
+            useSharedIntelligence,
+            themePreset,
+            workflowStage: nextStage,
+            strategy: nextStrategy,
+            approvedStrategy: nextStrategy,
+            approvedBlueprint: override?.invalidateBlueprint ? null : nextBlueprint,
+            selectedKnowledgeIds,
+            preferences: nextPrefs,
+            invalidateBlueprint: override?.invalidateBlueprint
+          });
+          setProjectId(res.project.id);
+          safeSessionSet(ACTIVE_DRAFT_STORAGE_KEY, res.project.id);
+          setProjects((prev) => {
+            const exists = prev.some((p) => p.id === res.project.id);
+            return exists
+              ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+              : [res.project, ...prev];
+          });
+        } catch {
+          // Silent retry on next user edit or stage transition
+        } finally {
+          setDraftSaving(false);
+        }
+      }, 900);
+    },
+    [
+      blueprint,
+      idea,
+      preferences,
+      projectId,
+      selectedKnowledgeIds,
+      sourceNotes,
+      strategy,
+      themePreset,
+      useSharedIntelligence,
+      workflowStage
+    ]
+  );
+
+  // Knowledge Library Actions
+  const runKnowledgeAction = async (action?: () => Promise<unknown>) => {
+    setKnowledgeBusy(true);
+    setKnowledgeError("");
     try {
-      const guidedAnswers: Record<string, string> = {};
-      if (createMode === "guided") {
-        if (guidedStartingPoint.trim()) guidedAnswers.readerStartingPoint = guidedStartingPoint.trim();
-        if (guidedObstacle.trim()) guidedAnswers.primaryObstacle = guidedObstacle.trim();
-        if (guidedDeliverable.trim()) guidedAnswers.keyDeliverable = guidedDeliverable.trim();
+      if (action) await action();
+      const [knowledgeRes, ctxRes] = await Promise.all([
+        fetchSavedKnowledge(),
+        fetchProductWorksContext().catch(() => null)
+      ]);
+      setKnowledge(knowledgeRes.knowledge);
+      if (ctxRes?.context) {
+        setContextSummary(ctxRes.context);
       }
-
-      const idempotencyKey = `pw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-      const res = await startProductGeneration({
-        idea: idea.trim(),
-        title: title.trim() || undefined,
-        sourceNotes: sourceNotes.trim() || undefined,
-        targetAudience: targetAudience.trim() || undefined,
-        desiredOutcome: desiredOutcome.trim() || undefined,
-        tone: tone.trim() || undefined,
-        format: selectedFormat,
-        mode: createMode,
-        guidedAnswers,
-        useSharedIntelligence,
-        themePreset,
-        idempotencyKey
-      });
-
-      setActiveJob(res.job);
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(ACTIVE_JOB_STORAGE_KEY, res.job.id);
-      }
-    } catch (err: any) {
-      setErrorMessage(err?.message || "Could not start product generation.");
+    } catch (err) {
+      setKnowledgeError(err instanceof Error ? err.message : "Knowledge request failed.");
     } finally {
-      setSubmitting(false);
+      setKnowledgeBusy(false);
     }
   };
 
-  const retryLock = useRef(false);
-  const [retryingProductId, setRetryingProductId] = useState<string | null>(null);
+  // Universal Commerce Upgrade Action
+  const handleUpgrade = async () => {
+    if (checkoutLock.current) return;
+    checkoutLock.current = true;
+    setCheckoutBusy(true);
+    setErrorMessage(null);
+    try {
+      await startProductWorksCheckout();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Checkout unavailable.");
+    } finally {
+      checkoutLock.current = false;
+      setCheckoutBusy(false);
+    }
+  };
+
+  // Stage 1 -> Stage 2: Build Product Strategy
+  const handleBuildStrategy = async (options?: {
+    clarificationAnswer?: string;
+    forceRegenerate?: boolean;
+  }) => {
+    setErrorMessage(null);
+    if (idea.trim().length < 10) {
+      setErrorMessage("Please describe your product idea in at least 10 characters.");
+      return;
+    }
+
+    const isRegen = Boolean(options?.forceRegenerate || options?.clarificationAnswer);
+    if (isRegen) setRegeneratingStrategy(true);
+    else setBuildingStrategy(true);
+
+    try {
+      const res = await generateProductStrategyRequest({
+        projectId: projectId || undefined,
+        idea: idea.trim(),
+        sourceNotes: sourceNotes.trim() || undefined,
+        useSharedIntelligence,
+        selectedKnowledgeIds,
+        clarificationAnswer: options?.clarificationAnswer,
+        forceRegenerate: options?.forceRegenerate
+      });
+
+      setProjectId(res.project.id);
+      safeSessionSet(ACTIVE_DRAFT_STORAGE_KEY, res.project.id);
+      setStrategy(res.strategy);
+      if (isRegen) setBlueprint(null);
+      setWorkflowStage("strategy");
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === res.project.id);
+        return exists
+          ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+          : [res.project, ...prev];
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not build product strategy.");
+    } finally {
+      setBuildingStrategy(false);
+      setRegeneratingStrategy(false);
+    }
+  };
+
+  // Stage 2 -> Stage 3: Build Product Blueprint
+  const handleBuildBlueprint = async (forceRegenerate = false) => {
+    if (!strategy) return;
+    setErrorMessage(null);
+
+    if (forceRegenerate) setRegeneratingBlueprint(true);
+    else setBuildingBlueprint(true);
+
+    try {
+      const res = await generateProductBlueprintRequest({
+        projectId: projectId || undefined,
+        idea: idea.trim(),
+        sourceNotes: sourceNotes.trim() || undefined,
+        useSharedIntelligence,
+        selectedKnowledgeIds,
+        strategy,
+        preferences,
+        forceRegenerate
+      });
+
+      setProjectId(res.project.id);
+      safeSessionSet(ACTIVE_DRAFT_STORAGE_KEY, res.project.id);
+      setBlueprint(res.blueprint);
+      setWorkflowStage("blueprint");
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === res.project.id);
+        return exists
+          ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+          : [res.project, ...prev];
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not build product blueprint.");
+    } finally {
+      setBuildingBlueprint(false);
+      setRegeneratingBlueprint(false);
+    }
+  };
+
+  // Stage 3 -> Stage 4: Create Product from Approved Blueprint
+  const handleCreateProduct = async () => {
+    if (!blueprint) return;
+    setErrorMessage(null);
+
+    const fmt = getFormatDefinition(blueprint.format);
+    if (blueprint.sections.length < fmt.minSections) {
+      setErrorMessage(`${fmt.label} requires at least ${fmt.minSections} sections.`);
+      return;
+    }
+
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+
+    setStartingGeneration(true);
+    try {
+      const idempotencyKey = `pw2_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const res = await startProductGeneration({
+        projectId: projectId || undefined,
+        idea: idea.trim(),
+        title: blueprint.title.trim() || strategy?.title || undefined,
+        sourceNotes: sourceNotes.trim() || undefined,
+        targetAudience: blueprint.targetAudience || strategy?.targetAudience || undefined,
+        desiredOutcome: blueprint.promisedOutcome || strategy?.desiredTransformation || undefined,
+        tone: blueprint.tone || strategy?.recommendedTone || undefined,
+        format: blueprint.format,
+        mode: "guided",
+        guidedAnswers: strategy
+          ? {
+              readerStartingPoint: strategy.readerStartingPoint,
+              primaryObstacle: strategy.primaryObstacle,
+              keyDeliverable: strategy.keyDeliverable
+            }
+          : {},
+        useSharedIntelligence,
+        themePreset,
+        approvedStrategy: strategy,
+        approvedBlueprint: blueprint,
+        selectedKnowledgeIds,
+        preferences,
+        idempotencyKey
+      });
+
+      setProjectId(res.project.id);
+      setActiveJob(res.job);
+      setActiveProduct(res.product);
+      setWorkflowStage("create");
+      safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+      safeSessionRemove(ACTIVE_DRAFT_STORAGE_KEY);
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === res.project.id);
+        return exists
+          ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+          : [res.project, ...prev];
+      });
+      setProducts((prev) => {
+        const exists = prev.some((p) => p.id === res.product.id);
+        return exists
+          ? prev.map((p) => (p.id === res.product.id ? res.product : p))
+          : [res.product, ...prev];
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not start product creation.");
+    } finally {
+      setStartingGeneration(false);
+    }
+  };
+
+  // Recovery / Retry / Cancel Job
+  const handleRetryJob = async () => {
+    if (!activeJob || retryingJob) return;
+    setRetryingJob(true);
+    setErrorMessage(null);
+    try {
+      const res = await retryProductJob(activeJob.id);
+      setActiveJob(res.job);
+      safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not resume product creation.");
+    } finally {
+      setRetryingJob(false);
+    }
+  };
+
+  const handleCancelJob = async () => {
+    if (!activeJob || cancellingJob) return;
+    setCancellingJob(true);
+    setErrorMessage(null);
+    try {
+      const res = await cancelProductJob(activeJob.id);
+      setActiveJob(res.job);
+      safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not cancel job.");
+    } finally {
+      setCancellingJob(false);
+    }
+  };
+
   const handleRetryProduct = async (product: ProductDocument) => {
     if (retryLock.current) return;
     retryLock.current = true;
     setRetryingProductId(product.id);
     setErrorMessage(null);
     try {
-      const { projects } = await fetchProductWorksProjects();
-      const project = projects.find(p => p.id === product.projectId && p.activeProductId === product.id);
-      if (!project?.latestJobId) throw new Error("No matching generation job found for this product.");
-      const { job } = await fetchProductJob(project.latestJobId);
-      if (job.productId !== product.id || job.projectId !== product.projectId) throw new Error("Generation job does not match this product.");
-      const res = await retryProductJob(job.id);
+      const res = await retryProductById(product.id);
       setActiveJob(res.job);
-      if (typeof window !== "undefined") window.sessionStorage.setItem(ACTIVE_JOB_STORAGE_KEY, res.job.id);
-      setView("create");
+      setActiveProduct(res.product);
+      setProducts((prev) => prev.map((p) => (p.id === res.product.id ? res.product : p)));
+      if (res.alreadyComplete) {
+        safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+        setWorkflowStage("finish");
+        setView("create");
+      } else {
+        safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+        setWorkflowStage("create");
+        setView("create");
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Could not retry this project.");
     } finally {
@@ -251,30 +666,22 @@ export function ProductWorksStudio({
     }
   };
 
-  const handleRetryJob = async () => {
-    if (!activeJob) return;
+  const handleViewProductProgress = async (product: ProductDocument) => {
     setErrorMessage(null);
-    try {
-      const res = await retryProductJob(activeJob.id);
-      setActiveJob(res.job);
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+    setActiveProduct(product);
+    if (product.latestJobId) {
+      try {
+        const res = await fetchProductJob(product.latestJobId);
+        setActiveJob(res.job);
+        safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+        setWorkflowStage("create");
+        setView("create");
+        return;
+      } catch {
+        // Fallback to retry/open
       }
-    } catch (err: any) {
-      setErrorMessage(err?.message || "Could not retry failed sections.");
     }
-  };
-
-  const handleCancelJob = async () => {
-    if (!activeJob) return;
-    setErrorMessage(null);
-    try {
-      const res = await cancelProductJob(activeJob.id);
-      setActiveJob(res.job);
-      if (typeof window !== "undefined") window.sessionStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
-    } catch (err: any) {
-      setErrorMessage(err?.message || "Could not cancel job.");
-    }
+    await handleRetryProduct(product);
   };
 
   const handleOpenProduct = async (productId: string) => {
@@ -283,685 +690,559 @@ export function ProductWorksStudio({
       const res = await fetchProductDocument(productId);
       setActiveProduct(res.product);
       setView("editor");
-    } catch (err: any) {
-      setErrorMessage(err?.message || "Could not open saved product.");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not open saved product.");
     }
   };
 
-  const isJobRunning =
-    activeJob &&
-    ["queued", "extracting", "planning", "generating", "validating"].includes(activeJob.status);
+  const handleOpenFinishFromJob = async () => {
+    if (!activeJob?.productId) return;
+    setErrorMessage(null);
+    try {
+      const res = await fetchProductDocument(activeJob.productId);
+      setActiveProduct(res.product);
+      setWorkflowStage("finish");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not load your completed product.");
+    }
+  };
+
+  const handleRetrySharedBrainSync = async () => {
+    if (!activeProduct || syncingBrain) return;
+    setSyncingBrain(true);
+    setErrorMessage(null);
+    try {
+      const res = await syncProductToSharedBrain(activeProduct.id);
+      setActiveProduct(res.product);
+      setProducts((prev) => prev.map((p) => (p.id === res.product.id ? res.product : p)));
+      if (!res.synced && res.error) {
+        setErrorMessage(`Creator intelligence sync could not finish yet: ${res.error}`);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not retry sync.");
+    } finally {
+      setSyncingBrain(false);
+    }
+  };
+
+  const handleDiscardDraft = async (targetProjectId: string) => {
+    setErrorMessage(null);
+    try {
+      await archiveProductProject(targetProjectId);
+      setProjects((prev) => prev.filter((p) => p.id !== targetProjectId));
+      if (projectId === targetProjectId) {
+        resetCreationSession();
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not discard draft.");
+    }
+  };
+
+  const handleRequestStartNew = () => {
+    const hasUnsavedWork =
+      workflowStage !== "finish" &&
+      (Boolean(projectId) || idea.trim().length > 0 || Boolean(strategy) || Boolean(blueprint)) &&
+      !(activeJob && !TERMINAL_JOB_STATES.has(activeJob.status));
+
+    if (hasUnsavedWork && view === "create") {
+      setShowNewConfirm(true);
+    } else {
+      resetCreationSession();
+      setView("create");
+    }
+  };
+
+  const handleSaveAndStartNew = async () => {
+    if (idea.trim().length >= 10) {
+      try {
+        const res = await saveGuidedDraft({
+          projectId: projectId || undefined,
+          idea: idea.trim(),
+          title: blueprint?.title || strategy?.title || undefined,
+          sourceNotes,
+          targetAudience: blueprint?.targetAudience || strategy?.targetAudience || undefined,
+          desiredOutcome: blueprint?.promisedOutcome || strategy?.desiredTransformation || undefined,
+          tone: blueprint?.tone || strategy?.recommendedTone || undefined,
+          format: blueprint?.format || strategy?.recommendedFormat || "ai_decide",
+          useSharedIntelligence,
+          themePreset,
+          workflowStage,
+          strategy,
+          approvedStrategy: strategy,
+          approvedBlueprint: blueprint,
+          selectedKnowledgeIds,
+          preferences
+        });
+        setProjects((prev) => {
+          const exists = prev.some((p) => p.id === res.project.id);
+          return exists
+            ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+            : [res.project, ...prev];
+        });
+      } catch {
+        // Proceed with reset
+      }
+    }
+    resetCreationSession();
+    setView("create");
+  };
+
+  const handleQuickExportPdf = async (product: ProductDocument) => {
+    setErrorMessage(null);
+    try {
+      await createAndDownloadProductExport(product.id, "pdf");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not export PDF.");
+    }
+  };
+
+  // Progress bar navigation rules
+  const isJobRunning = Boolean(activeJob && !TERMINAL_JOB_STATES.has(activeJob.status));
+  const completedStages = useMemo(() => {
+    const set = new Set<GuidedWorkflowStage>();
+    if (strategy) set.add("idea");
+    if (blueprint) {
+      set.add("idea");
+      set.add("strategy");
+    }
+    if (activeJob || activeProduct) {
+      set.add("idea");
+      set.add("strategy");
+      set.add("blueprint");
+    }
+    if (workflowStage === "finish" || activeProduct?.status === "ready_for_review" || activeProduct?.status === "approved") {
+      set.add("create");
+    }
+    return set;
+  }, [activeJob, activeProduct, blueprint, strategy, workflowStage]);
+
+  const canNavigateToStage = (stage: GuidedWorkflowStage): boolean => {
+    if (isJobRunning) return stage === "create";
+    if (stage === "idea") return true;
+    if (stage === "strategy") return Boolean(strategy);
+    if (stage === "blueprint") return Boolean(blueprint);
+    if (stage === "create") return Boolean(activeJob);
+    if (stage === "finish") return Boolean(activeProduct && activeProduct.totalWordCount > 0);
+    return false;
+  };
+
+  const handleStageSelect = (stage: GuidedWorkflowStage) => {
+    if (!canNavigateToStage(stage)) return;
+    setWorkflowStage(stage);
+    if (stage === "idea" || stage === "strategy" || stage === "blueprint") {
+      scheduleDraftSave({ workflowStage: stage });
+    }
+  };
+
+  const showTopEntitlementBar =
+    (view === "create" && workflowStage === "idea") || view === "products";
+
+  const totalProductsBadge = products.length + draftProjects.length;
 
   return (
-    <div className="space-y-5 text-left min-w-0">
-      {/* Studio Top Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
-        <div className="space-y-1 min-w-0">
-          <div className="inline-flex items-center gap-2 font-mono text-sm font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>ProductWorks</span>
+    <div className="space-y-5 text-left min-w-0 max-w-5xl mx-auto">
+      {/* Compact Studio Header + 3-Tab Navigation */}
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-zinc-800 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BookOpen className="h-5 w-5 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-950 dark:text-white leading-tight">
+              ProductWorks
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+              Guided AI Digital Product Studio
+            </p>
           </div>
-          <h3 className="text-xl sm:text-2xl font-semibold text-slate-950 dark:text-white">
-            Create your digital product
-          </h3>
-          <p className="text-sm text-slate-600 dark:text-zinc-400">
-            Turn your knowledge into a product you can edit and download.
-          </p>
         </div>
 
-        {/* Workspace Mode Switcher */}
-        <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-1 shrink-0">
+        <nav
+          aria-label="ProductWorks workspace"
+          className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-1 overflow-x-auto shrink-0"
+        >
           <button
             type="button"
             onClick={() => setView("create")}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition-colors ${
               view === "create"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
+                ? "bg-white dark:bg-zinc-900 text-slate-950 dark:text-white shadow-sm"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
             }`}
           >
-            <PlusCircle className="h-3.5 w-3.5" /> Create
+            <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Create Product</span>
           </button>
+
           <button
             type="button"
             onClick={() => setView("products")}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
-              view === "products"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+              view === "products" || view === "editor" || view === "launch_kit"
+                ? "bg-white dark:bg-zinc-900 text-slate-950 dark:text-white shadow-sm"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
             }`}
           >
-            <FolderOpen className="h-3.5 w-3.5" /> My Products ({products.length})
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>My Products{totalProductsBadge > 0 ? ` (${totalProductsBadge})` : ""}</span>
           </button>
-          {activeProduct && (
-            <button
-              type="button"
-              onClick={() => setView("editor")}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
-                view === "editor"
-                  ? "bg-indigo-600 text-white shadow-sm"
-                  : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" /> Editor
-            </button>
-          )}
+
           <button
             type="button"
-            onClick={() => setView("quick_launch")}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
-              view === "quick_launch"
-                ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
+            onClick={() => {
+              setView("knowledge");
+              void runKnowledgeAction();
+            }}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              view === "knowledge"
+                ? "bg-white dark:bg-zinc-900 text-slate-950 dark:text-white shadow-sm"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
             }`}
           >
-            <Wand2 className="h-3.5 w-3.5" /> Launch Kit
+            <BookMarked className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Knowledge Library</span>
+          </button>
+        </nav>
+      </header>
+
+      {/* Compact Entitlement Bar (Never interrupts Strategy or Blueprint stages) */}
+      {showTopEntitlementBar && (
+        <CompactEntitlementBar
+          entitlement={entitlement}
+          checkoutBusy={checkoutBusy}
+          onUpgrade={() => void handleUpgrade()}
+        />
+      )}
+
+      {/* Global Error Alert */}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-sm"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="text-xs font-semibold underline shrink-0 cursor-pointer"
+          >
+            Dismiss
           </button>
         </div>
-      </div>
-
-      {/* Entitlement Status Strip */}
-      {entitlement && view !== "quick_launch" && (
-        <div
-          className={`rounded-xl border px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm ${
-            entitlement.canGenerate
-              ? "border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 text-slate-700 dark:text-zinc-300"
-              : "border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200"
-          }`}
-        >
-          <div className="flex items-center gap-2 font-semibold min-w-0">
-            <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            {entitlement.isPro ? (
-              <span>
-                {entitlement.isBundle ? "ContentPaysBundle" : "Pro"} Access Active — Full ProductWorks generations, editing, and verified exports
-                {typeof entitlement.dailyGenerationsLimit === "number" &&
-                typeof entitlement.dailyGenerationsUsed === "number"
-                  ? ` (${entitlement.dailyGenerationsUsed}/${entitlement.dailyGenerationsLimit} fair-use builds today).`
-                  : "."}
-              </span>
-            ) : entitlement.canGenerate ? (
-              <span>
-                Monthly Free Generation Available ({entitlement.remainingFreeGenerations} of{" "}
-                {entitlement.freeGenerationsLimit} remaining) — includes full structured editing and verified PDF/DOCX/Markdown/JSON export.
-              </span>
-            ) : (
-              <span>{entitlement.reason}</span>
-            )}
-          </div>
-          {!entitlement.isPro && (
-            <button type="button" disabled={checkoutBusy} onClick={upgrade} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-white font-semibold shrink-0 disabled:opacity-50">
-              {checkoutBusy ? "Opening checkout…" : "Upgrade to Pro · $9/month"}
-            </button>
-          )}
-          {!entitlement.canGenerate && products.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setView("products")}
-              className="font-bold underline shrink-0 cursor-pointer"
-            >
-              Open Saved Products →
-            </button>
-          )}
-        </div>
-      )}
-
-      {errorMessage && (
-        <div className="flex items-center gap-2 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300 text-sm font-semibold">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
       )}
 
       {/* =================================================================== */}
-      {/* VIEW 1: CREATE WORKFLOW + REAL-TIME DURABLE JOB TRACKER             */}
+      {/* TAB 1: GUIDED 5-STAGE CREATION STUDIO                               */}
       {/* =================================================================== */}
       {view === "create" && (
-        <div className="space-y-5">
-          {/* Active Durable Job Progress Card */}
-          {activeJob && (
-            <div className="rounded-2xl border-2 border-indigo-500/70 bg-white dark:bg-[#111115] p-5 space-y-4 shadow-sm">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                    {isJobRunning ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : activeJob.status === "ready_for_review" ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 text-amber-600" />
-                    )}
-                    <span>Product progress · {activeJob.status.replace("_", " ")}</span>
-                  </div>
-                  <div className="text-sm font-bold text-slate-950 dark:text-white">
-                    {activeJob.currentStageLabel}
-                  </div>
-                  <p className="text-sm text-slate-500 dark:text-zinc-400">
-                    Progress is saved after every section. Safe to refresh or leave this page — generation continues in the background.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {isJobRunning && (
-                    <button
-                      type="button"
-                      onClick={handleCancelJob}
-                      className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-sm font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                    >
-                      <XCircle className="h-3.5 w-3.5" /> Cancel
-                    </button>
-                  )}
-                  {(activeJob.status === "partially_completed" ||
-                    activeJob.status === "failed" ||
-                    activeJob.stale) && (
-                    <button
-                      type="button"
-                      onClick={handleRetryJob}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" /> Retry Failed Sections
-                    </button>
-                  )}
-                  {(activeJob.status === "ready_for_review" ||
-                    activeJob.status === "partially_completed") && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenProduct(activeJob.productId)}
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
-                    >
-                      Open in Studio Editor →
-                    </button>
-                  )}
-                </div>
+        <div className="space-y-6">
+          {/* Progress Bar + Draft Status / New Product Action */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <WorkflowProgressBar
+                  currentStage={workflowStage}
+                  completedStages={completedStages}
+                  canNavigateToStage={canNavigateToStage}
+                  onSelectStage={handleStageSelect}
+                />
               </div>
 
-              {/* Progress Bar */}
-              <div className="space-y-1">
-                <div className="flex justify-between text-sm font-semibold text-slate-500 dark:text-zinc-400">
-                  <span>
-                    {activeJob.completedSections} of {activeJob.totalSections} sections completed
-                  </span>
-                  <span>{activeJob.progressPercent}%</span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-500"
-                    style={{ width: `${Math.min(100, Math.max(5, activeJob.progressPercent))}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Per-Section Checkpoints */}
-              {activeJob.sectionStates.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {activeJob.sectionStates.map((st, idx) => (
-                    <div
-                      key={st.sectionId}
-                      className="p-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 flex items-center justify-between gap-2 text-sm"
-                    >
-                      <span className="truncate font-semibold text-slate-800 dark:text-zinc-200">
-                        {idx + 1}. {st.title}
-                      </span>
-                      <span
-                        className={`text-sm font-mono uppercase font-bold shrink-0 ${
-                          st.status === "completed"
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : st.status === "failed"
-                            ? "text-rose-600 dark:text-rose-400"
-                            : st.status === "running"
-                            ? "text-indigo-600 dark:text-indigo-400"
-                            : "text-slate-400"
-                        }`}
-                      >
-                        {st.status}
-                      </span>
-                    </div>
-                  ))}
+              {(projectId || idea.trim().length > 0) && !isJobRunning && (
+                <div className="flex items-center gap-3 shrink-0">
+                  {draftSaving && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-xs text-slate-500 dark:text-zinc-400">
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> Saving…
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleRequestStartNew}
+                    className="min-h-[40px] px-2.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-900 whitespace-nowrap cursor-pointer"
+                  >
+                    Start new
+                  </button>
                 </div>
               )}
+            </div>
 
-              {activeJob.errorMessage && (
-                <p className="text-sm text-rose-700 dark:text-rose-300 font-medium">
-                  Details: {activeJob.errorMessage}
+            {showNewConfirm && (
+              <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
+                <p className="text-slate-800 dark:text-zinc-200 font-medium">
+                  Start a new product? You can keep your current work as a draft in My Products.
                 </p>
-              )}
-            </div>
-          )}
-
-          {/* Create Form */}
-          <form
-            onSubmit={handleStartGeneration}
-            className="max-w-4xl mx-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 sm:p-6 space-y-4 sm:space-y-5"
-          >
-            <div className="space-y-1">
-              <h4 className="text-base font-extrabold text-slate-950 dark:text-white">
-                Start with your product idea
-              </h4>
-              <p className="text-sm text-slate-600 dark:text-zinc-400">
-                Describe what you want to make in a few sentences. The other details are optional.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <label htmlFor="productworks-idea" className="block text-sm font-bold text-slate-900 dark:text-white">
-                Product idea or topic <span className="text-indigo-600 dark:text-indigo-400">Required</span>
-              </label>
-              <textarea
-                id="productworks-idea"
-                rows={5}
-                minLength={10}
-                required
-                value={idea}
-                onChange={(e) => setIdea(e.target.value)}
-                placeholder="Example: A checklist to help a new creator turn one useful post into a simple digital offer."
-                aria-describedby="productworks-idea-help"
-                className="w-full min-h-[140px] px-4 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base leading-6 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <p id="productworks-idea-help" className="text-sm text-slate-500 dark:text-zinc-400">
-                Include who it is for and what it should help them do.
-              </p>
-            </div>
-
-            <details className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50">
-              <summary className="cursor-pointer px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
-                Add optional context
-                <span className="block mt-1 text-sm font-normal text-slate-600 dark:text-zinc-400">
-                  Title, audience, outcome, tone, source notes, or guided questions
-                </span>
-              </summary>
-              <div className="border-t border-slate-200 dark:border-zinc-800 p-4 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="productworks-title" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                      Working title <span className="font-normal text-slate-500">(optional)</span>
-                    </label>
-                    <input
-                      id="productworks-title"
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Leave blank to get a title suggestion"
-                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label htmlFor="productworks-audience" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                      Target audience <span className="font-normal text-slate-500">(optional)</span>
-                    </label>
-                    <input
-                      id="productworks-audience"
-                      type="text"
-                      value={targetAudience}
-                      onChange={(e) => setTargetAudience(e.target.value)}
-                      placeholder="Who will use this product?"
-                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label htmlFor="productworks-outcome" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                      Reader outcome <span className="font-normal text-slate-500">(optional)</span>
-                    </label>
-                    <input
-                      id="productworks-outcome"
-                      type="text"
-                      value={desiredOutcome}
-                      onChange={(e) => setDesiredOutcome(e.target.value)}
-                      placeholder="What should they be able to do?"
-                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label htmlFor="productworks-tone" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                      Tone and style <span className="font-normal text-slate-500">(optional)</span>
-                    </label>
-                    <input
-                      id="productworks-tone"
-                      type="text"
-                      value={tone}
-                      onChange={(e) => setTone(e.target.value)}
-                      placeholder="For example: clear, practical, encouraging"
-                      className="w-full min-h-11 px-3 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                    Input guidance
-                  </label>
-                  <div className="grid grid-cols-2 gap-2" role="group" aria-label="Input guidance">
-                    <button
-                      type="button"
-                      aria-pressed={createMode === "quick"}
-                      onClick={() => setCreateMode("quick")}
-                      className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold cursor-pointer ${
-                        createMode === "quick"
-                          ? "border-indigo-500 bg-indigo-600 text-white"
-                          : "border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
-                      }`}
-                    >
-                      Quick Create
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={createMode === "guided"}
-                      onClick={() => setCreateMode("guided")}
-                      className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold cursor-pointer ${
-                        createMode === "guided"
-                          ? "border-indigo-500 bg-indigo-600 text-white"
-                          : "border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
-                      }`}
-                    >
-                      Guided Questions
-                    </button>
-                  </div>
-                </div>
-
-                {createMode === "guided" && (
-                  <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-4">
-                    <p className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
-                      Answer any that help clarify the product.
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <label htmlFor="productworks-starting-point" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                          Reader starting point
-                        </label>
-                        <input
-                          id="productworks-starting-point"
-                          type="text"
-                          value={guidedStartingPoint}
-                          onChange={(e) => setGuidedStartingPoint(e.target.value)}
-                          placeholder="What do they know or have now?"
-                          className="w-full min-h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label htmlFor="productworks-obstacle" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                          Main obstacle
-                        </label>
-                        <input
-                          id="productworks-obstacle"
-                          type="text"
-                          value={guidedObstacle}
-                          onChange={(e) => setGuidedObstacle(e.target.value)}
-                          placeholder="What tends to slow them down?"
-                          className="w-full min-h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div className="space-y-1.5 sm:col-span-2">
-                        <label htmlFor="productworks-deliverable" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                          Helpful deliverable
-                        </label>
-                        <input
-                          id="productworks-deliverable"
-                          type="text"
-                          value={guidedDeliverable}
-                          onChange={(e) => setGuidedDeliverable(e.target.value)}
-                          placeholder="Checklist, worksheet, template, or another useful format"
-                          className="w-full min-h-11 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <label htmlFor="productworks-source-notes" className="block text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                    Source notes or existing material <span className="font-normal text-slate-500">(optional)</span>
-                  </label>
-                  <textarea
-                    id="productworks-source-notes"
-                    rows={4}
-                    value={sourceNotes}
-                    onChange={(e) => setSourceNotes(e.target.value)}
-                    placeholder="Paste your own notes, framework, or posts. ProductWorks will use this as source material."
-                    className="w-full min-h-[120px] px-3.5 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-base leading-6 text-slate-900 dark:text-white"
-                  />
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveAndStartNew()}
+                    className="min-h-[38px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Save Draft & Start New
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (projectId) void handleDiscardDraft(projectId);
+                      else resetCreationSession();
+                    }}
+                    className="min-h-[38px] px-3 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    Discard Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewConfirm(false)}
+                    className="min-h-[38px] px-2.5 text-xs font-medium text-slate-600 dark:text-zinc-400 cursor-pointer"
+                  >
+                    Keep editing
+                  </button>
                 </div>
               </div>
-            </details>
-
-            <details className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50">
-              <summary className="cursor-pointer px-4 py-3.5 text-left text-sm font-bold text-slate-900 dark:text-white">
-                Customize format and design
-                <span className="block mt-1 text-sm font-normal text-slate-600 dark:text-zinc-400">
-                  Optional. AI format recommendation and Minimal Editorial theme are selected by default.
-                </span>
-              </summary>
-              <div className="border-t border-slate-200 dark:border-zinc-800 p-4 space-y-5">
-                <div className="space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <label className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Product format
-                    </label>
-                    <button
-                      type="button"
-                      aria-pressed={selectedFormat === "ai_decide"}
-                      onClick={() => setSelectedFormat("ai_decide")}
-                      className={`min-h-10 self-start sm:self-auto px-3 py-2 rounded-lg text-sm font-semibold border cursor-pointer ${
-                        selectedFormat === "ai_decide"
-                          ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300"
-                          : "border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
-                      }`}
-                    >
-                      Let AI recommend
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {PRODUCT_FORMATS.map((fmt) => {
-                      const selected = selectedFormat === fmt.id;
-                      return (
-                        <button
-                          key={fmt.id}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setSelectedFormat(fmt.id)}
-                          className={`min-h-14 p-3 rounded-xl border text-left transition-colors cursor-pointer space-y-1 ${
-                            selected
-                              ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35"
-                              : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
-                          }`}
-                        >
-                          <span className="block text-sm font-bold text-slate-900 dark:text-white">
-                            {fmt.label}
-                          </span>
-                          <span className="block text-sm leading-5 text-slate-600 dark:text-zinc-400">
-                            {fmt.tagline}
-                          </span>
-                          {fmt.phase1Primary && (
-                            <span className="inline-block text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                              Recommended
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Visual theme
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {(Object.keys(BRAND_THEME_PRESETS) as BrandThemePresetId[]).map((key) => {
-                      const preset = BRAND_THEME_PRESETS[key];
-                      const selected = themePreset === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setThemePreset(key)}
-                          className={`min-h-11 px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 cursor-pointer ${
-                            selected
-                              ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/35"
-                              : "border-slate-200 dark:border-zinc-800"
-                          }`}
-                        >
-                          <span className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                            {preset.name}
-                          </span>
-                          <span
-                            className="h-5 w-5 rounded-full shrink-0"
-                            style={{ backgroundColor: preset.accentColor }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/50 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useSharedIntelligence}
-                    onChange={(e) => setUseSharedIntelligence(e.target.checked)}
-                    className="mt-1 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span>
-                    <span className="block text-sm font-semibold text-slate-900 dark:text-white">
-                      Use Shared Intelligence and Creator Voice
-                    </span>
-                    <span className="block mt-1 text-sm leading-5 text-slate-600 dark:text-zinc-400">
-                      Applies your saved business profile, voice, and audience to this product.
-                    </span>
-                  </span>
-                </label>
-              </div>
-            </details>
-
-            <button
-              type="submit"
-              disabled={submitting || Boolean(isJobRunning) || entitlement?.canGenerate === false}
-              className="w-full min-h-12 inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-base font-bold shadow-sm disabled:opacity-50 cursor-pointer"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 className="h-5 w-5 animate-spin" /> Starting product draft...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-5 w-5" /> Create Product Draft
-                </>
-              )}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* VIEW 2: MY SAVED DIGITAL PRODUCTS                                   */}
-      {/* =================================================================== */}
-      {view === "knowledge" && (
-        <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 p-5 space-y-4">
-          <h4 className="text-xl font-semibold">Knowledge Library</h4>
-          <p className="text-sm">Review knowledge saved from your products. Approval marks it eligible for future reuse.</p>
-          {knowledgeError && <p role="alert" className="text-red-600">{knowledgeError}</p>}
-          {knowledgeBusy && <p role="status">Loading knowledge…</p>}
-          {!knowledgeBusy && knowledge.length === 0 && <p>No saved knowledge yet. Open My Products to save knowledge.</p>}
-          {knowledge.map(unit => (
-            <div key={unit.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 space-y-2">
-              <p className="text-base">{unit.content}</p>
-              <p className="text-sm">{unit.provenance.replace(/_/g, " ")} · {unit.confidence} confidence · {unit.approvalStatus}</p>
-              <button type="button" disabled={knowledgeBusy} className="underline text-sm min-h-10" onClick={() => runKnowledgeAction(() => updateKnowledgeApproval(unit.id, unit.approvalStatus !== "approved"))}>
-                {unit.approvalStatus === "approved" ? "Revoke approval" : "Approve for reuse"}
-              </button>
-            </div>
-          ))}
-          <button type="button" onClick={() => setView("products")} className="underline min-h-10">Back to My Products</button>
-        </div>
-      )}
-      {view === "products" && (
-        <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h4 className="text-base font-semibold text-slate-950 dark:text-white">
-                Your Saved Digital Products
-              </h4>
-              <p className="text-sm text-slate-500 dark:text-zinc-400">
-                Reopen any product to edit blocks, switch visual themes, validate quality, or download verified exports.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setView("create")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
-            >
-              <PlusCircle className="h-3.5 w-3.5" /> New Product
-            </button>
+            )}
           </div>
 
-          <button type="button" disabled={knowledgeBusy} onClick={() => { setView("knowledge"); void runKnowledgeAction(); }} className="underline min-h-10 text-sm font-semibold">Open Knowledge Library</button>
-          {loadingProducts ? (
-            <div className="flex items-center gap-2 text-sm text-slate-500 py-8">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading your digital products...
+          {/* Focused Stage Canvas */}
+          <div className="max-w-3xl mx-auto">
+            {workflowStage === "idea" && (
+              <IdeaStageView
+                idea={idea}
+                onIdeaChange={setIdea}
+                sourceNotes={sourceNotes}
+                onSourceNotesChange={setSourceNotes}
+                useSharedIntelligence={useSharedIntelligence}
+                onUseSharedIntelligenceChange={setUseSharedIntelligence}
+                selectedKnowledgeIds={selectedKnowledgeIds}
+                onToggleKnowledgeId={(id) =>
+                  setSelectedKnowledgeIds((prev) =>
+                    prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+                  )
+                }
+                contextSummary={contextSummary}
+                loadingContext={loadingContext}
+                busy={buildingStrategy}
+                onBuildStrategy={() => void handleBuildStrategy()}
+              />
+            )}
+
+            {workflowStage === "strategy" && strategy && (
+              <StrategyStageView
+                strategy={strategy}
+                onStrategyChange={(nextStrategy) => {
+                  const formatChanged = nextStrategy.recommendedFormat !== strategy.recommendedFormat;
+                  setStrategy(nextStrategy);
+                  if (formatChanged) setBlueprint(null);
+                  scheduleDraftSave({
+                    workflowStage: "strategy",
+                    strategy: nextStrategy,
+                    invalidateBlueprint: formatChanged
+                  });
+                }}
+                onBack={() => setWorkflowStage("idea")}
+                onBuildBlueprint={() => void handleBuildBlueprint(false)}
+                onRegenerateStrategy={(clarificationAnswer) =>
+                  void handleBuildStrategy({
+                    clarificationAnswer,
+                    forceRegenerate: true
+                  })
+                }
+                busy={buildingBlueprint}
+                regenerating={regeneratingStrategy}
+              />
+            )}
+
+            {workflowStage === "blueprint" && blueprint && (
+              <BlueprintStageView
+                blueprint={blueprint}
+                onBlueprintChange={(nextBlueprint) => {
+                  setBlueprint(nextBlueprint);
+                  scheduleDraftSave({
+                    workflowStage: "blueprint",
+                    blueprint: nextBlueprint
+                  });
+                }}
+                preferences={preferences}
+                onPreferencesChange={(nextPrefs) => {
+                  setPreferences(nextPrefs);
+                  scheduleDraftSave({
+                    workflowStage: "blueprint",
+                    preferences: nextPrefs
+                  });
+                }}
+                sourceNotes={sourceNotes}
+                onSourceNotesChange={(nextNotes) => {
+                  setSourceNotes(nextNotes);
+                  scheduleDraftSave({
+                    workflowStage: "blueprint",
+                    sourceNotes: nextNotes
+                  });
+                }}
+                entitlement={entitlement}
+                checkoutBusy={checkoutBusy}
+                onUpgrade={() => void handleUpgrade()}
+                onBack={() => setWorkflowStage("strategy")}
+                onRegenerateBlueprint={() => void handleBuildBlueprint(true)}
+                onCreateProduct={() => void handleCreateProduct()}
+                regenerating={regeneratingBlueprint}
+                creating={startingGeneration}
+              />
+            )}
+
+            {workflowStage === "create" && (
+              <CreateProgressStageView
+                job={activeJob}
+                productTitle={blueprint?.title || strategy?.title || activeProduct?.title}
+                retrying={retryingJob}
+                cancelling={cancellingJob}
+                onRetryJob={() => void handleRetryJob()}
+                onCancelJob={() => void handleCancelJob()}
+                onOpenFinish={() => void handleOpenFinishFromJob()}
+                onReturnToBlueprint={() => {
+                  setWorkflowStage(blueprint ? "blueprint" : "idea");
+                }}
+              />
+            )}
+
+            {workflowStage === "finish" && activeProduct && (
+              <FinishStageView
+                product={activeProduct}
+                onOpenEditor={() => setView("editor")}
+                onOpenLaunchKit={() => setView("launch_kit")}
+                onGoToMyProducts={() => setView("products")}
+                onStartNewProduct={() => {
+                  resetCreationSession();
+                  setView("create");
+                }}
+                onRetrySharedBrainSync={
+                  activeProduct.sharedBrainSyncError ? () => void handleRetrySharedBrainSync() : undefined
+                }
+                syncingBrain={syncingBrain}
+                onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 2: MY PRODUCTS (SAVED PRODUCTS & UNFINISHED DRAFTS)             */}
+      {/* =================================================================== */}
+      {view === "products" && (
+        <MyProductsView
+          products={products}
+          draftProjects={draftProjects}
+          loading={loadingWorkspace}
+          retryingProductId={retryingProductId}
+          knowledgeBusy={knowledgeBusy}
+          onStartNewProduct={() => {
+            resetCreationSession();
+            setView("create");
+          }}
+          onOpenProduct={(id) => void handleOpenProduct(id)}
+          onViewProgress={(prod) => void handleViewProductProgress(prod)}
+          onRetryProduct={(prod) => void handleRetryProduct(prod)}
+          onContinueDraft={(draft) => {
+            hydrateDraftIntoSession(draft);
+            setView("create");
+          }}
+          onDiscardDraft={(id) => void handleDiscardDraft(id)}
+          onSaveKnowledge={(id) => {
+            setView("knowledge");
+            void runKnowledgeAction(() => saveKnowledgeFromProduct(id));
+          }}
+          onExportPdf={(prod) => void handleQuickExportPdf(prod)}
+          onOpenLaunchKit={() => setView("launch_kit")}
+        />
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 3: KNOWLEDGE LIBRARY                                            */}
+      {/* =================================================================== */}
+      {view === "knowledge" && (
+        <div className="space-y-5">
+          <div className="space-y-1">
+            <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-950 dark:text-white">
+              Knowledge Library
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-zinc-400">
+              Approve reusable knowledge extracted from your products. Only approved items are available to help shape future products.
+            </p>
+          </div>
+
+          {knowledgeError && (
+            <p role="alert" className="text-sm text-rose-700 dark:text-rose-300 font-medium">
+              {knowledgeError}
+            </p>
+          )}
+
+          {knowledgeBusy ? (
+            <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-zinc-400 py-8">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span>Loading your Knowledge Library…</span>
             </div>
-          ) : products.length === 0 ? (
-            <div className="text-center py-10 space-y-3">
-              <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">
-                No digital products created yet.
+          ) : knowledge.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-8 text-center space-y-3">
+              <Sparkles className="h-6 w-6 text-indigo-600 dark:text-indigo-400 mx-auto" aria-hidden="true" />
+              <p className="text-base font-semibold text-slate-900 dark:text-white">
+                No saved knowledge yet
               </p>
-              <p className="text-sm text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
-                Start with a Digital Guide to experience the full Idea → Blueprint → Complete Draft → Design → Verified Download workflow.
+              <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
+                Open My Products and choose “Save to Knowledge Library” from any completed product to build your reusable expertise library.
               </p>
               <button
                 type="button"
-                onClick={() => setView("create")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold cursor-pointer"
+                onClick={() => setView("products")}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 text-sm font-semibold text-slate-800 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-900 cursor-pointer"
               >
-                <Sparkles className="h-3.5 w-3.5" /> Create Your First Digital Guide
+                Go to My Products
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {products.map((prod) => {
-                const fmt = getFormatDefinition(prod.format);
+            <div className="divide-y divide-slate-200 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115]">
+              {knowledge.map((unit) => {
+                const isApproved = unit.approvalStatus === "approved";
                 return (
                   <div
-                    key={prod.id}
-                    className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-900/50 flex flex-col justify-between gap-3"
+                    key={unit.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
                   >
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2 text-sm font-mono uppercase font-bold">
-                        <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
-                          {fmt.label}
-                        </span>
-                        <span className="text-slate-500 dark:text-zinc-400">
-                          {prod.status.replace("_", " ")}
-                        </span>
-                        {prod.validationReport && (
-                          <span className="text-emerald-700 dark:text-emerald-400">
-                            Quality {prod.validationReport.overallScore}/100
-                          </span>
-                        )}
-                      </div>
-                      <h5 className="text-sm font-semibold text-slate-950 dark:text-white">
-                        {prod.title}
-                      </h5>
-                      <p className="text-sm text-slate-600 dark:text-zinc-400 line-clamp-2">
-                        {prod.subtitle || prod.promisedOutcome}
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm sm:text-base text-slate-900 dark:text-zinc-100 leading-relaxed">
+                        {unit.content}
                       </p>
-                      <div className="text-sm text-slate-500 dark:text-zinc-400">
-                        v{prod.currentVersion} · {prod.sections.length} sections · {prod.totalWordCount.toLocaleString()} words · Updated{" "}
-                        {new Date(prod.updatedAt).toLocaleDateString()}
-                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            isApproved
+                              ? "text-emerald-700 dark:text-emerald-400"
+                              : "text-amber-700 dark:text-amber-400"
+                          }`}
+                        >
+                          {isApproved && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                          <span>{isApproved ? "Approved for reuse" : "Pending review"}</span>
+                        </span>
+                        <span>·</span>
+                        <span>{unit.type}</span>
+                        <span>·</span>
+                        <span>{unit.provenance.replace(/_/g, " ")}</span>
+                        <span>·</span>
+                        <span>{unit.confidence} confidence</span>
+                      </p>
                     </div>
-                    {(prod.status === "failed" || prod.status === "partially_completed") && (
-                      <button type="button" disabled={retryingProductId !== null || submitting || Boolean(activeJob && !["ready_for_review", "partially_completed", "failed", "cancelled"].includes(activeJob.status))}
-                        onClick={() => void handleRetryProduct(prod)}
-                        className="w-full min-h-11 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2">
-                        <RefreshCw className={retryingProductId === prod.id ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
-                        {retryingProductId === prod.id ? "Retrying Project…" : "Retry Project"}
-                      </button>
-                    )}
-                    <button type="button" disabled={knowledgeBusy || !prod.knowledgeUnits?.length} className="underline min-h-10 text-sm" onClick={() => { setView("knowledge"); void runKnowledgeAction(() => saveKnowledgeFromProduct(prod.id)); }}>Save knowledge</button>
+
                     <button
                       type="button"
-                      onClick={() => handleOpenProduct(prod.id)}
-                      className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
+                      disabled={knowledgeBusy}
+                      onClick={() =>
+                        void runKnowledgeAction(() => updateKnowledgeApproval(unit.id, !isApproved))
+                      }
+                      className={`self-start min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold shrink-0 cursor-pointer transition-colors ${
+                        isApproved
+                          ? "border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+                          : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                      }`}
                     >
-                      Open in Studio Editor →
+                      {isApproved ? "Revoke approval" : "Approve for reuse"}
                     </button>
                   </div>
                 );
@@ -972,7 +1253,7 @@ export function ProductWorksStudio({
       )}
 
       {/* =================================================================== */}
-      {/* VIEW 3: STRUCTURED EDITOR / DESIGN / VALIDATE / EXPORT / VERSIONS   */}
+      {/* CONTEXTUAL VIEW: PRODUCT EDITOR WORKSPACE (PRESERVED 100%)          */}
       {/* =================================================================== */}
       {view === "editor" && activeProduct && (
         <ProductWorksEditorWorkspace
@@ -980,6 +1261,7 @@ export function ProductWorksStudio({
           onProductUpdated={(next) => {
             setActiveProduct(next);
             setProducts((prev) => prev.map((p) => (p.id === next.id ? next : p)));
+            void refreshContextAndKnowledge();
           }}
           onBackToList={() => setView("products")}
           onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
@@ -987,13 +1269,23 @@ export function ProductWorksStudio({
       )}
 
       {/* =================================================================== */}
-      {/* VIEW 4: PRESERVED EXISTING QUICK-LAUNCH CAROUSEL & PLAYBOOK KIT     */}
+      {/* CONTEXTUAL VIEW: LAUNCH KIT (PRESERVED 100%)                        */}
       {/* =================================================================== */}
-      {view === "quick_launch" && (
-        <ProductWorksEnhancedPanel
-          onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
-          onOpenOriginalStudio={onOpenOriginalStudio}
-        />
+      {view === "launch_kit" && (
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setView(activeProduct && workflowStage === "finish" ? "create" : "products")}
+            className="inline-flex items-center gap-1.5 min-h-[40px] text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:text-indigo-700 dark:hover:text-indigo-400 cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back</span>
+          </button>
+          <ProductWorksEnhancedPanel
+            onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
+            onOpenOriginalStudio={onOpenOriginalStudio}
+          />
+        </div>
       )}
     </div>
   );

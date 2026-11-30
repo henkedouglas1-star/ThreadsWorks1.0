@@ -2,15 +2,23 @@ import { auth } from "../firebase";
 import type {
   SavedKnowledgeUnit,
   BrandTheme,
+  BrandThemePresetId,
   ContentBlock,
   CreateProductInput,
   ExportFormat,
+  GuidedWorkflowStage,
   HandoffTargetApp,
+  ProductBlueprint,
   ProductDocument,
   ProductExportRecord,
+  ProductFormatId,
+  ProductGuidedPreferences,
   ProductJob,
   ProductProject,
+  ProductSharedContextSummary,
+  ProductStrategy,
   ProductVersion,
+  ProductWorksContextSummary,
   ProductWorksEntitlementStatus,
   RevisionCommand,
   ValidationReport
@@ -76,7 +84,81 @@ export async function fetchProductDocument(productId: string): Promise<{
   return pwRequest(`/products/${encodeURIComponent(productId)}`);
 }
 
-export async function startProductGeneration(input: CreateProductInput): Promise<{
+export async function fetchProductWorksContext(businessId = "default"): Promise<{
+  success: boolean;
+  context: ProductWorksContextSummary;
+}> {
+  return pwRequest(`/context?businessId=${encodeURIComponent(businessId)}`);
+}
+
+export async function saveGuidedDraft(payload: {
+  projectId?: string;
+  businessId?: string;
+  idea: string;
+  title?: string;
+  sourceNotes?: string;
+  targetAudience?: string;
+  desiredOutcome?: string;
+  tone?: string;
+  format?: ProductFormatId | "ai_decide";
+  useSharedIntelligence?: boolean;
+  themePreset?: BrandThemePresetId;
+  workflowStage?: GuidedWorkflowStage;
+  strategy?: ProductStrategy | null;
+  approvedStrategy?: ProductStrategy | null;
+  approvedBlueprint?: ProductBlueprint | null;
+  selectedKnowledgeIds?: string[];
+  preferences?: ProductGuidedPreferences;
+  invalidateBlueprint?: boolean;
+}): Promise<{ success: boolean; project: ProductProject }> {
+  return pwRequest("/draft", { method: "POST", body: payload });
+}
+
+export async function generateProductStrategyRequest(payload: {
+  projectId?: string;
+  businessId?: string;
+  idea: string;
+  sourceNotes?: string;
+  useSharedIntelligence?: boolean;
+  selectedKnowledgeIds?: string[];
+  clarificationAnswer?: string;
+  forceRegenerate?: boolean;
+}): Promise<{
+  success: boolean;
+  project: ProductProject;
+  strategy: ProductStrategy;
+  cached: boolean;
+  sharedContextSummary: ProductSharedContextSummary;
+}> {
+  return pwRequest("/strategy", { method: "POST", body: payload });
+}
+
+export async function generateProductBlueprintRequest(payload: {
+  projectId?: string;
+  businessId?: string;
+  idea: string;
+  sourceNotes?: string;
+  useSharedIntelligence?: boolean;
+  selectedKnowledgeIds?: string[];
+  strategy: ProductStrategy;
+  preferences?: ProductGuidedPreferences;
+  forceRegenerate?: boolean;
+}): Promise<{
+  success: boolean;
+  project: ProductProject;
+  blueprint: ProductBlueprint;
+  cached: boolean;
+}> {
+  return pwRequest("/blueprint", { method: "POST", body: payload });
+}
+
+export async function archiveProductProject(projectId: string): Promise<{ success: boolean }> {
+  return pwRequest(`/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+}
+
+export async function startProductGeneration(
+  input: CreateProductInput & { projectId?: string }
+): Promise<{
   success: boolean;
   jobId: string;
   status: string;
@@ -102,6 +184,28 @@ export async function retryProductJob(jobId: string): Promise<{
   job: ProductJob;
 }> {
   return pwRequest(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
+}
+
+export async function retryProductById(productId: string): Promise<{
+  success: boolean;
+  jobId: string;
+  status: string;
+  alreadyComplete: boolean;
+  job: ProductJob;
+  product: ProductDocument;
+}> {
+  return pwRequest(`/products/${encodeURIComponent(productId)}/retry`, { method: "POST" });
+}
+
+export async function syncProductToSharedBrain(productId: string): Promise<{
+  success: boolean;
+  product: ProductDocument;
+  synced: boolean;
+  contributionId?: string;
+  deduplicated?: boolean;
+  error?: string;
+}> {
+  return pwRequest(`/products/${encodeURIComponent(productId)}/sync-brain`, { method: "POST" });
 }
 
 export async function cancelProductJob(jobId: string): Promise<{

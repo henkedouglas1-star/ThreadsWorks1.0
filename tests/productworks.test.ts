@@ -4,6 +4,8 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import {
   sanitizeProductFilename,
+  sanitizeProductStrategy,
+  validateApprovedBlueprint,
   validateCreateProductInput,
   type ProductDocument
 } from "../src/types/productworks";
@@ -13,32 +15,44 @@ import {
   toPdfSafeText
 } from "../server/productworksExportService";
 import {
+  classifyProductWorksError,
   dispatchProductWorksTask,
   cancelProductGenerationJob,
   claimProductGenerationJob,
   createProductExport,
   evaluateProductQualityDeterministic,
+  executeProductGenerationJob,
   generateDownloadForExportRecord,
+  generateProductStrategy,
   getProduct,
+  getProductWorksContextSummary,
   getProductWorksEntitlementStatus,
   handoffProductToEcosystem,
   isJobStale,
   listProductVersions,
+  parseProductWorksJson,
+  planProductBlueprint,
   PRODUCTWORKS_COLLECTIONS,
   ProductWorksAccessError,
   ProductWorksEntitlementError,
   ProductWorksRateLimitError,
   resetProductWorksRateLimitsForTesting,
   restoreProductVersion,
+  retryProductById,
   retryProductGenerationJob,
+  retrySharedBrainSync,
   reviseProductContent,
   runProductWorksWorkerSweep,
+  saveGuidedProjectDraft,
   startProductGenerationJob,
+  syncCompletedProductToSharedBrain,
   updateProductDocument,
   updateProductSection,
   wrapUntrustedUserSource,
   type ProductWorksAiProvider
 } from "../server/productworksService";
+import { routeModel } from "../server/aiCostOptimizationEngine";
+import { callGenerateContentWithRetry } from "../server/geminiClient";
 import {
   createProductWorksRouter,
   createProductWorksWorkerRouter
@@ -206,6 +220,24 @@ function createStubAiProvider(opts?: { failSectionIndexOnce?: number }): Product
               confidence: "medium"
             }
           ]
+        } as T;
+      }
+
+      if (params.taskId === "PRODUCTWORKS_BUILD_STRATEGY") {
+        return {
+          title: "First Million Views Creator Guide",
+          targetAudience: "Independent digital creators building organic reach",
+          primaryProblem: "Creators post inconsistently without a repeatable system for hook clarity and retention.",
+          readerStartingPoint: "Publishing short-form content with uneven reach and no structured growth playbook.",
+          primaryObstacle: "Guessing what to post next instead of following a repeatable testing loop.",
+          desiredTransformation: "Build a consistent content system that earns reliable organic reach and audience trust.",
+          recommendedFormat: "guide",
+          formatRationale: "Digital Guide fits best because it delivers step-by-step execution, real examples, and checklists.",
+          keyDeliverable: "A complete step-by-step digital guide with hook checklists and weekly review routines.",
+          recommendedTone: "Clear, practical, and encouraging",
+          positioning: "A practical, no-fluff system designed for immediate weekly execution.",
+          relevantKnowledgeHighlights: ["Prioritize clear hooks and repeatable weekly review cadences."],
+          clarificationQuestion: null
         } as T;
       }
 
@@ -1245,3 +1277,856 @@ test("Universal entitlements preserve verified membership access and isolate pay
     if(previous===undefined) delete process.env.MEMBERSHIP_STRIPE_MODE; else process.env.MEMBERSHIP_STRIPE_MODE=previous;
   }
 });
+
+// ============================================================================
+// Core Generation Pipeline Repair Regression Tests (34% Stall & Recovery)
+// ============================================================================
+
+test("Recovery fixture ('The First Million' stuck at 34% queued/failed) recovers to 100%, 5/5 sections, verified exports, and deduplicated Shared Brain sync", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const db = createMockFirestore();
+  const aiProvider = createStubAiProvider();
+  const staleIso = new Date(Date.now() - 45_000).toISOString();
+
+  const blueprintSections = [
+    "Architecture of Systematic Creator Reach",
+    "Signal-Dense Content Loops That Compound",
+    "Audience Trust Engines & Distribution Cadence",
+    "Converting Attention Into Owned Relationships",
+    "The 90-Day First Million Execution Playbook"
+  ].map((title, i) => ({
+    id: `sec_fm_${i + 1}`,
+    title,
+    objective: `Deliver actionable systems and exercises for ${title}.`,
+    keyConcepts: ["Compounding reach", "Editorial consistency"],
+    requiredBlocks: ["paragraph", "steps", "example", "checklist"] as const,
+    exampleIdea: `Creator reach breakdown for stage ${i + 1}`,
+    exerciseIdea: `Complete the stage ${i + 1} audit worksheet`,
+    completionCriteria: "Actionable blueprint with steps and checklist"
+  }));
+
+  await db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc("pwp_first_million").set({
+    id: "pwp_first_million",
+    ownerId: "founder_uid",
+    title: "The First Million: A Pragmatic Blueprint for Systematic Creator Reach",
+    idea: "A pragmatic blueprint for systematic creator reach from zero to one million impressions.",
+    format: "guide",
+    mode: "quick",
+    useSharedIntelligence: true,
+    themePreset: "minimal_editorial",
+    status: "draft",
+    activeProductId: "pwdoc_first_million",
+    latestJobId: "pwjob_first_million",
+    createdAt: staleIso,
+    updatedAt: staleIso
+  });
+
+  await db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc("pwdoc_first_million").set({
+    id: "pwdoc_first_million",
+    projectId: "pwp_first_million",
+    ownerId: "founder_uid",
+    latestJobId: "pwjob_first_million",
+    title: "The First Million: A Pragmatic Blueprint for Systematic Creator Reach",
+    subtitle: "A Pragmatic Blueprint for Systematic Creator Reach",
+    format: "guide",
+    targetAudience: "Digital entrepreneurs and creators",
+    promisedOutcome: "Build a repeatable distribution system that compounds creator reach.",
+    tone: "Authoritative, direct, practical",
+    status: "failed",
+    theme: {
+      presetId: "minimal_editorial",
+      accentColor: "#4f46e5",
+      fontStyle: "serif_headings",
+      pageMargin: "standard"
+    },
+    knowledgeUnits: [
+      {
+        id: "ku_fm_1",
+        type: "framework",
+        content: "Publish daily signal-dense posts anchored to one clear pillar.",
+        provenance: "user_provided",
+        confidence: "high"
+      }
+    ],
+    blueprint: {
+      title: "The First Million: A Pragmatic Blueprint for Systematic Creator Reach",
+      subtitle: "A Pragmatic Blueprint for Systematic Creator Reach",
+      format: "guide",
+      targetAudience: "Digital entrepreneurs and creators",
+      promisedOutcome: "Build a repeatable distribution system that compounds creator reach.",
+      tone: "Authoritative, direct, practical",
+      estimatedReadTimeMinutes: 30,
+      sections: blueprintSections,
+      createdAt: staleIso
+    },
+    sections: [],
+    totalWordCount: 0,
+    estimatedPages: 1,
+    currentVersion: 0,
+    createdAt: staleIso,
+    updatedAt: staleIso
+  });
+
+  const stuckJob = {
+    id: "pwjob_first_million",
+    projectId: "pwp_first_million",
+    productId: "pwdoc_first_million",
+    ownerId: "founder_uid",
+    status: "queued" as const,
+    progressPercent: 34,
+    currentStageLabel: "Retrying incomplete or failed sections",
+    totalSections: 5,
+    completedSections: 0,
+    failedSections: 0,
+    sectionStates: blueprintSections.map((s) => ({
+      sectionId: s.id,
+      title: s.title,
+      status: "pending" as const,
+      attempts: 0
+    })),
+    cancelRequested: false,
+    idempotencyKey: "idem_first_million",
+    attempts: 1,
+    maxAttempts: 3,
+    entitlementCharged: false,
+    warnings: [],
+    retryCount: 1,
+    workerInstanceId: null,
+    leaseExpiresAt: 0,
+    createdAt: staleIso,
+    updatedAt: staleIso
+  };
+  await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(stuckJob.id).set(stuckJob);
+
+  // 1. Abandoned unclaimed queued job MUST be flagged stale (previously returned false forever!)
+  assert.equal(isJobStale(stuckJob), true);
+
+  // 2. Recover via authoritative server-side retryProductById
+  const recovered = await retryProductById(db, "founder_uid", "pwdoc_first_million", {
+    aiProvider,
+    runInline: true
+  });
+
+  assert.equal(recovered.alreadyComplete, true);
+  assert.equal(recovered.job.status, "ready_for_review");
+  assert.equal(recovered.job.progressPercent, 100);
+  assert.equal(recovered.job.completedSections, 5);
+  assert.equal(recovered.job.failedSections, 0);
+  assert.equal(recovered.job.sharedBrainSyncStatus, "synced");
+  assert.equal(recovered.product.status, "ready_for_review");
+  assert.equal(recovered.product.sections.length, 5);
+  assert.ok(recovered.product.totalWordCount > 500);
+  assert.ok(recovered.product.sharedBrainContributionId);
+
+  const projAfter = (await db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc("pwp_first_million").get()).data();
+  assert.equal(projAfter.status, "ready");
+
+  // 3. Verified PDF, DOCX, Markdown, and JSON exports all succeed on recovered product
+  for (const fmt of ["pdf", "docx", "markdown", "json"] as const) {
+    const artifact = generateVerifiedProductExport(recovered.product, fmt);
+    assert.equal(artifact.verified, true);
+    assert.ok(artifact.sizeBytes > 200);
+  }
+
+  // 4. Shared Brain contribution written once and deduplicated on repeat sync
+  const contributionsBefore = db._store.get("intelligence_contributions")?.size || 0;
+  assert.equal(contributionsBefore, 1);
+  const resync = await syncCompletedProductToSharedBrain(db, recovered.product);
+  assert.equal(resync.synced, true);
+  assert.equal(resync.deduplicated, true);
+  assert.equal(db._store.get("intelligence_contributions")?.size || 0, 1);
+
+  // 5. Clicking Retry again on an already-complete product returns alreadyComplete without regenerating or double-charging
+  const usageBefore = (await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc("founder_uid").get()).data();
+  const secondRetry = await retryProductById(db, "founder_uid", "pwdoc_first_million", {
+    aiProvider: {
+      async generateJson() {
+        throw new Error("Should NOT invoke AI for already-complete product");
+      }
+    },
+    runInline: true
+  });
+  assert.equal(secondRetry.alreadyComplete, true);
+  assert.equal(secondRetry.job.status, "ready_for_review");
+  const usageAfter = (await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc("founder_uid").get()).data();
+  assert.equal(usageAfter.completedCount, usageBefore.completedCount);
+});
+
+test("Cloud Tasks dispatch failure never swallows errors silently — records diagnostics and falls back to inline execution", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const db = createMockFirestore();
+  const aiProvider = createStubAiProvider();
+
+  const started = await startProductGenerationJob(db, {
+    ownerId: "user_fallback",
+    input: {
+      idea: "A practical guide to turning creator threads into evergreen digital workshops.",
+      format: "guide",
+      idempotencyKey: "idem_fallback_01"
+    },
+    aiProvider,
+    runInline: false,
+    taskDispatcher: async () => {
+      throw new Error("Cloud Tasks API 403 Permission Denied on queue productworks-jobs");
+    }
+  });
+
+  // Immediately after dispatch failure, job must record inline_fallback and diagnostic error code
+  const jobAfterStart = (await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(started.job.id).get()).data();
+  assert.equal(jobAfterStart.dispatchMode, "inline_fallback");
+  assert.equal(jobAfterStart.dispatchErrorCode, "CLOUD_TASKS_DISPATCH_FAILED");
+  assert.ok(String(jobAfterStart.dispatchErrorMessage || "").includes("Cloud Tasks"));
+
+  // Wait briefly for setImmediate fallback worker to complete all 4 stubbed sections
+  for (let i = 0; i < 40; i++) {
+    const snap = await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(started.job.id).get();
+    if (snap.data()?.status === "ready_for_review") break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+
+  const finalJob = (await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(started.job.id).get()).data();
+  assert.equal(finalJob.status, "ready_for_review");
+  assert.equal(finalJob.progressPercent, 100);
+  assert.equal(finalJob.completedSections, 4);
+});
+
+test("Lease fencing prevents an expired worker from overwriting a newer worker's job state", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const db = createMockFirestore();
+  const aiProvider = createStubAiProvider();
+
+  const initial = await startProductGenerationJob(db, {
+    ownerId: "user_fence",
+    input: {
+      idea: "A practical guide to operational resilience for solo software builders.",
+      format: "guide"
+    },
+    aiProvider,
+    runInline: true
+  });
+
+  // Reset job to queued with 0 sections so two workers can claim sequentially
+  await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(initial.job.id).set(
+    {
+      status: "queued",
+      workerInstanceId: null,
+      leaseToken: null,
+      leaseExpiresAt: 0,
+      completedSections: 0,
+      progressPercent: 5
+    },
+    { merge: true }
+  );
+
+  const claimA = await claimProductGenerationJob(db, initial.job.id, "worker_A", { nowMs: 1_000 });
+  assert.equal(claimA.claimed, true);
+  assert.ok(claimA.job?.leaseToken);
+
+  // Simulate lease expiry and Worker B taking over with a brand new fencing leaseToken
+  const claimB = await claimProductGenerationJob(db, initial.job.id, "worker_B", {
+    nowMs: 1_000 + 120_000
+  });
+  assert.equal(claimB.claimed, true);
+  assert.notEqual(claimB.job?.leaseToken, claimA.job?.leaseToken);
+
+  let workerACalledAi = false;
+  await executeProductGenerationJob(db, initial.job.id, {
+    alreadyClaimed: true,
+    workerInstanceId: "worker_A",
+    leaseToken: claimA.job?.leaseToken || undefined,
+    aiProvider: {
+      async generateJson<T>(params) {
+        workerACalledAi = true;
+        return aiProvider.generateJson<T>(params);
+      }
+    }
+  });
+
+  // Stale Worker A must detect lease loss immediately and NOT execute AI or clobber Worker B's lease
+  assert.equal(workerACalledAi, false);
+  const currentJob = (await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(initial.job.id).get()).data();
+  assert.equal(currentJob.workerInstanceId, "worker_B");
+  assert.equal(currentJob.leaseToken, claimB.job?.leaseToken);
+});
+
+test("Gemini model routing preserves gemini-4-hydrogen, fails over cleanly on 404 stripping thinkingLevel, and enforces timeout", async () => {
+  const decision = routeModel("LEVEL_2_STANDARD", "gemini-4-hydrogen");
+  assert.equal(decision.primaryModel, "gemini-4-hydrogen");
+  assert.equal(decision.fallbackModel, "gemini-2.5-flash");
+
+  // 1. Failover on 404 MODEL_NOT_FOUND strips incompatible thinkingLevel for gemini-2.5-flash
+  const seenCalls: Array<{ model: string; config: any }> = [];
+  const failoverAi = {
+    models: {
+      async generateContent(req: any) {
+        seenCalls.push({ model: req.model, config: structuredClone(req.config) });
+        if (req.model === "gemini-4-hydrogen") {
+          const err: any = new Error("models/gemini-4-hydrogen is not found for API version v1beta");
+          err.status = 404;
+          throw err;
+        }
+        return { text: '{"ok":true}', usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } };
+      }
+    }
+  } as any;
+
+  const res = await callGenerateContentWithRetry(
+    failoverAi,
+    {
+      optimizationTaskId: "PRODUCTWORKS_SECTION_1",
+      model: "gemini-4-hydrogen",
+      strictContentGeneration: true,
+      contents: "Generate section JSON",
+      config: {
+        responseMimeType: "application/json",
+        thinkingConfig: { thinkingLevel: "MEDIUM" }
+      }
+    },
+    1
+  );
+
+  assert.equal(res.text, '{"ok":true}');
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[0].model, "gemini-4-hydrogen");
+  assert.equal(seenCalls[1].model, "gemini-2.5-flash");
+  assert.equal(seenCalls[1].config?.thinkingConfig?.thinkingLevel, undefined);
+
+  // 2. Hard timeout enforcement aborts hung model calls cleanly
+  const hangingAi = {
+    models: {
+      generateContent() {
+        return new Promise(() => {});
+      }
+    }
+  } as any;
+
+  await assert.rejects(
+    () =>
+      callGenerateContentWithRetry(
+        hangingAi,
+        {
+          optimizationTaskId: "PRODUCTWORKS_SECTION_TIMEOUT",
+          model: "gemini-2.5-flash",
+          strictContentGeneration: true,
+          contents: "Hang test",
+          timeoutMs: 40
+        },
+        0
+      ),
+    (err: any) => err?.code === "ETIMEDOUT" || /timed out/i.test(String(err?.message))
+  );
+});
+
+test("JSON repair parses fenced trailing-comma output and error classifier redacts secrets", () => {
+  const repaired = parseProductWorksJson<{ summary: string; blocks: Array<{ type: string }> }>(
+    `\uFEFF\`\`\`json\n{\n  "summary": "Clear chapter summary",\n  "blocks": [\n    { "type": "paragraph", },\n  ],\n}\n\`\`\``,
+    "PRODUCTWORKS_SECTION_1"
+  );
+  assert.equal(repaired.summary, "Clear chapter summary");
+  assert.equal(repaired.blocks.length, 1);
+
+  const authClassified = classifyProductWorksError(
+    new Error("401 Unauthorized: API_KEY_INVALID for AIzaSySecretKeyValue12345678901234567890 with Bearer eyJhbGciOiJIUzI1NiJ9.secret.token")
+  );
+  assert.equal(authClassified.code, "AI_AUTH_OR_CONFIG_ERROR");
+  assert.ok(!authClassified.safeMessage.includes("AIzaSySecretKeyValue"));
+  assert.ok(!authClassified.safeMessage.includes("eyJhbGciOiJIUzI1NiJ9"));
+
+  const thinClassified = classifyProductWorksError(
+    new Error("Generated section was too thin with AIzaSySecretKeyValue12345678901234567890 Bearer eyJhbGciOiJIUzI1NiJ9.secret.token")
+  );
+  assert.equal(thinClassified.code, "SECTION_THIN_OR_PLACEHOLDER");
+  assert.ok(!thinClassified.safeMessage.includes("AIzaSySecretKeyValue"));
+  assert.ok(!thinClassified.safeMessage.includes("eyJhbGciOiJIUzI1NiJ9"));
+
+  assert.equal(classifyProductWorksError({ code: "ETIMEDOUT", message: "timed out" }).code, "AI_TIMEOUT");
+  assert.equal(classifyProductWorksError(new Error("429 RESOURCE_EXHAUSTED quota exceeded")).code, "AI_QUOTA_OR_RATE_LIMIT");
+  assert.equal(classifyProductWorksError(new Error("404 NOT_FOUND model does not exist")).code, "AI_MODEL_NOT_FOUND");
+  assert.equal(classifyProductWorksError(new Error("AI returned empty response for PRODUCTWORKS_SECTION_1")).code, "AI_EMPTY_RESPONSE");
+  assert.equal(classifyProductWorksError(new Error("Section contained placeholder markers")).code, "SECTION_THIN_OR_PLACEHOLDER");
+});
+
+test("Shared Brain sync failure never loses a completed product and HTTP /products/:id/retry + /sync-brain enforce ownership", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const baseDb = createMockFirestore();
+  let blockBrainWrites = true;
+
+  // Wrap mock Firestore so intelligence_contributions throws while blockBrainWrites === true
+  const flakyBrainDb = {
+    ...baseDb,
+    collection(name: string) {
+      if (name === "intelligence_contributions" && blockBrainWrites) {
+        return {
+          doc() {
+            return {
+              async get() {
+                throw new Error("Simulated Shared Brain write outage");
+              },
+              async set() {
+                throw new Error("Simulated Shared Brain write outage");
+              }
+            };
+          },
+          where() {
+            return {
+              where() {
+                return {
+                  limit() {
+                    return {
+                      async get() {
+                        throw new Error("Simulated Shared Brain write outage");
+                      }
+                    };
+                  }
+                };
+              }
+            };
+          }
+        };
+      }
+      return baseDb.collection(name);
+    }
+  } as any;
+
+  const aiProvider = createStubAiProvider();
+  const mockAuth = {
+    async verifyIdToken(token: string) {
+      if (token === "token_alice") return { uid: "alice", email: "alice@example.com" };
+      if (token === "token_bob") return { uid: "bob", email: "bob@example.com" };
+      throw new Error("Invalid token");
+    }
+  } as any;
+
+  const created = await startProductGenerationJob(flakyBrainDb, {
+    ownerId: "alice",
+    email: "alice@example.com",
+    input: {
+      idea: "A practical guide to designing resilient creator knowledge repositories.",
+      format: "guide"
+    },
+    aiProvider,
+    runInline: true
+  });
+
+  // Completed product MUST succeed even when Shared Brain sync fails!
+  assert.equal(created.job.status, "ready_for_review");
+  assert.equal(created.job.sharedBrainSyncStatus, "failed");
+  assert.equal(created.product.status, "ready_for_review");
+  assert.equal(created.product.sections.length, 4);
+
+  // Now enable Shared Brain and verify HTTP /sync-brain and /retry routes + cross-user 403
+  blockBrainWrites = false;
+  const app = express();
+  app.use(express.json());
+  app.use("/api/productworks", createProductWorksRouter(flakyBrainDb, mockAuth, { aiProvider, runInline: true }));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/productworks`;
+
+  try {
+    // Bob cannot sync or retry Alice's product (403)
+    const bobSync = await fetch(`${baseUrl}/products/${created.product.id}/sync-brain`, {
+      method: "POST",
+      headers: { Authorization: "Bearer token_bob" }
+    });
+    assert.equal(bobSync.status, 403);
+
+    const bobRetry = await fetch(`${baseUrl}/products/${created.product.id}/retry`, {
+      method: "POST",
+      headers: { Authorization: "Bearer token_bob" }
+    });
+    assert.equal(bobRetry.status, 403);
+
+    // Alice retries Shared Brain sync -> succeeds
+    const aliceSync = await fetch(`${baseUrl}/products/${created.product.id}/sync-brain`, {
+      method: "POST",
+      headers: { Authorization: "Bearer token_alice" }
+    });
+    assert.equal(aliceSync.status, 200);
+    const syncBody = await aliceSync.json();
+    assert.equal(syncBody.synced, true);
+    assert.ok(syncBody.contributionId);
+
+    // Alice hits /products/:id/retry on already-complete product -> 200 alreadyComplete
+    const aliceRetry = await fetch(`${baseUrl}/products/${created.product.id}/retry`, {
+      method: "POST",
+      headers: { Authorization: "Bearer token_alice" }
+    });
+    assert.equal(aliceRetry.status, 200);
+    const retryBody = await aliceRetry.json();
+    assert.equal(retryBody.alreadyComplete, true);
+    assert.equal(retryBody.job.status, "ready_for_review");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+// ============================================================================
+// ProductWorks 2.0 — Guided Studio Workflow & Integrity Regression Suite
+// ============================================================================
+
+test("ProductWorks 2.0: validateApprovedBlueprint enforces format minSections and sanitizeProductStrategy normalizes recommendations", () => {
+  const tooFew = validateApprovedBlueprint(
+    {
+      title: "Short Guide",
+      sections: [
+        { id: "s1", title: "Chapter One" },
+        { id: "s2", title: "Chapter Two" }
+      ]
+    },
+    "guide"
+  );
+  assert.equal(tooFew.valid, false);
+  assert.match(tooFew.error || "", /at least 4 sections/i);
+
+  const valid = validateApprovedBlueprint(
+    {
+      title: "Creator Reach System",
+      sections: [
+        { id: "s1", title: "Audience Clarity" },
+        { id: "s2", title: "Hook Architecture" },
+        { id: "s3", title: "Weekly Execution" },
+        { id: "s4", title: "Review & Iteration" }
+      ]
+    },
+    "guide"
+  );
+  assert.equal(valid.valid, true);
+  assert.equal(valid.blueprint?.sections.length, 4);
+  assert.equal(valid.blueprint?.sections[2].index, 2);
+
+  const strat = sanitizeProductStrategy(
+    {
+      title: "Creator Reach System",
+      recommendedFormat: "unknown_format_value"
+    },
+    "A practical workbook with exercises for daily writing"
+  );
+  assert.ok(strat);
+  assert.equal(strat.recommendedFormat, "workbook");
+  assert.equal(strat.sourceTag, "ai_recommended");
+});
+
+test("ProductWorks 2.0: Full 5-stage guided workflow caches planning, never charges credits during planning, and preserves user-edited approved blueprint verbatim during generation", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const db = createMockFirestore();
+  const baseStub = createStubAiProvider();
+  const aiCalls: string[] = [];
+  const trackingAi: ProductWorksAiProvider = {
+    async generateJson<T>(params) {
+      aiCalls.push(params.taskId);
+      return baseStub.generateJson<T>(params);
+    }
+  };
+
+  // Seed user Shared Intelligence profile + approved & unapproved knowledge (including another business)
+  await db.collection("users").doc("creator_20").set({
+    uid: "creator_20",
+    email: "creator20@example.com",
+    displayName: "Jordan Creator",
+    businessName: "Signal Studio",
+    audience: "Independent educators",
+    brandVoice: "Direct and encouraging"
+  });
+
+  await db.collection(PRODUCTWORKS_COLLECTIONS.KNOWLEDGE).doc("ku_approved_default").set({
+    id: "ku_approved_default",
+    ownerId: "creator_20",
+    businessId: "default",
+    sourceProjectId: "pwp_old",
+    sourceUnitId: "old_1",
+    type: "framework",
+    content: "Always open every tutorial with a concrete 5-minute quick win.",
+    provenance: "user_provided",
+    confidence: "high",
+    approvalStatus: "approved",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+
+  await db.collection(PRODUCTWORKS_COLLECTIONS.KNOWLEDGE).doc("ku_pending_excluded").set({
+    id: "ku_pending_excluded",
+    ownerId: "creator_20",
+    businessId: "default",
+    sourceProjectId: "pwp_old",
+    sourceUnitId: "old_2",
+    type: "fact",
+    content: "UNAPPROVED SECRET NOTE THAT MUST NEVER LEAK INTO CONTEXT",
+    provenance: "user_provided",
+    confidence: "high",
+    approvalStatus: "pending",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+
+  await db.collection(PRODUCTWORKS_COLLECTIONS.KNOWLEDGE).doc("ku_other_biz_excluded").set({
+    id: "ku_other_biz_excluded",
+    ownerId: "creator_20",
+    businessId: "other_business",
+    sourceProjectId: "pwp_other",
+    sourceUnitId: "old_3",
+    type: "fact",
+    content: "OTHER BUSINESS NOTE THAT MUST NOT LEAK INTO DEFAULT BUSINESS",
+    provenance: "user_provided",
+    confidence: "high",
+    approvalStatus: "approved",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+
+  const mockAuth = {
+    async verifyIdToken(token: string) {
+      if (token === "token_creator") return { uid: "creator_20", email: "creator20@example.com" };
+      if (token === "token_other") return { uid: "other_user", email: "other@example.com" };
+      throw new Error("Invalid token");
+    }
+  } as any;
+
+  const app = express();
+  app.use(express.json());
+  app.use("/api/productworks", createProductWorksRouter(db, mockAuth, { aiProvider: trackingAi, runInline: true }));
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}/api/productworks`;
+
+  try {
+    // 1. GET /context strictly filters to owner + business + approved knowledge
+    const ctxRes = await fetch(`${baseUrl}/context`, {
+      headers: { Authorization: "Bearer token_creator" }
+    });
+    assert.equal(ctxRes.status, 200);
+    const ctxBody = await ctxRes.json();
+    assert.equal(ctxBody.context.ready, true);
+    assert.equal(ctxBody.context.approvedKnowledgeCount, 1);
+    assert.equal(ctxBody.context.approvedKnowledge[0].id, "ku_approved_default");
+
+    // 2. Stage 1 -> Stage 2: POST /strategy with idea-only input
+    const stratRes1 = await fetch(`${baseUrl}/strategy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token_creator" },
+      body: JSON.stringify({
+        idea: "I want to create a practical guide that teaches creators how to get their first million views.",
+        selectedKnowledgeIds: ["ku_approved_default", "ku_pending_excluded", "ku_other_biz_excluded"]
+      })
+    });
+    assert.equal(stratRes1.status, 200);
+    const stratBody1 = await stratRes1.json();
+    assert.equal(stratBody1.cached, false);
+    assert.ok(stratBody1.project.id);
+    assert.deepEqual(stratBody1.project.selectedKnowledgeIds, ["ku_approved_default"]);
+    const draftProjectId = stratBody1.project.id;
+
+    // Repeat identical /strategy call -> cached, ZERO additional AI call!
+    const callsAfterStrat1 = aiCalls.length;
+    const stratRes2 = await fetch(`${baseUrl}/strategy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token_creator" },
+      body: JSON.stringify({
+        projectId: draftProjectId,
+        idea: "I want to create a practical guide that teaches creators how to get their first million views.",
+        selectedKnowledgeIds: ["ku_approved_default"]
+      })
+    });
+    assert.equal(stratRes2.status, 200);
+    const stratBody2 = await stratRes2.json();
+    assert.equal(stratBody2.cached, true);
+    assert.equal(aiCalls.length, callsAfterStrat1);
+
+    // 3. Edit strategy + switch format to "playbook" -> POST /draft preserves single projectId, increments draftRevision
+    const editedStrategy = {
+      ...stratBody1.strategy,
+      title: "The Million-View Content Playbook",
+      recommendedFormat: "playbook",
+      sourceTag: "user_edited"
+    };
+    const draftRes = await fetch(`${baseUrl}/draft`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token_creator" },
+      body: JSON.stringify({
+        projectId: draftProjectId,
+        idea: "I want to create a practical guide that teaches creators how to get their first million views.",
+        format: "playbook",
+        workflowStage: "strategy",
+        strategy: editedStrategy,
+        approvedStrategy: editedStrategy,
+        invalidateBlueprint: true
+      })
+    });
+    assert.equal(draftRes.status, 200);
+    const draftBody = await draftRes.json();
+    assert.equal(draftBody.project.id, draftProjectId);
+    assert.ok((draftBody.project.draftRevision || 0) >= 2);
+
+    // Cross-user attempt to overwrite or read draft fails with 403
+    const crossDraftRes = await fetch(`${baseUrl}/draft`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token_other" },
+      body: JSON.stringify({
+        projectId: draftProjectId,
+        idea: "Attempted hijack of another creator's draft project."
+      })
+    });
+    assert.equal(crossDraftRes.status, 403);
+
+    // 4. Stage 2 -> Stage 3: POST /blueprint reuses generateProductBlueprint & caches unchanged inputs
+    const bpRes1 = await fetch(`${baseUrl}/blueprint`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token_creator" },
+      body: JSON.stringify({
+        projectId: draftProjectId,
+        idea: "I want to create a practical guide that teaches creators how to get their first million views.",
+        strategy: editedStrategy,
+        preferences: { lengthPreference: "concise", structureNotes: "Include weekly scorecards" }
+      })
+    });
+    assert.equal(bpRes1.status, 200);
+    const bpBody1 = await bpRes1.json();
+    assert.equal(bpBody1.cached, false);
+    assert.equal(bpBody1.blueprint.format, "playbook");
+    assert.equal(bpBody1.blueprint.sections.length, 4);
+
+    // Confirm planning NEVER charged product generation credits
+    const statusBeforeGen = await getProductWorksEntitlementStatus(db, "creator_20", "creator20@example.com");
+    assert.equal(statusBeforeGen.freeGenerationsUsed, 0);
+    assert.equal(statusBeforeGen.canGenerate, true);
+
+    // 5. User edits section title, reorders sections, and adds a 5th custom section in Stage 3 Blueprint
+    const editedBlueprint = structuredClone(bpBody1.blueprint);
+    editedBlueprint.title = "Creator Approved Custom Playbook Title";
+    const [firstSec, secondSec, ...restSecs] = editedBlueprint.sections;
+    editedBlueprint.sections = [
+      { ...secondSec, title: "Custom Reordered First Chapter" },
+      { ...firstSec, title: "Custom Second Chapter" },
+      ...restSecs,
+      {
+        id: "sec_custom_bonus",
+        index: 4,
+        title: "Custom 7-Day Momentum Sprint",
+        objective: "Turn lessons into a concrete seven-day publishing routine.",
+        keyConcepts: ["Daily publishing cadence"],
+        requiredBlocks: ["steps", "checklist"],
+        exampleIdea: "Seven-day solo creator sprint",
+        exerciseIdea: "Fill out the 7-day execution board",
+        completionCriteria: "Concrete 7-day checklist"
+      }
+    ].map((s, idx) => ({ ...s, index: idx }));
+
+    // 6. Stage 3 -> Stage 4 -> Stage 5: POST /generate with projectId + approvedBlueprint
+    const callsBeforeGenerate = aiCalls.length;
+    const genRes = await fetch(`${baseUrl}/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer token_creator" },
+      body: JSON.stringify({
+        projectId: draftProjectId,
+        idea: "I want to create a practical guide that teaches creators how to get their first million views.",
+        title: editedBlueprint.title,
+        format: "playbook",
+        mode: "guided",
+        approvedStrategy: editedStrategy,
+        approvedBlueprint: editedBlueprint,
+        selectedKnowledgeIds: ["ku_approved_default"],
+        preferences: { lengthPreference: "concise" }
+      })
+    });
+    assert.equal(genRes.status, 202);
+    const genBody = await genRes.json();
+    assert.equal(genBody.project.id, draftProjectId); // Reused draft project without duplicating!
+    assert.equal(genBody.job.status, "ready_for_review");
+    assert.equal(genBody.job.completedSections, 5);
+
+    // Verify backend DID NOT regenerate blueprint (skipped PRODUCTWORKS_BUILD_BLUEPRINT during generation!)
+    const generatePhaseCalls = aiCalls.slice(callsBeforeGenerate);
+    assert.ok(!generatePhaseCalls.includes("PRODUCTWORKS_BUILD_BLUEPRINT"));
+
+    // Verify user's exact approved section titles and custom 5th section order were preserved verbatim!
+    const finalProductRes = await fetch(`${baseUrl}/products/${genBody.product.id}`, {
+      headers: { Authorization: "Bearer token_creator" }
+    });
+    assert.equal(finalProductRes.status, 200);
+    const finalProductBody = await finalProductRes.json();
+    assert.equal(finalProductBody.product.title, "Creator Approved Custom Playbook Title");
+    assert.deepEqual(
+      finalProductBody.product.sections.map((s: any) => s.title),
+      [
+        "Custom Reordered First Chapter",
+        "Custom Second Chapter",
+        restSecs[0].title,
+        restSecs[1].title,
+        "Custom 7-Day Momentum Sprint"
+      ]
+    );
+
+    // Single generation credit charged once
+    const statusAfterGen = await getProductWorksEntitlementStatus(db, "creator_20", "creator20@example.com");
+    assert.equal(statusAfterGen.freeGenerationsUsed, 1);
+
+    // Exports work cleanly from the guided finished product
+    const pdfExport = generateVerifiedProductExport(finalProductBody.product, "pdf");
+    assert.equal(pdfExport.verified, true);
+    assert.ok(pdfExport.buffer.toString("utf8").includes("Creator Approved Custom Playbook Title"));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("ProductWorks 2.0: Planning rate limiter bounds repeated uncached strategy calls (429) without consuming free generation credit", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const db = createMockFirestore();
+  const aiProvider = createStubAiProvider();
+
+  // Execute 12 distinct uncached strategy calls (within 10-min limit of 12)
+  for (let i = 0; i < 12; i++) {
+    const res = await generateProductStrategy(db, {
+      ownerId: "user_plan_limit",
+      idea: `A detailed digital product concept number ${i + 1} for teaching independent creators.`,
+      aiProvider,
+      forceRegenerate: true
+    });
+    assert.ok(res.strategy.title);
+  }
+
+  // 13th call within 10 minutes must throw ProductWorksRateLimitError (HTTP 429)
+  await assert.rejects(
+    () =>
+      generateProductStrategy(db, {
+        ownerId: "user_plan_limit",
+        idea: "A thirteenth uncached strategy concept that should hit the planning rate limit.",
+        aiProvider,
+        forceRegenerate: true
+      }),
+    ProductWorksRateLimitError
+  );
+
+  // Free generation allowance remains completely untouched
+  const ent = await getProductWorksEntitlementStatus(db, "user_plan_limit");
+  assert.equal(ent.freeGenerationsUsed, 0);
+  assert.equal(ent.canGenerate, true);
+
+  // Verify context summary helper works cleanly even for a brand-new user with empty business intelligence
+  const emptyCtx = await getProductWorksContextSummary(db, "brand_new_user", "default");
+  assert.equal(emptyCtx.ready, false);
+  assert.equal(emptyCtx.approvedKnowledgeCount, 0);
+
+  // Verify draft helper works cleanly and planProductBlueprint rejects invalid strategy gracefully
+  const savedDraft = await saveGuidedProjectDraft(db, "brand_new_user", {
+    idea: "A practical checklist for launching a creator newsletter cleanly.",
+    workflowStage: "idea"
+  });
+  assert.equal(savedDraft.status, "draft");
+  assert.equal(savedDraft.draftRevision, 1);
+
+  const bpRes = await planProductBlueprint(db, {
+    ownerId: "brand_new_user",
+    projectId: savedDraft.id,
+    idea: "A practical checklist for launching a creator newsletter cleanly.",
+    strategy: sanitizeProductStrategy(
+      { title: "Newsletter Launch Checklist", recommendedFormat: "guide" },
+      "A practical checklist for launching a creator newsletter cleanly."
+    )!,
+    aiProvider
+  });
+  assert.equal(bpRes.blueprint.sections.length, 4);
+  assert.equal(bpRes.project.id, savedDraft.id);
+});
+
+

@@ -10,9 +10,11 @@ import {
   deleteProject,
   executeProductGenerationJob,
   generateDownloadForExportRecord,
+  generateProductStrategy,
   getExportRecord,
   getProduct,
   getProductJob,
+  getProductWorksContextSummary,
   getProductWorksEntitlementStatus,
   getProject,
   handoffProductToEcosystem,
@@ -20,6 +22,8 @@ import {
   listProductVersions,
   listUserProducts,
   listUserProjects,
+  planProductBlueprint,
+  saveGuidedProjectDraft,
   saveProductKnowledge,
   listSavedKnowledge,
   setKnowledgeApproval,
@@ -31,7 +35,9 @@ import {
   ProductWorksValidationError,
   recordProductWorksEvent,
   restoreProductVersion,
+  retryProductById,
   retryProductGenerationJob,
+  retrySharedBrainSync,
   reviseProductContent,
   runAndSaveProductValidation,
   runProductWorksWorkerSweep,
@@ -128,6 +134,76 @@ export function createProductWorksRouter(
       return res.json({ success: true, entitlement });
     } catch (err) {
       return handleRouteError(res, err, "Could not load ProductWorks entitlement status.");
+    }
+  });
+
+  // GET /api/productworks/context — Owner- and business-scoped Shared Intelligence readiness + approved knowledge
+  router.get("/context", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const businessId = typeof req.query.businessId === "string" ? req.query.businessId : "default";
+      const context = await getProductWorksContextSummary(db, caller.uid, businessId);
+      return res.json({ success: true, context });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not load creator intelligence context.");
+    }
+  });
+
+  // POST /api/productworks/draft — Save or update owner-scoped guided creation draft without duplication
+  router.post("/draft", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const project = await saveGuidedProjectDraft(db, caller.uid, req.body || {});
+      return res.json({ success: true, project });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not save ProductWorks draft.");
+    }
+  });
+
+  // POST /api/productworks/strategy — Generate or reuse cached structured Product Strategy (does NOT charge generation allowance)
+  router.post("/strategy", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const result = await generateProductStrategy(db, {
+        ownerId: caller.uid,
+        projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+        businessId: typeof body.businessId === "string" ? body.businessId : undefined,
+        idea: typeof body.idea === "string" ? body.idea : "",
+        sourceNotes: typeof body.sourceNotes === "string" ? body.sourceNotes : undefined,
+        useSharedIntelligence: body.useSharedIntelligence !== false,
+        selectedKnowledgeIds: Array.isArray(body.selectedKnowledgeIds) ? body.selectedKnowledgeIds : undefined,
+        clarificationAnswer: typeof body.clarificationAnswer === "string" ? body.clarificationAnswer : undefined,
+        forceRegenerate: body.forceRegenerate === true,
+        aiProvider: options?.aiProvider
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not build product strategy.");
+    }
+  });
+
+  // POST /api/productworks/blueprint — Generate or reuse cached structured Product Blueprint (does NOT charge generation allowance)
+  router.post("/blueprint", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const result = await planProductBlueprint(db, {
+        ownerId: caller.uid,
+        projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+        businessId: typeof body.businessId === "string" ? body.businessId : undefined,
+        idea: typeof body.idea === "string" ? body.idea : "",
+        sourceNotes: typeof body.sourceNotes === "string" ? body.sourceNotes : undefined,
+        useSharedIntelligence: body.useSharedIntelligence !== false,
+        selectedKnowledgeIds: Array.isArray(body.selectedKnowledgeIds) ? body.selectedKnowledgeIds : undefined,
+        strategy: body.strategy,
+        preferences: body.preferences,
+        forceRegenerate: body.forceRegenerate === true,
+        aiProvider: options?.aiProvider
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not build product blueprint.");
     }
   });
 
@@ -283,6 +359,38 @@ export function createProductWorksRouter(
       return res.json({ success: true, product });
     } catch (err) {
       return handleRouteError(res, err, "Could not load product.");
+    }
+  });
+
+  // POST /api/productworks/products/:id/retry — Authoritative server-side product recovery & retry
+  router.post("/products/:id/retry", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await retryProductById(db, caller.uid, req.params.id, {
+        aiProvider: options?.aiProvider,
+        runInline: options?.runInline
+      });
+      return res.status(result.alreadyComplete ? 200 : 202).json({
+        success: true,
+        jobId: result.job.id,
+        status: result.job.status,
+        alreadyComplete: result.alreadyComplete,
+        job: result.job,
+        product: result.product
+      });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not retry saved product generation.");
+    }
+  });
+
+  // POST /api/productworks/products/:id/sync-brain — Idempotent retry of Shared Brain completion sync
+  router.post("/products/:id/sync-brain", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await retrySharedBrainSync(db, caller.uid, req.params.id);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not sync completed product to Shared Brain.");
     }
   });
 
@@ -499,18 +607,26 @@ export function createProductWorksWorkerRouter(
     const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 
     let authorized = false;
+    let failureReason = "missing_credentials";
 
     if (configuredSecret && (timingSafeSecretEqual(headerSecret, configuredSecret) || timingSafeSecretEqual(bearerToken, configuredSecret))) {
       authorized = true;
     } else if (bearerToken && options?.verifyOidcToken) {
       try {
         authorized = await options.verifyOidcToken(bearerToken, req);
+        if (!authorized) failureReason = "oidc_verification_failed";
       } catch {
         authorized = false;
+        failureReason = "oidc_verification_error";
       }
+    } else if (headerSecret || bearerToken) {
+      failureReason = configuredSecret ? "secret_mismatch" : "worker_auth_not_configured";
+    } else if (!configuredSecret && !options?.verifyOidcToken) {
+      failureReason = "worker_auth_not_configured";
     }
 
     if (!authorized) {
+      console.warn(`[PRODUCTWORKS_WORKER_AUTH] Rejected ${req.method} ${req.path}: ${failureReason}`);
       return res.status(401).json({ error: "Unauthorized worker invocation." });
     }
     return next();
@@ -552,7 +668,8 @@ export function createProductWorksWorkerRouter(
       const finalJob = await executeProductGenerationJob(db, jobId, {
         aiProvider: options?.aiProvider,
         retryFailedOnly: true,
-        alreadyClaimed: true
+        alreadyClaimed: true,
+        leaseToken: claim.job?.leaseToken || undefined
       });
       return res.status(200).json({ success: true, claimed: true, job: finalJob });
     } catch (err) {
