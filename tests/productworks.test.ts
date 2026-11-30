@@ -890,10 +890,12 @@ test("ecosystem asset persistence enforces project existence and owner-scoped cr
     });
     assert.equal(foreignProject.status, 403);
 
-    const created = await request("token_alice", "", { method: "POST", body: JSON.stringify(createBody) });
+    const created = await request("token_alice", "", { method: "POST", body: JSON.stringify({ ...createBody, projectId: " alice_project " }) });
     assert.equal(created.status, 200);
-    const createdBody = await created.json() as { asset: { id: string; version: number } };
+    const createdBody = await created.json() as { asset: { id: string; version: number; projectId: string; businessId: string } };
     assert.equal(createdBody.asset.version, 1);
+    assert.equal(createdBody.asset.projectId, "alice_project");
+    assert.equal(createdBody.asset.businessId, "biz_alice");
 
     const aliceList = await request("token_alice", "?appId=creatorworks");
     const aliceAssets = await aliceList.json() as { assets: Array<{ id: string }> };

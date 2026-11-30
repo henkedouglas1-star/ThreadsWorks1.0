@@ -638,7 +638,9 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       return res.status(400).json({ error: "appId, toolId, title, and sections are required." });
     }
 
-    if (projectId) {
+    let assetProjectId: string | null = null;
+    let assetBusinessId = DEFAULT_BUSINESS_ID;
+    if (projectId !== undefined && projectId !== null && projectId !== "") {
       const cleanProjectId = cleanString(projectId, 160);
       if (!cleanProjectId || cleanProjectId.includes("/")) {
         return res.status(400).json({ error: "A valid projectId is required." });
@@ -650,6 +652,8 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       if (pSnap.data()?.userId !== caller.uid) {
         return res.status(403).json({ error: "Access denied: project does not belong to your account." });
       }
+      assetProjectId = cleanProjectId;
+      assetBusinessId = cleanString(pSnap.data()?.businessId, 160) || DEFAULT_BUSINESS_ID;
     }
 
     const now = new Date().toISOString();
@@ -670,7 +674,8 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
       title: cleanTitle,
       sections,
       inputs: inputs || {},
-      projectId: projectId || null,
+      projectId: assetProjectId,
+      businessId: assetBusinessId,
       sourceAppId: sourceAppId || null,
       sourceAssetId: sourceAssetId || null,
       provenance: safeProvenance,
@@ -707,7 +712,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
         {
           userId: caller.uid,
           sourceAppId: cleanAppId,
-          projectId: projectId || undefined,
+          projectId: assetProjectId || undefined,
           category:
             cleanAppId === "creatorworks"
               ? "identity"
