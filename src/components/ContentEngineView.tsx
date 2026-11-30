@@ -1661,7 +1661,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           notes: cleanText,
           sourceApp: "create-content",
         },
-        profile
+        profile,
+        {createOnce}
       );
       setSavingIdeaState("saved");
       setTimeout(() => setSavingIdeaState("idle"), 2500);
@@ -1675,7 +1676,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const handleSaveToLibrary = async (
     post: GeneratedPost,
     targetStage: CanonicalStage = "Draft",
-    targetPlannedDate?: string | null
+    targetPlannedDate?: string | null,
+    createOnce = false
   ) => {
     const parts = (post.threadParts || [post.singlePost || ""]).map(sanitizeText);
     const resolvedPillarTitle =
@@ -2112,13 +2114,16 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         try {
           if (!fillOwner || auth.currentUser?.uid !== fillOwner) throw new Error("Account changed.");
           const ids:string[]=[];
-          for (const post of parsedPosts) {
+          for (const [index,post] of parsedPosts.entries()) {
             if (auth.currentUser?.uid !== fillOwner) throw new Error("Account changed.");
-            const saved = await handleSaveToLibrary(post,"Draft");
+            const bytes = new TextEncoder().encode(JSON.stringify([fillOwner,clientRequestId,index]));
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+            const saved = await handleSaveToLibrary({...post,savedRecordId:`gapdraft_${hash}`},"Draft",null,true);
             if (!saved) throw new Error("Draft saving could not be confirmed.");
-            ids.push(saved.id);
+            if (saved.stage === "Draft") ids.push(saved.id);
+            else if (saved.stage !== "Scheduled" && saved.stage !== "Published") throw new Error("Existing draft changed. Review Calendar.");
           }
-          const revisions = await verifyGapDrafts(fillOwner,ids);
+          const revisions = ids.length ? await verifyGapDrafts(fillOwner,ids) : [];
           const snapshot = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",fillOwner),where("status","==","Scheduled")));
           const times = snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
           const plan = planDailyGapAssignments(fillDay,ids,times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
