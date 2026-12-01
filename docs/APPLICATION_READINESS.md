@@ -30,7 +30,7 @@
 
 | # | App | UI Label | Readiness Classification | Highest Validation | Evidence & Remaining Acceptance Gate |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | **ThreadsWorks** | `Available` | **Locally Validated** (Live, 2 active P1 prod bugs) | L2 (repo) / Live prod | 408/408 automated tests pass on `main` (`a82d319`). Active P1 prod bugs registered: **Task #331 (`KI-012`)** 4-part thread scheduling error & **Task #332 (`KI-013`)** 7-post HTTP 504 `DEADLINE_EXCEEDED`. |
+| 1 | **ThreadsWorks** | `Available` | **Locally Validated** (Live; #331 & #332 fixed at L2, rollout pending) | L2 (repo) / Live prod | 416/416 automated tests pass. **Task #331 (`KI-012`)** 4-part thread scheduling & **Task #332 (`KI-013`)** 7-post 504 `DEADLINE_EXCEEDED` fixed and regression-tested locally; live L4/L5 rollout verification pending. |
 | 2 | **ProductWorks** | `In Development` | **Blocked** (Infra: Cloud Tasks/Scheduler OIDC) | L2 | Studio 5-stage UI, durable worker, OIDC audience normalization, transient retries (PR #97), and open-tab recovery (PR #93) pass L2. Blocked on live GCP Cloud Tasks/Scheduler OIDC & L4/L5 certification. Keep `In Development` until L5 passes. |
 | 3 | **CreatorWorks** | `Available` | **Locally Validated** | L2 | 11 AI brand/positioning/voice tools in registry (`tests/contentPaysUsEcosystem.test.ts`). Needs L4/L5 live run & Shared Intelligence write-back QA. |
 | 4 | **DemandWorks** | `In Development` | **In Development** | L2 | 7 AI research tools + Brave Search route (`tests/demandResearch.test.ts`); `live_market_scrape` gated. Requires `BRAVE_SEARCH_API_KEY` & L4/L5 QA. |

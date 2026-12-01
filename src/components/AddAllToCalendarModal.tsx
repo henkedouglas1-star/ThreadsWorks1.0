@@ -298,6 +298,7 @@ export default function AddAllToCalendarModal({
     const userId = auth.currentUser?.uid || "anonymous";
     let successfulAdds = 0;
     let failedAdds = 0;
+    let lastErrorMessage = "";
     const newScheduledIds = new Set(alreadyScheduledIds);
 
     // Get current offline library to update
@@ -324,7 +325,7 @@ export default function AddAllToCalendarModal({
 
         const mainPostText = parts[0] || post.singlePost || "";
         const hookText = post.hook || mainPostText.slice(0, 100) + (mainPostText.length > 100 ? "..." : "");
-        const postTitle = post.title?.trim() || `Scheduled Post #${i + 1}`;
+        const postTitle = (post.title?.trim() || `Scheduled Post #${i + 1}`).slice(0, 500);
 
         const normalizedTopics = normalizeTopicsList(undefined, post.topics);
         const primaryTopic = normalizedTopics[0] || post.pillarTitle || "General";
@@ -335,6 +336,11 @@ export default function AddAllToCalendarModal({
           : !isLocalOnlyId(post.id)
           ? post.id
           : null;
+        const reqMapKey = `${userId}:${post.id}:${postDate.toISOString()}`;
+        const clientRequestId =
+          savedGapIds.current.get(`req:${reqMapKey}`) ||
+          `addall_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`;
+        savedGapIds.current.set(`req:${reqMapKey}`, clientRequestId);
 
         const payload = sanitizeForFirestore({
           userId,
@@ -367,13 +373,13 @@ export default function AddAllToCalendarModal({
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            single: { id: existingCloudId || undefined, scheduledFor: postDate.toISOString(), title: postTitle,
+            single: { id: existingCloudId || undefined, clientRequestId, scheduledFor: postDate.toISOString(), title: postTitle,
               threadParts: parts, topic: primaryTopic, topics: normalizedTopics, pillarTitle: post.pillarTitle, sourceIdeaId: post.sourceIdeaId }
           })
         });
-        const result = await response.json();
-        if (!response.ok || !result.scheduled?.[0]?.id || result.scheduled[0].scheduledFor !== postDate.toISOString()) {
-          throw new Error(result.error || "Scheduling could not be confirmed.");
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.scheduled?.[0]?.id || result.scheduled[0].scheduledFor !== postDate.toISOString()) {
+          throw new Error(result?.error || "Scheduling could not be confirmed.");
         }
         const docId = result.scheduled[0].id;
         if (auth.currentUser?.uid !== userId) throw new Error("Account changed during scheduling.");
@@ -417,6 +423,7 @@ export default function AddAllToCalendarModal({
         successfulAdds++;
       } catch (err: any) {
         console.error(`Failed to schedule post index ${i}:`, err);
+        if (err?.message && !lastErrorMessage) lastErrorMessage = err.message;
         failedAdds++;
       }
     }
@@ -459,10 +466,11 @@ export default function AddAllToCalendarModal({
       if (onSuccess) onSuccess(successfulAdds);
     } else if (successfulAdds > 0) {
       setStatusState("partial");
+      if (lastErrorMessage) setErrorMessage(lastErrorMessage);
       // Preserve remaining generated posts for retry after partial success.
     } else {
       setStatusState("failed");
-      setErrorMessage("Could not schedule posts. Please check your connection and try again.");
+      setErrorMessage(lastErrorMessage || "Could not schedule posts. Please check your connection and try again.");
     }
   };
 

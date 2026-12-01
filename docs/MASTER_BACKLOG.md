@@ -1,7 +1,7 @@
 # ThreadsWorks & ContentPaysUs — Master Backlog (Reconciled)
 
 **Last Updated:** 2026-12-01  
-**Baseline Commit:** `main` @ `a82d319` (PRs #96, #97, #98, #93, #95 consolidated)  
+**Baseline Commit:** `main` @ `91d326b` (+ Tasks #331 & #332 repair PR)  
 **Total Reconciled Tasks:** 332
 
 ### Status Legend
@@ -22,9 +22,9 @@
 | Status | Count |
 | --- | ---: |
 | Completed and verified | 68 |
-| Implemented but unverified | 150 |
+| Implemented but unverified | 152 |
 | Partially implemented | 53 |
-| Broken | 3 |
+| Broken | 1 |
 | Not started | 24 |
 | Blocked by infrastructure | 23 |
 | Blocked by permissions | 2 |
@@ -474,5 +474,5 @@
 
 | # | Task | Status | Evidence / Notes |
 | ---: | --- | --- | --- |
-| 331 | Scheduling fails after pressing Schedule on a four-part thread. Error: "A draft changed or is unavailable. Refresh and preview again." | Broken | Registered as `KI-012` (Calendar & Publishing). Queued for dedicated bug-fix track (not modified during PR consolidation). |
-| 332 | Seven-post generation fails with HTTP 504, NETWORK_ERROR, DEADLINE_EXCEEDED. Timestamp: `2026-12-01T16:44:20.483Z`. | Broken | Registered as `KI-013` (ThreadsWorks Content Engine). Queued for dedicated bug-fix track (not modified during PR consolidation). |
+| 331 | Scheduling fails after pressing Schedule on a four-part thread. Error: "A draft changed or is unavailable. Refresh and preview again." | Implemented but unverified | Fixed (`KI-012`): expanded `isLocalOnlyId()` for ephemeral client IDs, added `isSingleScheduleEligible()` + transactional `clientRequestId` retry idempotency (`tests/tasks331And332Regression.test.ts`). Needs live L4/L5 verification after rollout. |
+| 332 | Seven-post generation fails with HTTP 504, NETWORK_ERROR, DEADLINE_EXCEEDED. Timestamp: `2026-12-01T16:44:20.483Z`. | Implemented but unverified | Fixed (`KI-013`): `computeBatchExecutionProfile()` (<=2 posts/chunk, concurrency 2, aligned deadlines), `deadlineAtMs` clamping, `executeChunkWithSplitRecovery()`, sibling/prefetched preservation, expired-job quota release, structured diagnostics (`tests/tasks331And332Regression.test.ts`). Needs live L4/L5 verification after rollout. |

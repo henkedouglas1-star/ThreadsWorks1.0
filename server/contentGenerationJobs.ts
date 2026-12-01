@@ -25,6 +25,7 @@ export interface ContentGenerationJobFailure {
   failedDrafts?: unknown[];
   validDraftCount?: number;
   requestedCount?: number;
+  diagnostics?: Record<string, unknown>;
 }
 
 export interface ContentGenerationJobRecord {
@@ -66,6 +67,7 @@ export interface ContentGenerationJobPublicResponse {
   message?: string;
   failedDrafts?: unknown[];
   validDraftCount?: number;
+  diagnostics?: Record<string, unknown>;
 }
 
 export interface CreateContentGenerationJobParams {
@@ -93,6 +95,7 @@ export interface ContentGenerationJobStoreOptions {
   maxTotalJobs?: number;
   enableCleanupTimer?: boolean;
   firestoreDb?: Firestore | null;
+  onJobExpired?: (job: ContentGenerationJobRecord, limitHandle: string | null) => void;
 }
 
 const JOB_ID_PATTERN = /^job_[a-zA-Z0-9_-]{8,64}$/;
@@ -166,6 +169,7 @@ export class ContentGenerationJobStore {
   private readonly maxTotalJobs: number;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
   private firestoreDb: Firestore | null = null;
+  private onJobExpired: ((job: ContentGenerationJobRecord, limitHandle: string | null) => void) | null = null;
 
   constructor(options: ContentGenerationJobStoreOptions = {}) {
     this.finishedJobTtlMs = options.finishedJobTtlMs ?? 30 * 60 * 1000;
@@ -173,6 +177,7 @@ export class ContentGenerationJobStore {
     this.maxActivePerUser = options.maxActivePerUser ?? 5;
     this.maxTotalJobs = options.maxTotalJobs ?? 500;
     this.firestoreDb = options.firestoreDb ?? null;
+    this.onJobExpired = options.onJobExpired ?? null;
 
     if (options.enableCleanupTimer !== false) {
       this.cleanupTimer = setInterval(() => {
@@ -186,6 +191,10 @@ export class ContentGenerationJobStore {
 
   attachFirestore(db: Firestore | null): void {
     this.firestoreDb = db;
+  }
+
+  setOnJobExpired(handler: ((job: ContentGenerationJobRecord, limitHandle: string | null) => void) | null): void {
+    this.onJobExpired = handler;
   }
 
   private getIdempotencyCompositeKey(ownerUserId: string, idempotencyKey: string): string {
@@ -598,6 +607,9 @@ export class ContentGenerationJobStore {
       if (typeof job.failure.validDraftCount === "number") {
         base.validDraftCount = job.failure.validDraftCount;
       }
+      if (job.failure.diagnostics) {
+        base.diagnostics = job.failure.diagnostics;
+      }
     }
 
     return base;
@@ -610,6 +622,8 @@ export class ContentGenerationJobStore {
         this.deleteJobFromMemory(jobId);
         removed++;
       } else if (job.status === "running" && now - job.createdAt > this.runningJobMaxAgeMs) {
+        const unreleasedHandle = job.limitHandle;
+        job.limitHandle = null;
         try {
           job.abortController.abort("Generation job exceeded maximum lifetime");
         } catch {
@@ -624,7 +638,25 @@ export class ContentGenerationJobStore {
           errorCode: "NETWORK_ERROR",
           retryable: true,
           message: "Generation exceeded the maximum server execution window. Please retry.",
+          diagnostics: {
+            stage: job.progress.stage || "running",
+            timeoutSource: "job_max_lifetime",
+            requestedCount: job.requestedCount,
+            acceptedCount: job.partialPosts.length,
+            completedChunks: job.progress.currentChunk,
+            totalChunks: job.progress.totalChunks,
+            elapsedMs: Math.max(0, now - job.createdAt),
+            requestId: job.requestId,
+            jobId: job.jobId,
+          },
         };
+        if (unreleasedHandle && this.onJobExpired) {
+          try {
+            this.onJobExpired(job, unreleasedHandle);
+          } catch {
+            // no-op
+          }
+        }
         void this.persistJobSnapshot(job);
       }
     }

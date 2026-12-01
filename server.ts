@@ -4,7 +4,7 @@ import { readMembershipAccess } from "./server/membershipAccessService";
 import { createBulkScheduleRouter } from "./server/bulkScheduleRouter";
 import { createPostArtRouter } from "./server/postArtRouter";
 import { MAX_CONTENT_BATCH_SIZE, DEFAULT_CONTENT_BATCH_SIZE, CONTENT_BATCH_TARGET_MS } from "./contentBatchConfig";
-import { computeAdaptiveChunkSize, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo } from "./server/contentBatchContract";
+import { computeAdaptiveChunkSize, computeBatchExecutionProfile, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, executeChunkWithSplitRecovery, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo, GenerationFailureDiagnostics } from "./server/contentBatchContract";
 import { buildGatedWriteContext, resolveWritingLengthPlan, resolveEffectivePostCount, extractExplicitPostCount } from "./server/writeContextGate";
 import { planSmallBatchAiDecideParts, buildRollingLedger, planBatchSlots, buildCompactExclusionSummary, detectFormulaicOpener, checkDraftNovelty } from "./server/writeDiversityEngine";
 import { composeBatchWriterSystemInstruction, composeReviewerSystemInstruction, composeSingleWriteSystemInstruction } from "./server/writePromptComposer";
@@ -211,6 +211,7 @@ dotenv.config();
 import {
   buildRuntimeHealthPayload,
   globalErrorMiddleware,
+  logStructuredError,
   requestContextMiddleware
 } from "./server/structuredLogger";
 
@@ -352,6 +353,11 @@ const adminApp = getApps().length === 0
 
 const serverDb = getFirestore(adminApp, databaseId);
 contentGenerationJobStore.attachFirestore(serverDb);
+contentGenerationJobStore.setOnJobExpired((job, limitHandle) => {
+  if (limitHandle) {
+    void releaseReservation(serverDb, job.ownerUserId, limitHandle).catch(() => {});
+  }
+});
 const serverAuth = getAuth(adminApp);
 app.use("/api/funnelworks", createFunnelworksRouter(serverDb, serverAuth));
 app.use(
@@ -5868,6 +5874,7 @@ interface BatchGenerationCoreFailure {
   failedDrafts?: FailedDraftInfo[];
   validDraftCount?: number;
   requestedCount?: number;
+  diagnostics?: GenerationFailureDiagnostics;
 }
 
 interface BatchGenerationCoreResult {
@@ -5882,6 +5889,7 @@ async function executeBatchGenerationCore(params: {
   limitHandle: string | null;
   limitGuardMs: number;
   requestId: string;
+  jobId?: string;
   startTime: number;
   res: { readonly destroyed: boolean };
   onProgress?: (patch: {
@@ -5893,7 +5901,7 @@ async function executeBatchGenerationCore(params: {
   }) => void;
   consumeLimitHandle?: () => string | null;
 }): Promise<BatchGenerationCoreResult> {
-  const { body, activeUserId, requestId, startTime, res, onProgress } = params;
+  const { body, activeUserId, requestId, jobId, startTime, res, onProgress } = params;
   let limitHandle: any = params.limitHandle;
   const takeLimitHandle = () => {
     if (params.consumeLimitHandle) {
@@ -5914,6 +5922,9 @@ async function executeBatchGenerationCore(params: {
   let diagModelCalls = 0;
   let diagRepairAttempts = 0;
   let diagReplacementAttempts = 0;
+  let diagCompletedChunks = 0;
+  let diagCurrentStage = "initializing";
+  let diagTimeoutSource: string | undefined;
 
   try {
     const timings: Record<string, any> = {
@@ -5926,6 +5937,7 @@ async function executeBatchGenerationCore(params: {
 
     // --- STAGE 1: UNDERSTAND, RESOLVE & GATE CONTEXT ---
     // Fetch creator tab context and generation intelligence snapshot in parallel
+    diagCurrentStage = "resolving_context";
     onProgress?.({ stage: "resolving_context" });
     const tCtx = Date.now();
     const effectiveTabId = body.selectedSavedTabId || body.savedTabId || body.savedTab?.id;
@@ -5977,15 +5989,11 @@ async function executeBatchGenerationCore(params: {
     // Bounded parallel generation for 4 and 7 posts (opt-out only via CONTENT_BATCH_PARALLEL_ENABLED="false").
     // Keeps acceptance, editorial review, novelty checks, repairs and replacement ordered against accepted drafts.
     const parallelEnabled = postCount >= 4 && process.env.CONTENT_BATCH_PARALLEL_ENABLED !== "false";
-    // Token-budget adaptive chunking reduces sequential round trips on standard auto batches
-    // while keeping deep/tutorial or explicit 7–10-part batches small to prevent truncation.
+    // Token-budget adaptive chunking + safe execution profile keeps 4-post and 7-post calls <= 2 posts/chunk
+    // with bounded concurrency of 2 so multi-part 7-post runs avoid Gemini 504 DEADLINE_EXCEEDED cliffs.
     const baseChunkSize = computeAdaptiveChunkSize(postCount, writingPlan, slotPlan);
-    const chunkSize =
-      parallelEnabled && postCount === 4 && baseChunkSize >= 4
-        ? 2
-        : parallelEnabled && postCount === 7 && baseChunkSize >= 4
-          ? 3
-          : baseChunkSize;
+    const executionProfile = computeBatchExecutionProfile(postCount, baseChunkSize, parallelEnabled);
+    const chunkSize = executionProfile.chunkSize;
     const baseContract = createUniversalGenerationContract({
       generationMode: postCount === 1 ? "single" : "batch",
       requestedBatchSize: postCount,
@@ -5998,7 +6006,7 @@ async function executeBatchGenerationCore(params: {
     const generationContract = {
       ...baseContract,
       chunkSize,
-      chunkCount: Math.ceil(Math.max(1, postCount) / chunkSize)
+      chunkCount: executionProfile.chunkCount
     };
     const telemetry = new ContentEngineTelemetryCollector({
       requestId,
@@ -6024,12 +6032,15 @@ async function executeBatchGenerationCore(params: {
       currentChunk: 0,
       totalChunks: generationContract.chunkCount
     });
-    const deadline = Date.now() + (postCount >= 32 ? 300000 : postCount >= 16 ? 210000 : 140000);
+    const deadline = Date.now() + executionProfile.batchDeadlineMs;
     const ensureTime = () => {
       if (res.destroyed || Date.now() >= deadline) {
+        diagTimeoutSource = res.destroyed ? "client_aborted" : "server_batch_deadline";
         throw new GenerationPipelineError(
           "NETWORK_ERROR",
-          "Generation did not complete in time. Please retry with fewer posts.",
+          res.destroyed
+            ? "Generation request was cancelled before completion."
+            : "Generation exceeded the server batch time budget before all drafts finished. Please retry.",
           { httpStatus: 504, retryable: true }
         );
       }
@@ -6108,6 +6119,7 @@ async function executeBatchGenerationCore(params: {
       acceptedPrior: any[]
     ) => {
       ensureTime();
+      diagCurrentStage = "editorial_review";
       const tRev = Date.now();
       diagModelCalls++;
       const slotNumbers = draftsToReview.map(d => d.slotNumber);
@@ -6117,6 +6129,8 @@ async function executeBatchGenerationCore(params: {
         optimizationTaskId: "REVIEW_CONTENT_BATCH",
         optimizationComplexity: "LEVEL_1_LIGHT",
         strictContentGeneration: true,
+        timeoutMs: executionProfile.reviewCallTimeoutMs,
+        deadlineAtMs: deadline,
         contents: JSON.stringify({
           assignment,
           drafts: draftsToReview.map(({ slotNumber, draft }) => ({
@@ -6132,7 +6146,7 @@ async function executeBatchGenerationCore(params: {
           maxOutputTokens: 2500,
           responseMimeType: "application/json",
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          httpOptions: { timeout: Math.max(1, Math.min(30000, deadline - Date.now())) },
+          httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.reviewCallTimeoutMs, deadline - Date.now())) },
           systemInstruction: reviewerSystemInstruction,
           responseSchema: {
             type: Type.ARRAY,
@@ -6162,24 +6176,26 @@ async function executeBatchGenerationCore(params: {
       return reviewResults;
     };
 
-    // Parallelize only the initial writer calls with bounded concurrency (2 for 4 posts, up to 3 for 7 posts).
+    // Parallelize only the initial writer calls with bounded concurrency (2 for 4 and 7 posts).
     // Acceptance, review, repairs and replacement remain ordered against the complete accepted-draft ledger.
-    const writerConcurrency = parallelEnabled
-      ? (postCount >= 7 ? Math.min(3, Math.ceil(postCount / chunkSize)) : Math.min(2, Math.ceil(postCount / chunkSize)))
-      : 1;
+    const writerConcurrency = executionProfile.writerConcurrency;
     telemetry.writerConcurrency = writerConcurrency;
     timings.writerConcurrency = writerConcurrency;
     timings.targetMs = CONTENT_BATCH_TARGET_MS;
     const generateRawChunk = async (slotNumbers: number[], expected: number, chunkPlannedParts: number, priorDrafts: any[], schemaRetryFeedback?: string) => {
           ensureTime();
+          diagCurrentStage = expected === 1 ? "writer_single_slot" : "writer_chunk";
           const tGen = Date.now();
           diagModelCalls++;
           const assignment = buildAssignment(slotNumbers, priorDrafts);
+          const perCallTimeoutMs = expected === 1 ? executionProfile.singleSlotCallTimeoutMs : executionProfile.writerCallTimeoutMs;
           const response = await callGenerateContentWithRetry(ai, {
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "GENERATE_POSTS_BATCH",
             optimizationComplexity: "LEVEL_2_STANDARD",
             strictContentGeneration: true,
+            timeoutMs: perCallTimeoutMs,
+            deadlineAtMs: deadline,
             contents: JSON.stringify({
               ...assignment,
               expectedCount: expected,
@@ -6189,7 +6205,7 @@ async function executeBatchGenerationCore(params: {
               systemInstruction,
               responseMimeType: "application/json",
               maxOutputTokens: Math.min(14000, Math.max(6000, chunkPlannedParts * 550 + 2500)),
-              httpOptions: { timeout: Math.max(1, Math.min(45000, deadline - Date.now())) },
+              httpOptions: { timeout: Math.max(1000, Math.min(perCallTimeoutMs, deadline - Date.now())) },
               responseSchema: { type: Type.ARRAY, items: draftObjectSchema }
             }
           });
@@ -6226,9 +6242,11 @@ async function executeBatchGenerationCore(params: {
     }
 
     for (let offset = 0; offset < postCount; offset += chunkSize) {
+      const currentChunkNum = Math.floor(offset / chunkSize) + 1;
+      const expected = Math.min(chunkSize, postCount - offset);
+      const slotNumbers = Array.from({ length: expected }, (_, i) => offset + i + 1);
       try {
       ensureTime();
-      const currentChunkNum = Math.floor(offset / chunkSize) + 1;
       onProgress?.({
         stage: "generating",
         currentChunk: currentChunkNum,
@@ -6237,14 +6255,13 @@ async function executeBatchGenerationCore(params: {
       });
       if (writerConcurrency > 1 && !prefetched.has(offset)) await prefetchWave(offset);
       ensureTime();
-      const expected = Math.min(chunkSize, postCount - offset);
-      const slotNumbers = Array.from({ length: expected }, (_, i) => offset + i + 1);
       const chunkPlannedParts = slotNumbers.reduce(
         (sum, slotNum) => sum + (slotPlan[slotNum - 1]?.targetParts ?? writingPlan.recommendedParts),
         0
       );
 
-      const chunkResult = await writeValidatedChunk({
+      const chunkResult = await executeChunkWithSplitRecovery({
+        runChunk: opts => writeValidatedChunk(opts),
         slotNumbers,
         priorAcceptedDrafts: generatedPosts,
         allowPartialChunk: allowPartialResults,
@@ -6274,9 +6291,39 @@ async function executeBatchGenerationCore(params: {
           }
           return generateRawChunk(slotNumbers, expected, chunkPlannedParts, generatedPosts, schemaRetryFeedback);
         },
+        generateSingleSlot: async (slotNumber, acceptedDrafts, schemaRetryFeedback) => {
+          const singlePlannedParts = slotPlan[slotNumber - 1]?.targetParts ?? writingPlan.recommendedParts;
+          return generateRawChunk([slotNumber], 1, singlePlannedParts, acceptedDrafts, schemaRetryFeedback);
+        },
+        canAttemptSplitRecovery: () =>
+          !res.destroyed && deadline - Date.now() > executionProfile.minSplitRecoveryRemainingMs,
+        onSplitRecovery: (failedSlotNums, cause) => {
+          diagCurrentStage = "single_slot_split_recovery";
+          diagTimeoutSource = cause.code === "NETWORK_ERROR" ? "gemini_upstream_deadline" : "provider_transient";
+          console.warn(
+            `[Generator V3] ${requestId} chunk [${failedSlotNums.join(",")}] hit ${cause.code} (${cause.httpStatus}); splitting into single-slot recovery calls.`
+          );
+          onProgress?.({
+            stage: "recovering",
+            currentChunk: currentChunkNum,
+            totalChunks: generationContract.chunkCount,
+            completedCount: generatedPosts.length,
+            partialPosts: generatedPosts
+          } as any);
+        },
+        onSlotRecovered: (_slotNumber, draft) => {
+          onProgress?.({
+            stage: "recovering",
+            currentChunk: currentChunkNum,
+            totalChunks: generationContract.chunkCount,
+            completedCount: generatedPosts.length + 1,
+            partialPosts: [...generatedPosts, draft]
+          } as any);
+        },
         reviewDrafts: reviewCandidateDrafts,
         repairDraft: async ({ slotNumber, draft, defects, acceptedDrafts }) => {
           ensureTime();
+          diagCurrentStage = "draft_repair";
           const tRep = Date.now();
           diagModelCalls++;
           diagRepairAttempts++;
@@ -6297,6 +6344,8 @@ Return ONLY a single JSON draft object matching the schema.`;
             optimizationTaskId: "REPAIR_POST",
             optimizationComplexity: "LEVEL_2_STANDARD",
             strictContentGeneration: true,
+            timeoutMs: executionProfile.repairCallTimeoutMs,
+            deadlineAtMs: deadline,
             contents: JSON.stringify({
               ...assignment,
               targetSlotNumber: slotNumber,
@@ -6308,7 +6357,7 @@ Return ONLY a single JSON draft object matching the schema.`;
               systemInstruction,
               responseMimeType: "application/json",
               maxOutputTokens: 5500,
-              httpOptions: { timeout: Math.max(1, Math.min(35000, deadline - Date.now())) },
+              httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.repairCallTimeoutMs, deadline - Date.now())) },
               responseSchema: draftObjectSchema
             }
           });
@@ -6327,6 +6376,7 @@ Return ONLY a single JSON draft object matching the schema.`;
         },
         replaceDraft: async ({ slotNumber, failedDraft, defects, acceptedDrafts }) => {
           ensureTime();
+          diagCurrentStage = "draft_replacement";
           const tRepl = Date.now();
           diagModelCalls++;
           diagReplacementAttempts++;
@@ -6342,6 +6392,8 @@ Return ONLY a single JSON draft object matching the schema.`;
             optimizationTaskId: "GENERATE_POSTS_BATCH",
             optimizationComplexity: "LEVEL_2_STANDARD",
             strictContentGeneration: true,
+            timeoutMs: executionProfile.repairCallTimeoutMs,
+            deadlineAtMs: deadline,
             contents: JSON.stringify({
               ...assignment,
               targetSlotNumber: slotNumber,
@@ -6353,7 +6405,7 @@ Return ONLY a single JSON draft object matching the schema.`;
               systemInstruction,
               responseMimeType: "application/json",
               maxOutputTokens: 5500,
-              httpOptions: { timeout: Math.max(1, Math.min(35000, deadline - Date.now())) },
+              httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.repairCallTimeoutMs, deadline - Date.now())) },
               responseSchema: draftObjectSchema
             }
           });
@@ -6378,6 +6430,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       }));
       generatedPosts.push(...taggedChunk);
       failedSlots.push(...chunkResult.failedSlots);
+      diagCompletedChunks++;
       if (taggedChunk.length > 0) {
         telemetry.recordPostDelivered();
       }
@@ -6390,6 +6443,39 @@ Return ONLY a single JSON draft object matching the schema.`;
       } as any);
       } catch (err) {
         const failure = err instanceof GenerationPipelineError ? err : classifyProviderOrNetworkError(err);
+        if (failure?.code === "NETWORK_ERROR" && !diagTimeoutSource) {
+          const msg = String(failure.message || "").toLowerCase();
+          diagTimeoutSource = msg.includes("deadline") || msg.includes("timed out")
+            ? "gemini_upstream_deadline"
+            : "upstream_network";
+        }
+        const nextOffset = offset + chunkSize;
+        const canContinueWithRemainingChunks =
+          allowPartialResults &&
+          !res.destroyed &&
+          Boolean(failure) &&
+          (failure!.code === "NETWORK_ERROR" || failure!.code === "PROVIDER_ERROR") &&
+          nextOffset < postCount &&
+          Date.now() < deadline - 5000 &&
+          (prefetched.get(nextOffset)?.ok === true ||
+            Date.now() < deadline - executionProfile.minSplitRecoveryRemainingMs);
+        if (canContinueWithRemainingChunks) {
+          for (const slotNumber of slotNumbers) {
+            failedSlots.push({
+              slotNumber,
+              reasons: [failure!.message || "Generation interrupted before this draft could be validated."],
+              errorCode: failure!.code
+            });
+          }
+          onProgress?.({
+            stage: "recovering",
+            currentChunk: currentChunkNum,
+            totalChunks: generationContract.chunkCount,
+            completedCount: generatedPosts.length,
+            partialPosts: generatedPosts
+          } as any);
+          continue;
+        }
         // Preserve only previously accepted drafts on recognized provider/network
         // failures. Never suppress programming errors or bypass validation.
         if (!allowPartialResults || res.destroyed || !generatedPosts.length ||
@@ -6432,6 +6518,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       );
     }
 
+    diagCurrentStage = "finalizing";
     onProgress?.({
       stage: "finalizing",
       completedCount: generatedPosts.length,
@@ -6542,7 +6629,6 @@ Return ONLY a single JSON draft object matching the schema.`;
       }
     };
   } catch (err: any) {
-    console.error(`[Generator V3] Batch post generation error:`, err);
     const unreleasedHandle = takeLimitHandle();
     if (unreleasedHandle) {
       await releaseReservation(serverDb, activeUserId, unreleasedHandle).catch(() => {});
@@ -6554,6 +6640,42 @@ Return ONLY a single JSON draft object matching the schema.`;
     const httpStatus = pipelineErr?.httpStatus || 500;
     const errorCode = pipelineErr?.code || "INTERNAL_ERROR";
     const retryable = pipelineErr ? pipelineErr.retryable : true;
+    const elapsedMs = Date.now() - startTime;
+    const lowerErrMsg = String(pipelineErr?.message || err?.message || "").toLowerCase();
+    const resolvedTimeoutSource =
+      diagTimeoutSource ||
+      (errorCode === "NETWORK_ERROR"
+        ? lowerErrMsg.includes("deadline") || lowerErrMsg.includes("timed out")
+          ? "gemini_upstream_deadline"
+          : "upstream_network"
+        : undefined);
+    const diagnostics: GenerationFailureDiagnostics = {
+      stage: diagCurrentStage,
+      ...(resolvedTimeoutSource ? { timeoutSource: resolvedTimeoutSource } : {}),
+      requestedCount: diagPostCount || undefined,
+      acceptedCount: diagAcceptedPosts.length,
+      completedChunks: diagCompletedChunks,
+      totalChunks: diagChunkCount,
+      chunkSize: diagChunkSize,
+      elapsedMs,
+      requestId,
+      ...(jobId ? { jobId } : {}),
+      modelCallCount: diagModelCalls,
+      ...(diagFailedSlots.length > 0 ? { failedSlotNumbers: diagFailedSlots.map(f => f.slotNumber) } : {})
+    };
+    logStructuredError({
+      event: "content_batch_generation_failed",
+      app: "threadsworks",
+      route: onProgress ? "/api/generate-posts-jobs" : "/api/generate-posts-batch",
+      method: "POST",
+      statusCode: httpStatus,
+      durationMs: elapsedMs,
+      requestId,
+      jobId,
+      failureReason: `${errorCode}${resolvedTimeoutSource ? `:${resolvedTimeoutSource}` : ""}`,
+      details: diagnostics as Record<string, unknown>,
+      error: err
+    });
     if (diagWritingPlan) {
       logGenerationBatchDiagnostics(
         buildGenerationBatchDiagnostics({
@@ -6571,7 +6693,7 @@ Return ONLY a single JSON draft object matching the schema.`;
           failedSlotCount: pipelineErr?.failedDrafts?.length ?? diagFailedSlots.length,
           validationOutcome: "failed",
           errorCode: pipelineErr?.code,
-          totalDurationMs: Date.now() - startTime
+          totalDurationMs: elapsedMs
         })
       );
     }
@@ -6595,6 +6717,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       retryable,
       requestId,
       message,
+      diagnostics,
       ...(pipelineErr?.failedDrafts ? { failedDrafts: pipelineErr.failedDrafts } : {}),
       ...(typeof pipelineErr?.validDraftCount === "number" ? { validDraftCount: pipelineErr.validDraftCount } : {}),
       ...(typeof pipelineErr?.requestedCount === "number" ? { requestedCount: pipelineErr.requestedCount } : {})
@@ -6608,6 +6731,7 @@ Return ONLY a single JSON draft object matching the schema.`;
         errorCode,
         retryable,
         message,
+        diagnostics,
         ...(pipelineErr?.failedDrafts ? { failedDrafts: pipelineErr.failedDrafts } : {}),
         ...(typeof pipelineErr?.validDraftCount === "number" ? { validDraftCount: pipelineErr.validDraftCount } : {}),
         ...(typeof pipelineErr?.requestedCount === "number" ? { requestedCount: pipelineErr.requestedCount } : {})
@@ -6754,6 +6878,7 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
         limitHandle: job.limitHandle,
         limitGuardMs,
         requestId,
+        jobId: job.jobId,
         startTime,
         res: jobAbortProxy,
         onProgress: (patch) => {
@@ -6778,7 +6903,8 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
           message: failure?.message ?? "An unexpected error occurred during content generation.",
           failedDrafts: failure?.failedDrafts,
           validDraftCount: failure?.validDraftCount,
-          requestedCount: failure?.requestedCount
+          requestedCount: failure?.requestedCount,
+          diagnostics: failure?.diagnostics as Record<string, unknown> | undefined
         });
       }
     } catch (unexpectedErr: any) {

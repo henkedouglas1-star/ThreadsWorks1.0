@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ArrowRight } from "lucide-react";
 import { db, auth, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
 import { collection, Timestamp, query, where, getDocs, limit } from "firebase/firestore";
@@ -42,6 +42,9 @@ const parseLocalHTMLDatetime = (str: string): Date => {
   return new Date(year, month - 1, day, hours, minutes);
 };
 
+const createScheduleClientRequestId = (): string =>
+  `sched_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
 export default function ScheduleModal({
   isOpen,
   onClose,
@@ -76,6 +79,9 @@ export default function ScheduleModal({
   const [saving, setSaving] = useState(false);
   const [statusState, setStatusState] = useState<"idle" | "success" | "failed">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  const wasOpenRef = useRef(false);
+  const clientRequestIdRef = useRef<string>(createScheduleClientRequestId());
+  const committedDocIdRef = useRef<string | null>(null);
 
   const isPro = isProUser(profile, subscriptionStatus);
   const effectiveUserId = auth.currentUser?.uid || profile?.uid || "anonymous";
@@ -125,9 +131,12 @@ export default function ScheduleModal({
     setScheduledTime(`${defYear}-${defMonth}-${defDay}T${defHours}:${defMinutes}`);
   }, [isOpen, initialDateTime]);
 
-  // Load default text content when modal opens
+  // Load default text content when modal transitions open (avoid resetting success state on parent re-render)
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      clientRequestIdRef.current = createScheduleClientRequestId();
+      committedDocIdRef.current = postId && !isLocalOnlyId(postId) ? postId : null;
       if (parts && parts.length > 0) {
         setThreadParts(parts);
       } else {
@@ -136,8 +145,10 @@ export default function ScheduleModal({
       setDraftTitle(title || `Scheduled Thread #${Date.now().toString().slice(-4)}`);
       setStatusState("idle");
       setErrorMessage("");
+    } else if (!isOpen) {
+      wasOpenRef.current = false;
     }
-  }, [isOpen, postText, parts, title]);
+  }, [isOpen, postText, parts, title, postId]);
 
   // Check scheduled post count for the selected date
   useEffect(() => {
@@ -211,7 +222,7 @@ export default function ScheduleModal({
 
   if (!isOpen) return null;
 
-  const hasExcessivePartLength = threadParts.some((part) => part.length > 500);
+  const hasExcessivePartLength = threadParts.some((part) => Array.from(part.trim()).length > 500);
   const isAnyPartEmpty = threadParts.some((part) => !part.trim());
   const isTitleEmpty = !draftTitle.trim();
   const isTimeInvalid = !scheduledTime || parseLocalHTMLDatetime(scheduledTime).getTime() <= Date.now();
@@ -280,12 +291,16 @@ export default function ScheduleModal({
       const primaryTopic = normalizedTopics[0] || (topic && !topic.includes("ThreadsWorks") ? topic : "General");
       let nowIso = new Date().toISOString();
       const scheduledDateKey = formatLocalDateKey(selectedDate);
-      const isExistingCloudDoc = Boolean(postId && !isLocalOnlyId(postId));
+      const resolvedCloudDocId =
+        committedDocIdRef.current ||
+        (postId && !isLocalOnlyId(postId) ? postId : null);
+      const isExistingCloudDoc = Boolean(resolvedCloudDocId);
+      const safeTitle = draftTitle.trim().slice(0, 500);
 
       // Clean payload preserving unified identity and planning metadata
       const payload: Record<string, any> = {
         userId,
-        title: draftTitle.trim(),
+        title: safeTitle,
         hook: consolidatedThreadParts[0].slice(0, 100) + (consolidatedThreadParts[0].length > 100 ? "..." : ""),
         singlePost: consolidatedThreadParts[0],
         threadParts: consolidatedThreadParts,
@@ -313,7 +328,7 @@ export default function ScheduleModal({
         payload.createdAt = nowIso;
       }
 
-      let savedDocId = postId;
+      let savedDocId = resolvedCloudDocId || postId;
 
       const sanitizedPayload = sanitizeForFirestore(payload);
 
@@ -324,15 +339,30 @@ export default function ScheduleModal({
         headers: {"Content-Type":"application/json", Authorization: `Bearer ${token}`},
         body: JSON.stringify({
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          single: {id: isExistingCloudDoc ? postId : undefined, scheduledFor: selectedDate.toISOString(),
-            title: payload.title, threadParts: consolidatedThreadParts, topic: primaryTopic,
-            topics: normalizedTopics, pillarTitle, sourceIdeaId}
+          single: {
+            id: resolvedCloudDocId || undefined,
+            clientRequestId: clientRequestIdRef.current,
+            scheduledFor: selectedDate.toISOString(),
+            title: payload.title,
+            threadParts: consolidatedThreadParts,
+            topic: primaryTopic,
+            topics: normalizedTopics,
+            pillarTitle,
+            sourceIdeaId
+          }
         })
       });
       const result = await response.json().catch(() => null);
       if (!result) throw new Error("Scheduling could not be confirmed. Refresh your calendar before retrying.");
-      if (!response.ok || !result.scheduled?.[0]?.id) throw new Error(result.error || "Scheduling could not be confirmed. Refresh your calendar before retrying.");
+      if (!response.ok || !result.scheduled?.[0]?.id) {
+        if (response.status === 409) {
+          // A deterministic conflict rejected the request without committing; mint a fresh request ID for the next submit.
+          clientRequestIdRef.current = createScheduleClientRequestId();
+        }
+        throw new Error(result.error || "Scheduling could not be confirmed. Refresh your calendar before retrying.");
+      }
       savedDocId = result.scheduled[0].id;
+      committedDocIdRef.current = savedDocId || null;
       if (typeof result.updatedAt === "string") nowIso = result.updatedAt;
 
       invalidateCanonicalCache(userId);
