@@ -1,4 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { FREE_DAILY_SCHEDULE_LIMIT } from "../utils/contentLimit";
+import { verifyGapDrafts } from "../lib/verifyGapDrafts";
+import { planDailyGapAssignments } from "../lib/calendarGapPlanner";
+import { getDocsFromServer } from "firebase/firestore";
 import { X, Calendar, Clock, Sparkles, CheckCircle2, AlertCircle, RefreshCw, ArrowRight } from "lucide-react";
 import { GeneratedPost } from "../context/ContentPersistenceContext";
 import { db, auth, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
@@ -16,6 +20,8 @@ interface AddAllToCalendarModalProps {
   onClose: () => void;
   posts: GeneratedPost[];
   category?: string;
+  isPro?: boolean;
+  onSaveDraft?: (post: GeneratedPost) => Promise<{id:string} | null>;
   onNavigateToTab?: (tab: string) => void;
   onSuccess?: (count: number) => void;
 }
@@ -25,9 +31,17 @@ export default function AddAllToCalendarModal({
   onClose,
   posts,
   category = "general",
+  isPro = false,
+  onSaveDraft,
   onNavigateToTab,
   onSuccess
 }: AddAllToCalendarModalProps) {
+  const [gapMode, setGapMode] = useState(false);
+  const [gapPreview, setGapPreview] = useState<{id:string; scheduledFor:string}[]>([]);
+  const [gapBusy, setGapBusy] = useState(false);
+  const gapLock = useRef(false);
+  const savedGapIds = useRef(new Map<string,string>());
+  const uncertainGapCommit = useRef(false);
   const [startDate, setStartDate] = useState<string>("");
   const [postingTime, setPostingTime] = useState<string>("09:00");
   const [alreadyScheduledIds, setAlreadyScheduledIds] = useState<Set<string>>(new Set());
@@ -41,7 +55,7 @@ export default function AddAllToCalendarModal({
 
   // Default start date & time setup
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !gapLock.current) {
       const now = new Date();
       const defaultTimeStr = "09:00";
       const [hours, minutes] = defaultTimeStr.split(":").map(Number);
@@ -66,7 +80,7 @@ export default function AddAllToCalendarModal({
       setFailedCount(0);
       checkExistingScheduled();
     }
-  }, [isOpen, posts]);
+  }, [isOpen]);
 
   // Check which posts in the current batch are already scheduled
   const checkExistingScheduled = async () => {
@@ -145,6 +159,72 @@ export default function AddAllToCalendarModal({
   const alreadyScheduledCount = alreadyScheduledIds.size;
   const isAllAlreadyScheduled = totalPostsCount > 0 && unscheduledCount === 0;
 
+  async function previewGaps() {
+    if (gapLock.current) return;
+    gapLock.current = true; setGapBusy(true); setErrorMessage(""); setGapPreview([]);
+    try {
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error("Sign in before previewing gaps.");
+      const snapshot = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",uid),where("status","==","Scheduled")));
+      if (auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+      const times = snapshot.docs.map(d => d.data().scheduledFor).map(t => typeof t?.toDate === "function" ? t.toDate() : new Date(t)).filter(d => Number.isFinite(d.getTime())).map(d => d.toISOString());
+      const day = new Date(startDate + "T00:00:00");
+      const plan = planDailyGapAssignments(day, unscheduledPosts.map(p=>p.id), times, isPro ? Infinity : FREE_DAILY_SCHEDULE_LIMIT);
+      setGapPreview(plan.slots);
+      if (!plan.slots.length) setErrorMessage("No available gaps on this day.");
+    } catch(e) { setErrorMessage(e instanceof Error ? e.message : "Unable to preview gaps."); }
+    finally { gapLock.current=false; setGapBusy(false); }
+  }
+
+  async function confirmGaps() {
+    if (gapLock.current || !gapPreview.length) return;
+    gapLock.current = true; setGapBusy(true); setErrorMessage("");
+    const uid = auth.currentUser?.uid;
+    try {
+      if (!uid) throw new Error("Sign in before scheduling.");
+      if (uncertainGapCommit.current) throw new Error("A previous scheduling request has an uncertain outcome. Close and refresh Calendar before retrying.");
+      const idsByPost = new Map<string,string>();
+      for (const post of unscheduledPosts) {
+        if (auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+        const key = uid + ":" + post.id;
+        const id = savedGapIds.current.get(key) || post.savedRecordId || (await onSaveDraft?.(post))?.id;
+        if (!id) throw new Error("Draft could not be saved. Refresh before retrying.");
+        savedGapIds.current.set(key,id);
+        idsByPost.set(post.id,id);
+      }
+      const verified = await verifyGapDrafts(uid, [...idsByPost.values()]);
+      const revisions = gapPreview.map(slot => {
+        const revision = verified.find(r=>r.id===idsByPost.get(slot.id));
+        if (!revision) throw new Error("Draft selection changed. Refresh preview.");
+        return revision;
+      });
+      const slots = gapPreview.map((slot,i) => ({...revisions[i],scheduledFor:slot.scheduledFor}));
+      const token = await auth.currentUser?.getIdToken();
+      if (!token || auth.currentUser?.uid !== uid) throw new Error("Account changed.");
+      uncertainGapCommit.current = true;
+      const response = await fetch("/api/posts/bulk-schedule", {
+        method:"POST", headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+        body:JSON.stringify({slots,fillGaps:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})
+      });
+      const result = await response.json();
+      if (response.status === 409 || response.status === 400 || response.status === 403 || response.status === 401) uncertainGapCommit.current = false;
+      if (!response.ok || !Array.isArray(result.scheduled) || result.scheduled.length !== slots.length || result.scheduled.some((s:any,i:number)=>s.id!==slots[i].id || s.scheduledFor!==slots[i].scheduledFor)) throw new Error(result.error || "Scheduling could not be confirmed. Refresh Calendar before retrying.");
+      uncertainGapCommit.current = false;
+      if (auth.currentUser?.uid !== uid) return;
+      setAlreadyScheduledIds(old=>new Set([...old,...gapPreview.map(s=>s.id)]));
+      setScheduledCount(slots.length);
+      setGapPreview([]);
+      setErrorMessage(`${slots.length} posts scheduled. Remaining posts were saved as drafts.`);
+    } catch(e) { setGapPreview([]); setErrorMessage(e instanceof Error?e.message:"Refresh Calendar before retrying."); }
+    finally {
+      if (uid && auth.currentUser?.uid === uid) {
+        invalidateCanonicalCache(uid);
+        emitContentUpdatedEvent({userId:uid,action:"refresh"});
+      }
+      gapLock.current=false;setGapBusy(false);
+    }
+  }
+
   // Parse start date & calculate end date
   const computeDates = () => {
     if (!startDate || !postingTime) {
@@ -176,6 +256,7 @@ export default function AddAllToCalendarModal({
   // Handle batch scheduling
   const handleConfirmAddAll = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (gapMode) return;
 
     if (unscheduledCount === 0) {
       return;
@@ -278,21 +359,24 @@ export default function AddAllToCalendarModal({
           ...(!existingCloudId ? { createdAt: nowIso } : {}),
         });
 
-        // 1. Write to Firestore (update in-place if already saved to library, else create)
-        let docId = existingCloudId || post.id;
-        try {
-          if (existingCloudId) {
-            await withTimeout(setDoc(doc(db, "posts", existingCloudId), payload, { merge: true }), 6000, false);
-            docId = existingCloudId;
-          } else {
-            const collectionRef = collection(db, "posts");
-            const docRef = await withTimeout(addDoc(collectionRef, payload), 6000, false);
-            docId = docRef.id;
-          }
-        } catch (dbErr) {
-          handleFirestoreError(dbErr, existingCloudId ? OperationType.UPDATE : OperationType.CREATE, "posts");
-          console.warn(`Firestore write warning for post ${i + 1}, fallback to offline:`, dbErr);
+        // Only confirmed server transactions may be reflected as scheduled locally.
+        const token = await auth.currentUser?.getIdToken();
+        if (!token || auth.currentUser?.uid !== userId) throw new Error("Sign in again before scheduling.");
+        const response = await fetch("/api/posts/bulk-schedule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            single: { id: existingCloudId || undefined, scheduledFor: postDate.toISOString(), title: postTitle,
+              threadParts: parts, topic: primaryTopic, topics: normalizedTopics, pillarTitle: post.pillarTitle, sourceIdeaId: post.sourceIdeaId }
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.scheduled?.[0]?.id || result.scheduled[0].scheduledFor !== postDate.toISOString()) {
+          throw new Error(result.error || "Scheduling could not be confirmed.");
         }
+        const docId = result.scheduled[0].id;
+        if (auth.currentUser?.uid !== userId) throw new Error("Account changed during scheduling.");
 
         // 2. Write to local offline storage library without creating duplicates
         const localDoc = {
@@ -375,7 +459,7 @@ export default function AddAllToCalendarModal({
       if (onSuccess) onSuccess(successfulAdds);
     } else if (successfulAdds > 0) {
       setStatusState("partial");
-      if (onSuccess) onSuccess(successfulAdds);
+      // Preserve remaining generated posts for retry after partial success.
     } else {
       setStatusState("failed");
       setErrorMessage("Could not schedule posts. Please check your connection and try again.");
@@ -549,7 +633,7 @@ export default function AddAllToCalendarModal({
 
                 <div className="rounded-xl border border-border-primary bg-bg-app p-3 space-y-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted font-mono">Frequency</span>
-                  <p className="text-xs font-bold text-brand-text-strong pt-1">1 post per day</p>
+                  <p className="text-xs font-bold text-brand-text-strong pt-1">{gapMode ? "20-minute gaps" : "1 post per day"}</p>
                 </div>
               </div>
 
@@ -563,6 +647,7 @@ export default function AddAllToCalendarModal({
                 </div>
               )}
 
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={gapMode} disabled={gapBusy} onChange={e=>{setGapMode(e.target.checked);setGapPreview([]);setErrorMessage("");}}/>Fill Calendar Gaps</label>
               {/* Date and Time Inputs */}
               <div className="space-y-4">
                 <div>
@@ -581,7 +666,7 @@ export default function AddAllToCalendarModal({
                       const dd = String(now.getDate()).padStart(2, "0");
                       return `${yyyy}-${mm}-${dd}`;
                     })()}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {setStartDate(e.target.value);setGapPreview([]);}}
                     className="w-full rounded-xl border border-border-primary bg-bg-app px-3.5 py-2.5 text-xs text-text-primary focus:border-purple-500 focus:outline-none transition"
                   />
                 </div>
@@ -601,8 +686,14 @@ export default function AddAllToCalendarModal({
                 </div>
               </div>
 
+              {gapMode && <div className="space-y-2">
+                <button type="button" disabled={gapBusy || checkingDuplicates || !startDate} onClick={previewGaps} className="rounded-xl border border-border-primary px-4 py-2 text-sm">{gapBusy ? "Checking…" : "Preview available gaps"}</button>
+                {gapPreview.map(slot=><p key={slot.id} className="text-sm">{unscheduledPosts.find(p=>p.id===slot.id)?.title}: {new Date(slot.scheduledFor).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}</p>)}
+                <p className="text-xs text-text-secondary">All remaining posts are saved as drafts before scheduling. {unscheduledCount - gapPreview.length} posts will remain unscheduled. Your plan limits are enforced on confirmation.</p>
+                <button type="button" disabled={gapBusy || !gapPreview.length} onClick={confirmGaps} className="rounded-xl bg-purple-600 text-white px-4 py-2 text-sm disabled:opacity-50">Confirm {gapPreview.length} posts</button>
+              </div>}
               {/* Confirmation Preview Card */}
-              {startDate && postingTime && (
+              {!gapMode && startDate && postingTime && (
                 <div className="rounded-xl border border-border-secondary bg-bg-app/70 p-4 space-y-2.5">
                   <div className="flex items-center justify-between border-b border-border-primary pb-2">
                     <span className="text-xs font-bold text-text-primary">Ready To Add {unscheduledCount} Posts</span>
@@ -650,6 +741,7 @@ export default function AddAllToCalendarModal({
                 <button
                   type="submit"
                   id="confirm-add-all-btn"
+                  disabled={gapMode || gapBusy || checkingDuplicates}
                   className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-5 py-2.5 text-xs transition shadow-lg shadow-purple-500/20 cursor-pointer active:scale-[0.98]"
                 >
                   <Calendar className="h-4 w-4" />

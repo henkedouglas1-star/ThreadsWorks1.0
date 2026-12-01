@@ -361,12 +361,8 @@ export default function ContentLibraryWorkspace({
   };
 
   const stageTabs: Array<{ id: CanonicalStage | "all" | "unfinished"; label: string }> = [
-    { id: "all", label: `All (${records.length})` },
-    { id: "unfinished", label: "Unfinished" },
-    { id: "Idea", label: "Ideas" },
+    { id: "all", label: "All" },
     { id: "Draft", label: "Drafts" },
-    { id: "Ready", label: "Ready" },
-    { id: "Planned", label: "Planned" },
     { id: "Scheduled", label: "Scheduled" },
     { id: "Published", label: "Published" },
   ];

@@ -76,6 +76,8 @@ import { SmartRecommendation } from "../lib/contentIntelligence";
 import SmartRecommendationsBar from "./Planner/SmartRecommendationsBar";
 import ContentLibraryWorkspace from "./Planner/ContentLibraryWorkspace";
 import WeeklyPlannerWorkspace from "./Planner/WeeklyPlannerWorkspace";
+import MonthlyPlannerWorkspace from "./Planner/MonthlyPlannerWorkspace";
+import DailyPlannerWorkspace from "./Planner/DailyPlannerWorkspace";
 
 interface CalendarViewProps {
   profile: UserProfile | null;
@@ -133,7 +135,7 @@ export default function CalendarView({
   const [viewMonth, setViewMonth] = useState<number>(() => today.getMonth());
 
   // Main sub-view switcher: "weekly" (7-Day Plan), "calendar" (Month Grid), "library" (Smart Content Library), or "memory" (Intelligent Content Memory)
-  const [subView, setSubView] = useState<"calendar" | "weekly" | "library" | "memory">(initialSubView);
+  const [subView, setSubView] = useState<"calendar" | "weekly" | "library" | "memory" | "daily" | "monthly">(initialSubView);
   const { setActiveIdea } = useContentPersistence();
 
   useEffect(() => {
@@ -1306,6 +1308,13 @@ export default function CalendarView({
           {/* Sub-view switcher tabs */}
           <div className="inline-flex flex-wrap items-center rounded-xl border border-border-primary bg-bg-card p-1 shadow-sm gap-0.5">
             <button
+              type="button"
+              id="calendar-subview-daily-btn"
+              onClick={() => setSubView("daily")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${subView === "daily" ? "bg-purple-600 text-white shadow-sm" : "text-text-secondary hover:text-text-primary hover:bg-bg-card-hover"}`}
+            >Daily Plan</button>
+            <button type="button" onClick={()=>setSubView("monthly")} className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg ${subView==="monthly"?"bg-purple-600 text-white":"text-text-secondary"}`}>Monthly Plan</button>
+            <button
               id="calendar-subview-weekly-btn"
               onClick={() => setSubView("weekly")}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
@@ -1428,6 +1437,10 @@ export default function CalendarView({
       {/* ----------------------------------------------------------------- */}
       {/* 1.5 SUB-VIEW: 7-DAY WEEKLY CONTENT PLANNER */}
       {/* ----------------------------------------------------------------- */}
+      {subView === "daily" && (
+        <DailyPlannerWorkspace scheduledTimes={canonicalRecords.filter(rec => rec.stage === "Scheduled").map(rec => parseScheduledDate(rec.scheduledFor)?.toISOString()).filter((value): value is string => Boolean(value))} />
+      )}
+      {subView === "monthly" && <MonthlyPlannerWorkspace scheduledTimes={canonicalRecords.filter(rec=>rec.stage==="Scheduled" || rec.stage==="Published").map(rec=>parseScheduledDate(rec.stage==="Published"?rec.publishedAt:rec.scheduledFor)?.toISOString()).filter((value):value is string=>Boolean(value))} onCreateForDay={dateKey=>handleCreateForDay({dateKey,summary:`Create a Threads post for the monthly plan on ${dateKey}.`})}/>}
       {subView === "weekly" && (
         <WeeklyPlannerWorkspace
           subscriptionStatus={subscriptionStatus}
