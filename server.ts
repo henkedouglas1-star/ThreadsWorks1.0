@@ -208,11 +208,19 @@ import {
 
 dotenv.config();
 
+import {
+  buildRuntimeHealthPayload,
+  globalErrorMiddleware,
+  requestContextMiddleware
+} from "./server/structuredLogger";
+
 const app = express();
 const PORT = 3000;
 
 // Enable response compression for optimized static asset transfer
 app.use(compression());
+// Assign X-Request-Id and emit redacted structured logs on server & worker auth errors
+app.use(requestContextMiddleware);
 
 // Stripe Webhook Endpoint (Registered BEFORE general body parsers to access raw body bytes)
 app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
@@ -12884,7 +12892,7 @@ async function main() {
   });
 
   app.get("/api/health", (_req: express.Request, res: express.Response) => {
-    res.json({ status: "ok", timestamp: new Date().toISOString() });
+    res.json(buildRuntimeHealthPayload());
   });
 
   app.post("/api/intelligence/context", async (req: express.Request, res: express.Response) => {
@@ -13104,6 +13112,8 @@ async function main() {
       return res.sendFile(fallbackPath);
     });
   }
+
+  app.use(globalErrorMiddleware);
 
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`ThreadsWorks backend running on http://localhost:${PORT}`);

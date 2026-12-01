@@ -19,24 +19,58 @@ jobs:
           workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
           service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
       - uses: google-github-actions/setup-gcloud@v3
-      - name: Inspect compatibility without exposing environment values
+      - name: Inspect production (us-west1) and preview (us-west2) without exposing environment values
         shell: bash
         run: |
           set -euo pipefail
-          gcloud run services describe threadsworks --region=us-west1 --format=json | python3 -c '
-          import json,sys
-          s=json.load(sys.stdin)
-          t=s["spec"]["template"]["spec"]
-          c=t["containers"]
-          print("Container count:",len(c))
+          REQUIRED_VARS=(
+            CONTENTPAYS_FOUNDER_UID
+            CONTENTPAYS_FOUNDER_EMAIL
+            MEMBERSHIP_STRIPE_MODE
+            PRODUCTWORKS_TASKS_PROJECT
+            PRODUCTWORKS_TASKS_REGION
+            PRODUCTWORKS_TASKS_QUEUE
+            PRODUCTWORKS_WORKER_BASE_URL
+            PRODUCTWORKS_WORKER_OIDC_AUDIENCE
+            PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL
+            PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH
+          )
+
+          inspect_service() {
+            local svc="$1"
+            local region="$2"
+            local optional="$3"
+            echo "### Cloud Run: \`$svc\` (\`$region\`)" >> "$GITHUB_STEP_SUMMARY"
+            if ! raw=$(gcloud run services describe "$svc" --region="$region" --format=json 2>/dev/null); then
+              if [ "$optional" = "true" ]; then
+                echo "- Service not found or inaccessible in \`$region\` (skipped)." >> "$GITHUB_STEP_SUMMARY"
+                echo "" >> "$GITHUB_STEP_SUMMARY"
+                return 0
+              fi
+              echo "Failed to describe required service $svc in $region" >&2
+              return 1
+            fi
+            printf '%s' "$raw" | REQUIRED_CSV="$(IFS=,; echo "${REQUIRED_VARS[*]}")" python3 -c '
+          import json, os, sys
+          s = json.load(sys.stdin)
+          t = s["spec"]["template"]["spec"]
+          c = t.get("containers", [])
+          required = [v for v in os.environ.get("REQUIRED_CSV", "").split(",") if v]
+          print("- **Service URL:**", s.get("status", {}).get("url"))
+          print("- **Ready revision:**", s.get("status", {}).get("latestReadyRevisionName"))
+          print("- **Service account:**", t.get("serviceAccountName"))
+          print("- **Timeout (s):**", t.get("timeoutSeconds"))
+          print("- **Traffic:**", [{k: x.get(k) for k in ("revisionName", "percent", "latestRevision", "tag")} for x in s.get("status", {}).get("traffic", [])])
           for x in c:
-              print("Image:",x.get("image"))
-              print("Ports:",[p.get("containerPort") for p in x.get("ports",[])])
-              print("Custom command:",bool(x.get("command")))
-              print("Custom arguments:",bool(x.get("args")))
-              print("Volume mount count:",len(x.get("volumeMounts",[])))
-              print("Environment variable count:",len(x.get("env",[])))
-          print("Volume count:",len(t.get("volumes",[])))
-          print("Ready revision:",s.get("status",{}).get("latestReadyRevisionName"))
-          print("Traffic:",[{k:x.get(k) for k in ("revisionName","percent","latestRevision")} for x in s.get("status",{}).get("traffic",[])])
+              env_names = {e.get("name") for e in x.get("env", []) if e.get("name")}
+              print("- **Image:**", x.get("image"))
+              print("- **Ports:**", [p.get("containerPort") for p in x.get("ports", [])])
+              print("- **Environment variable count:**", len(env_names))
+              presence = {name: ("SET" if name in env_names else "MISSING") for name in required}
+              print("- **Critical env presence (names only):**", json.dumps(presence))
           ' >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          inspect_service "threadsworks" "us-west1" "false"
+          inspect_service "ais-dev-wqabw2zr6tsvgudvy34ugu" "us-west2" "true"

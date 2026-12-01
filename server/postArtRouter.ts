@@ -5,7 +5,8 @@ import type { Auth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import { createHash, randomUUID } from "node:crypto";
 import { postArtAllowance } from "../src/lib/postArtPolicy";
-import { hasOwnerEntitlement } from "./ownerEntitlement";
+import { getUserEntitlements } from "./entitlementService";
+import { getRequestId, logStructuredError } from "./structuredLogger";
 
 export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: string) {
   const router = Router();
@@ -16,17 +17,30 @@ export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: stri
   };
   const assets = (uid: string) => db.collection("post_art").doc(uid).collection("assets");
   const bucket = () => getStorage().bucket(bucketName);
-  const fail = (res: Response, error: unknown) => {
+  const fail = (req: Request, res: Response, error: unknown) => {
     const code = error instanceof Error ? error.message : "";
     const statuses: Record<string, number> = { UNAUTHORIZED: 401, LIMIT: 429, BUSY: 409, NOT_FOUND: 404, INVALID: 400, UNAVAILABLE: 503 };
-    res.status(statuses[code] || 502).json({ error: statuses[code] ? code : "ART_GENERATION_FAILED" });
+    const statusCode = statuses[code] || 502;
+    if (statusCode >= 500) {
+      res.locals.failureReason = code || "ART_GENERATION_FAILED";
+      logStructuredError({
+        event: "post_art_failed",
+        requestId: getRequestId(req, res),
+        app: "postart",
+        method: req.method,
+        route: String(req.originalUrl || req.path || "").split("?")[0],
+        statusCode,
+        error
+      });
+    }
+    res.status(statusCode).json({ error: statuses[code] ? code : "ART_GENERATION_FAILED" });
   };
   router.get("/", async (req, res) => {
     try {
       const { uid } = await identity(req);
       const snap = await assets(uid).where("status", "==", "ready").get();
       res.json({ images: snap.docs.map(d => ({ id: d.id, postId: d.get("postId"), createdAt: d.get("createdAt") })) });
-    } catch (e) { fail(res, e); }
+    } catch (e) { fail(req, res, e); }
   });
   router.get("/:id/image", async (req, res) => {
     try {
@@ -37,7 +51,7 @@ export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: stri
       const [bytes] = await bucket().file(asset.get("objectPath") || `users/${uid}/art/${asset.id}.png`).download();
       res.set("Cache-Control", "private, no-store");
       res.type("png").send(bytes);
-    } catch (e) { fail(res, e); }
+    } catch (e) { fail(req, res, e); }
   });
   router.post("/", async (req, res) => {
     let release: (() => Promise<void>) | undefined;
@@ -50,9 +64,14 @@ export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: stri
       const asset = assets(uid).doc(id);
       const quota = db.collection("post_art").doc(uid);
       const attempt = randomUUID();
-      // Use server-side Stripe records, never client-provided tier or fail-open entitlement.
-      const subscription = await db.collection("stripe_subscriptions").where("userId", "==", uid).where("status", "in", ["active", "trialing"]).limit(1).get();
-      const allowance = postArtAllowance(!subscription.empty || await hasOwnerEntitlement(uid));
+      // Single server-authoritative entitlement check covering owner, Bundle, and mode-matched Pro subscriptions.
+      const entitlements = await getUserEntitlements(db, uid);
+      const hasProArtAccess =
+        entitlements.isOwner ||
+        entitlements.isBundleSubscriber ||
+        entitlements.isProSubscriber ||
+        entitlements.accessibleAppIds.includes("threadsworks");
+      const allowance = postArtAllowance(hasProArtAccess);
       const existing = await db.runTransaction(async tx => {
         const [a, q] = await Promise.all([tx.get(asset), tx.get(quota)]);
         if (a.get("status") === "ready") return true;
@@ -92,7 +111,7 @@ export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: stri
       res.json({ id, postId });
     } catch (e) {
       if (release) await release().catch(() => {});
-      fail(res, e);
+      fail(req, res, e);
     }
   });
   return router;

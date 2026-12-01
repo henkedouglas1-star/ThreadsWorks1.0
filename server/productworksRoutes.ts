@@ -54,6 +54,7 @@ import {
   updateProject,
   type ProductWorksAiProvider
 } from "./productworksService";
+import { getRequestId, logStructuredError, logStructuredEvent } from "./structuredLogger";
 import type {
   ExportFormat,
   HandoffTargetApp,
@@ -107,9 +108,18 @@ function handleRouteError(res: express.Response, err: any, fallbackMessage: stri
   ) {
     return res.status(err.statusCode).json({ error: err.message });
   }
-  console.error("[PRODUCTWORKS_API]", err?.message || err);
+  const requestId = getRequestId(undefined, res);
+  res.locals.failureReason = err?.message || fallbackMessage;
+  logStructuredError({
+    event: "productworks_api_error",
+    requestId,
+    app: "productworks",
+    statusCode: 500,
+    jobId: typeof res.locals?.jobId === "string" ? res.locals.jobId : null,
+    error: err
+  });
   // Never expose raw internal error strings or stack details to API callers on HTTP 500
-  return res.status(500).json({ error: fallbackMessage });
+  return res.status(500).json({ error: fallbackMessage, requestId });
 }
 
 function buildSafeContentDisposition(filename: string): string {
@@ -691,18 +701,47 @@ export function createGoogleOidcVerifier(options?: {
 
   return async (token: string, req: express.Request): Promise<boolean> => {
     const env = options?.env ?? process.env;
+    const requestId = getRequestId(req);
+    const routePath = String(req.originalUrl || req.path || "").split("?")[0];
     const authorizedSa = (
       env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL ||
       env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL ||
       ""
     ).trim();
-    if (!authorizedSa) return false;
+    if (!authorizedSa) {
+      logStructuredEvent({
+        severity: "WARNING",
+        event: "productworks_worker_oidc_rejected",
+        requestId,
+        app: "productworks_worker",
+        route: routePath,
+        failureReason: "missing_sa_config"
+      });
+      return false;
+    }
 
     const rawAudiences = (env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "")
       .split(",")
       .map((a) => a.trim())
       .filter(Boolean);
-    const allowedAudiences = new Set<string>(rawAudiences);
+    const allowedAudiences = new Set<string>();
+    const addAudienceVariants = (candidate: string) => {
+      allowedAudiences.add(candidate);
+      if (/^https:\/\//i.test(candidate)) {
+        try {
+          const parsed = new URL(candidate);
+          if (!parsed.username && !parsed.password && parsed.pathname === "/" && !parsed.search && !parsed.hash) {
+            allowedAudiences.add(parsed.origin);
+            allowedAudiences.add(`${parsed.origin}/`);
+          }
+        } catch {
+          // Keep exact string only
+        }
+      }
+    };
+    for (const aud of rawAudiences) {
+      addAudienceVariants(aud);
+    }
 
     const baseUrlRaw = (env.PRODUCTWORKS_WORKER_BASE_URL || "").trim();
     if (baseUrlRaw) {
@@ -710,8 +749,9 @@ export function createGoogleOidcVerifier(options?: {
         const parsedBase = new URL(baseUrlRaw);
         if (parsedBase.protocol === "https:" && !parsedBase.username && !parsedBase.password) {
           const origin = parsedBase.origin;
-          const pathOnly = String(req.originalUrl || "").split("?")[0];
+          const pathOnly = routePath;
           allowedAudiences.add(origin);
+          allowedAudiences.add(`${origin}/`);
           if (pathOnly.startsWith("/api/productworks/worker/")) {
             allowedAudiences.add(`${origin}${pathOnly}`);
           }
@@ -722,7 +762,17 @@ export function createGoogleOidcVerifier(options?: {
     }
 
     const audienceList = Array.from(allowedAudiences);
-    if (audienceList.length === 0) return false;
+    if (audienceList.length === 0) {
+      logStructuredEvent({
+        severity: "WARNING",
+        event: "productworks_worker_oidc_rejected",
+        requestId,
+        app: "productworks_worker",
+        route: routePath,
+        failureReason: "missing_audience_config"
+      });
+      return false;
+    }
 
     try {
       const ticket = await client.verifyIdToken({
@@ -730,10 +780,47 @@ export function createGoogleOidcVerifier(options?: {
         audience: audienceList.length === 1 ? audienceList[0] : audienceList
       });
       const payload = ticket.getPayload();
-      if (!payload?.email || payload.email_verified !== true) return false;
-      return payload.email.toLowerCase() === authorizedSa.toLowerCase();
-    } catch {
-      console.warn(JSON.stringify({ event: "productworks_worker_oidc_rejected" }));
+      if (!payload?.email || payload.email_verified !== true) {
+        logStructuredEvent({
+          severity: "WARNING",
+          event: "productworks_worker_oidc_rejected",
+          requestId,
+          app: "productworks_worker",
+          route: routePath,
+          failureReason: "email_unverified",
+          details: { allowedAudienceCount: audienceList.length }
+        });
+        return false;
+      }
+      if (payload.email.toLowerCase() !== authorizedSa.toLowerCase()) {
+        logStructuredEvent({
+          severity: "WARNING",
+          event: "productworks_worker_oidc_rejected",
+          requestId,
+          app: "productworks_worker",
+          route: routePath,
+          failureReason: "sa_email_mismatch",
+          details: { allowedAudienceCount: audienceList.length }
+        });
+        return false;
+      }
+      return true;
+    } catch (err: any) {
+      const rawMessage = String(err?.message || "token_verification_failed");
+      const reason = /audience|recipient/i.test(rawMessage)
+        ? "audience_mismatch"
+        : /expired|used too late/i.test(rawMessage)
+        ? "token_expired"
+        : "token_verification_failed";
+      logStructuredEvent({
+        severity: "WARNING",
+        event: "productworks_worker_oidc_rejected",
+        requestId,
+        app: "productworks_worker",
+        route: routePath,
+        failureReason: reason,
+        details: { allowedAudienceCount: audienceList.length }
+      });
       return false;
     }
   };
@@ -789,7 +876,17 @@ export function createProductWorksWorkerRouter(
     }
 
     if (!authorized) {
-      console.warn(`[PRODUCTWORKS_WORKER_AUTH] Rejected ${req.method} ${req.path}: ${failureReason}`);
+      res.locals.failureReason = failureReason;
+      logStructuredEvent({
+        severity: "WARNING",
+        event: "productworks_worker_auth_rejected",
+        requestId: getRequestId(req, res),
+        app: "productworks_worker",
+        method: req.method,
+        route: String(req.originalUrl || req.path || "").split("?")[0],
+        statusCode: 401,
+        failureReason
+      });
       return res.status(401).json({ error: "Unauthorized worker invocation." });
     }
     return next();
