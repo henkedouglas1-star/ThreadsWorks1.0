@@ -354,7 +354,7 @@ app.use(
 app.use("/api/productworks", createProductWorksRouter(serverDb, serverAuth));
 app.use("/api/posts/bulk-schedule", createBulkScheduleRouter(serverDb, serverAuth));
 app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
-app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth));
+app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
 if (isPreviewAuthHandoffEnvironment()) {
