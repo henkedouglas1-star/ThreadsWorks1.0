@@ -7,6 +7,14 @@ export interface GenerationJobProgressSnapshot {
   updatedAt?: number;
 }
 
+export interface GenerationJobProgressMeta {
+  reconnecting?: boolean;
+  attempt?: number;
+  partialPosts?: any[];
+  elapsedMs?: number;
+  stepMode?: "durable_chunked" | "background";
+}
+
 export interface PersistedActiveGenerationJob {
   jobId: string;
   jobToken: string;
@@ -16,6 +24,7 @@ export interface PersistedActiveGenerationJob {
   targetCategory: string;
   requestedCount: number;
   startedAt: number;
+  stepMode?: "durable_chunked" | "background";
 }
 
 export interface ResilientBatchGenerationOptions {
@@ -27,13 +36,15 @@ export interface ResilientBatchGenerationOptions {
   requestedCount?: number;
   signal: AbortSignal;
   getAuthToken?: () => Promise<string | null | undefined>;
-  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: { reconnecting?: boolean; attempt?: number }) => void;
+  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: GenerationJobProgressMeta) => void;
   onJobStarted?: (job: PersistedActiveGenerationJob) => void;
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
   pollIntervalMs?: number;
   perRequestTimeoutMs?: number;
+  stepTimeoutMs?: number;
+  maxStallMs?: number;
   maxStartAttempts?: number;
   maxConsecutivePollFailures?: number;
   jobsEndpoint?: string;
@@ -44,12 +55,14 @@ export interface ResumeGenerationJobOptions {
   userId?: string;
   signal: AbortSignal;
   getAuthToken?: () => Promise<string | null | undefined>;
-  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: { reconnecting?: boolean; attempt?: number }) => void;
+  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: GenerationJobProgressMeta) => void;
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
   pollIntervalMs?: number;
   perRequestTimeoutMs?: number;
+  stepTimeoutMs?: number;
+  maxStallMs?: number;
   maxConsecutivePollFailures?: number;
   jobsEndpoint?: string;
 }
@@ -352,11 +365,13 @@ async function pollJobUntilSettled(params: {
   jobsEndpoint: string;
   pollIntervalMs: number;
   perRequestTimeoutMs: number;
+  stepTimeoutMs?: number;
+  maxStallMs?: number;
   maxConsecutivePollFailures: number;
   signal: AbortSignal;
   getAuthToken?: () => Promise<string | null | undefined>;
   initialAuthHeader: string | null;
-  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: { reconnecting?: boolean; attempt?: number }) => void;
+  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: GenerationJobProgressMeta) => void;
   fetchImpl: typeof fetch;
   sleepImpl: (ms: number, signal?: AbortSignal) => Promise<void>;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
@@ -487,7 +502,12 @@ async function pollJobUntilSettled(params: {
 
         if (pollData.progress) {
           lastProgress = pollData.progress;
-          params.onProgress?.(pollData.progress, { reconnecting: false });
+          params.onProgress?.(pollData.progress, {
+            reconnecting: false,
+            partialPosts: Array.isArray(pollData.partialPosts) ? pollData.partialPosts : undefined,
+            elapsedMs: typeof pollData.elapsedMs === "number" ? pollData.elapsedMs : undefined,
+            stepMode: pollData.stepMode,
+          });
         }
 
         if (pollData.status === "completed") {
@@ -525,6 +545,17 @@ async function pollJobUntilSettled(params: {
           clearPersistedActiveJob(params.jobId, params.storage);
           throw createAbortError("Generation job was cancelled.");
         }
+
+        if (pollData.status === "running" && pollData.stepMode === "durable_chunked") {
+          return driveDurableChunkedJob({
+            ...params,
+            initialAuthHeader: authHeader,
+            stepTimeoutMs: params.stepTimeoutMs ?? 95_000,
+            maxStallMs: params.maxStallMs ?? 180_000,
+            initialProgress: pollData.progress || lastProgress,
+            initialPartialPosts: Array.isArray(pollData.partialPosts) ? pollData.partialPosts : [],
+          });
+        }
       } catch (pollErr: any) {
         if (params.signal.aborted || pollErr?.name === "AbortError") {
           throw pollErr;
@@ -540,6 +571,334 @@ async function pollJobUntilSettled(params: {
           continue;
         }
         throw pollErr;
+      }
+    }
+  } finally {
+    params.signal.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+/**
+ * Drives a durable chunked generation job by executing one bounded chunk per active HTTP request
+ * (`POST /api/generate-posts-jobs/:jobId/advance`). Prevents Cloud Run post-202 CPU throttling
+ * starvation, streams incremental `partialPosts` after every chunk, and recovers transparently
+ * from transient network/504 errors without discarding completed drafts or double-charging quota.
+ */
+async function driveDurableChunkedJob(params: {
+  jobId: string;
+  jobToken: string | null;
+  clientRequestId: string;
+  targetCategory?: string;
+  requestedCount?: number;
+  deduplicated?: boolean;
+  mode: "job" | "recovered_job";
+  jobsEndpoint: string;
+  pollIntervalMs: number;
+  perRequestTimeoutMs: number;
+  stepTimeoutMs: number;
+  maxStallMs: number;
+  maxConsecutivePollFailures: number;
+  signal: AbortSignal;
+  getAuthToken?: () => Promise<string | null | undefined>;
+  initialAuthHeader: string | null;
+  onProgress?: (progress: GenerationJobProgressSnapshot, meta?: GenerationJobProgressMeta) => void;
+  fetchImpl: typeof fetch;
+  sleepImpl: (ms: number, signal?: AbortSignal) => Promise<void>;
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  cancelOnAbort: boolean;
+  initialProgress?: GenerationJobProgressSnapshot;
+  initialPartialPosts?: any[];
+}): Promise<ResilientBatchGenerationResult> {
+  let consecutiveFailures = 0;
+  let stepCount = 0;
+  let cancelSent = false;
+  let authHeader = params.initialAuthHeader;
+  let lastProgress: GenerationJobProgressSnapshot = params.initialProgress || {
+    stage: "generating",
+    completedCount: 0,
+    requestedCount: params.requestedCount || 1,
+    currentChunk: 0,
+    totalChunks: 1,
+  };
+  let lastPartialPosts: any[] = Array.isArray(params.initialPartialPosts) ? params.initialPartialPosts : [];
+  let lastProgressAt = Date.now();
+  const maxSteps = Math.max(24, (params.requestedCount || 7) * 6 + 12);
+
+  const onOuterAbort = () => {
+    if (params.cancelOnAbort && !cancelSent) {
+      cancelSent = true;
+      clearPersistedActiveJob(params.jobId, params.storage);
+      sendBestEffortCancel(params.fetchImpl, params.jobsEndpoint, params.jobId, params.jobToken, authHeader);
+    }
+  };
+  params.signal.addEventListener("abort", onOuterAbort, { once: true });
+
+  const buildHeaders = (suffix: string): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-cache",
+      "X-Client-Request-Id": `${params.clientRequestId}_${suffix}`,
+    };
+    if (params.jobToken) headers["X-Job-Token"] = params.jobToken;
+    if (authHeader) headers["Authorization"] = authHeader;
+    return headers;
+  };
+
+  const syncStatusAfterTransientError = async (): Promise<ResilientBatchGenerationResult | null> => {
+    try {
+      const statusRes = await fetchWithPerRequestTimeout(
+        params.fetchImpl,
+        `${params.jobsEndpoint}/${encodeURIComponent(params.jobId)}`,
+        {
+          method: "GET",
+          headers: buildHeaders(`sync_${consecutiveFailures}`),
+          cache: "no-store",
+        },
+        params.signal,
+        params.perRequestTimeoutMs
+      );
+      if (!statusRes.ok) return null;
+      const rawBody = await statusRes.text();
+      const statusData = JSON.parse(rawBody);
+      if (statusData?.progress) {
+        const progressed =
+          statusData.progress.completedCount > lastProgress.completedCount ||
+          statusData.progress.currentChunk > lastProgress.currentChunk;
+        if (progressed) lastProgressAt = Date.now();
+        lastProgress = statusData.progress;
+      }
+      if (Array.isArray(statusData?.partialPosts)) {
+        lastPartialPosts = statusData.partialPosts;
+      }
+      if (statusData?.status === "completed") {
+        clearPersistedActiveJob(params.jobId, params.storage);
+        const resultPayload = statusData.result ?? statusData;
+        return {
+          data: resultPayload,
+          httpStatus: 200,
+          rawResponseBody: JSON.stringify(resultPayload),
+          mode: params.mode,
+          jobId: params.jobId,
+          deduplicated: params.deduplicated,
+          targetCategory: params.targetCategory || statusData.category || resultPayload?.category,
+          requestedCount: params.requestedCount || statusData.requestedCount || resultPayload?.requestedCount,
+        };
+      }
+      if (statusData?.status === "failed") {
+        clearPersistedActiveJob(params.jobId, params.storage);
+        throw createApiError(
+          statusData.message || statusData.error || "Content generation failed.",
+          {
+            status: statusData.httpStatus || 500,
+            errorCode: statusData.errorCode || "INTERNAL_ERROR",
+            retryable: statusData.retryable ?? true,
+            failedDrafts: statusData.failedDrafts,
+            responseBodyText: rawBody,
+            requestId: statusData.requestId,
+            diagnostics: statusData.diagnostics,
+          }
+        );
+      }
+      if (statusData?.status === "cancelled") {
+        clearPersistedActiveJob(params.jobId, params.storage);
+        throw createAbortError("Generation job was cancelled.");
+      }
+    } catch (syncErr: any) {
+      if (syncErr?.name === "AbortError" || syncErr?.errorCode) {
+        throw syncErr;
+      }
+    }
+    return null;
+  };
+
+  try {
+    while (true) {
+      if (params.signal.aborted) {
+        onOuterAbort();
+        throw createAbortError();
+      }
+
+      if (stepCount >= maxSteps || Date.now() - lastProgressAt > params.maxStallMs) {
+        const timeoutErr = createApiError(
+          `Generation stalled at ${lastProgress.completedCount}/${lastProgress.requestedCount} posts without server progress. Please retry.`,
+          {
+            status: 504,
+            errorCode: "NETWORK_ERROR",
+            retryable: true,
+            diagnostics: {
+              stage: lastProgress.stage || "generating",
+              timeoutSource: "durable_step_stall",
+              jobId: params.jobId,
+              acceptedCount: lastProgress.completedCount,
+              requestedCount: lastProgress.requestedCount,
+              completedChunks: lastProgress.currentChunk,
+              totalChunks: lastProgress.totalChunks,
+            },
+          }
+        );
+        timeoutErr.name = "TimeoutError";
+        throw timeoutErr;
+      }
+
+      stepCount++;
+      if (!authHeader || consecutiveFailures > 0 || stepCount % 4 === 0) {
+        const refreshed = await resolveAuthHeader(params.getAuthToken);
+        if (refreshed) authHeader = refreshed;
+      }
+
+      try {
+        const stepRes = await fetchWithPerRequestTimeout(
+          params.fetchImpl,
+          `${params.jobsEndpoint}/${encodeURIComponent(params.jobId)}/advance`,
+          {
+            method: "POST",
+            headers: buildHeaders(`adv_${stepCount}`),
+            cache: "no-store",
+            body: "{}",
+          },
+          params.signal,
+          params.stepTimeoutMs
+        );
+
+        if (!stepRes.ok) {
+          const { errorText, parsed } = await parseErrorResponse(stepRes);
+          if (
+            TRANSIENT_HTTP_STATUSES.has(stepRes.status) &&
+            consecutiveFailures < params.maxConsecutivePollFailures &&
+            !params.signal.aborted
+          ) {
+            consecutiveFailures++;
+            params.onProgress?.(lastProgress, {
+              reconnecting: true,
+              attempt: consecutiveFailures,
+              partialPosts: lastPartialPosts,
+              stepMode: "durable_chunked",
+            });
+            const synced = await syncStatusAfterTransientError();
+            if (synced) return synced;
+            await params.sleepImpl(Math.min(4500, 800 * consecutiveFailures), params.signal);
+            continue;
+          }
+          clearPersistedActiveJob(params.jobId, params.storage);
+          throw createApiError(
+            parsed.message || parsed.error || `Server responded with HTTP ${stepRes.status}`,
+            {
+              status: stepRes.status,
+              errorCode: parsed.errorCode || parsed.code,
+              retryable: parsed.retryable ?? true,
+              failedDrafts: parsed.failedDrafts,
+              responseBodyText: errorText,
+              requestId: parsed.requestId,
+              diagnostics: parsed.diagnostics,
+            }
+          );
+        }
+
+        const rawStepBody = await stepRes.text();
+        let stepData: any;
+        try {
+          stepData = JSON.parse(rawStepBody);
+        } catch (jsonErr: any) {
+          if (consecutiveFailures < params.maxConsecutivePollFailures && !params.signal.aborted) {
+            consecutiveFailures++;
+            params.onProgress?.(lastProgress, {
+              reconnecting: true,
+              attempt: consecutiveFailures,
+              partialPosts: lastPartialPosts,
+              stepMode: "durable_chunked",
+            });
+            await params.sleepImpl(Math.min(3500, 700 * consecutiveFailures), params.signal);
+            continue;
+          }
+          jsonErr.responseBodyText = rawStepBody;
+          jsonErr.status = stepRes.status;
+          throw jsonErr;
+        }
+
+        consecutiveFailures = 0;
+
+        if (Array.isArray(stepData.partialPosts)) {
+          lastPartialPosts = stepData.partialPosts;
+        } else if (stepData.status === "completed" && Array.isArray(stepData.result?.posts)) {
+          lastPartialPosts = stepData.result.posts;
+        }
+        if (stepData.progress) {
+          const progressed =
+            stepData.progress.completedCount > lastProgress.completedCount ||
+            stepData.progress.currentChunk > lastProgress.currentChunk ||
+            !stepData.inProgress;
+          if (progressed) {
+            lastProgressAt = Date.now();
+          }
+          lastProgress = stepData.progress;
+          params.onProgress?.(stepData.progress, {
+            reconnecting: false,
+            partialPosts: lastPartialPosts,
+            elapsedMs: typeof stepData.elapsedMs === "number" ? stepData.elapsedMs : undefined,
+            stepMode: "durable_chunked",
+          });
+        }
+
+        if (stepData.status === "completed") {
+          clearPersistedActiveJob(params.jobId, params.storage);
+          const resultPayload = stepData.result ?? stepData;
+          return {
+            data: resultPayload,
+            httpStatus: 200,
+            rawResponseBody: JSON.stringify(resultPayload),
+            mode: params.mode,
+            jobId: params.jobId,
+            deduplicated: params.deduplicated,
+            targetCategory: params.targetCategory || stepData.category || resultPayload?.category,
+            requestedCount: params.requestedCount || stepData.requestedCount || resultPayload?.requestedCount,
+          };
+        }
+
+        if (stepData.status === "failed") {
+          clearPersistedActiveJob(params.jobId, params.storage);
+          throw createApiError(
+            stepData.message || stepData.error || "Content generation failed.",
+            {
+              status: stepData.httpStatus || 500,
+              errorCode: stepData.errorCode || "INTERNAL_ERROR",
+              retryable: stepData.retryable ?? true,
+              failedDrafts: stepData.failedDrafts,
+              responseBodyText: rawStepBody,
+              requestId: stepData.requestId,
+              diagnostics: stepData.diagnostics,
+            }
+          );
+        }
+
+        if (stepData.status === "cancelled") {
+          clearPersistedActiveJob(params.jobId, params.storage);
+          throw createAbortError("Generation job was cancelled.");
+        }
+
+        if (stepData.inProgress) {
+          await params.sleepImpl(Math.min(2000, params.pollIntervalMs), params.signal);
+        }
+      } catch (stepErr: any) {
+        if (params.signal.aborted || stepErr?.name === "AbortError") {
+          throw stepErr;
+        }
+        if (
+          isTransientNetworkError(stepErr) &&
+          consecutiveFailures < params.maxConsecutivePollFailures
+        ) {
+          consecutiveFailures++;
+          params.onProgress?.(lastProgress, {
+            reconnecting: true,
+            attempt: consecutiveFailures,
+            partialPosts: lastPartialPosts,
+            stepMode: "durable_chunked",
+          });
+          const synced = await syncStatusAfterTransientError();
+          if (synced) return synced;
+          await params.sleepImpl(Math.min(5000, 800 * consecutiveFailures), params.signal);
+          continue;
+        }
+        throw stepErr;
       }
     }
   } finally {
@@ -766,6 +1125,7 @@ export async function runResilientBatchGeneration(
     }
   }
 
+  const stepMode = startData?.stepMode === "durable_chunked" ? "durable_chunked" : "background";
   const persistedJob: PersistedActiveGenerationJob = {
     jobId: startData.jobId,
     jobToken: startData.jobToken || "",
@@ -775,19 +1135,54 @@ export async function runResilientBatchGeneration(
     targetCategory: options.targetCategory || startData.category || "auto",
     requestedCount: options.requestedCount || startData.requestedCount || 4,
     startedAt: Date.now(),
+    stepMode,
   };
 
   savePersistedActiveJob(persistedJob, options.storage);
   options.onJobStarted?.(persistedJob);
 
   if (startData.progress && options.onProgress) {
-    options.onProgress(startData.progress, { reconnecting: false });
+    options.onProgress(startData.progress, {
+      reconnecting: false,
+      partialPosts: Array.isArray(startData.partialPosts) ? startData.partialPosts : undefined,
+      stepMode,
+    });
   }
 
   const pollIntervalMs =
     typeof startData.pollIntervalMs === "number" && startData.pollIntervalMs >= 250
       ? startData.pollIntervalMs
       : basePollIntervalMs;
+  const stepTimeoutMs = options.stepTimeoutMs ?? 95_000;
+  const maxStallMs = options.maxStallMs ?? 180_000;
+
+  if (stepMode === "durable_chunked") {
+    return driveDurableChunkedJob({
+      jobId: persistedJob.jobId,
+      jobToken: persistedJob.jobToken || null,
+      clientRequestId: options.clientRequestId,
+      targetCategory: persistedJob.targetCategory,
+      requestedCount: persistedJob.requestedCount,
+      deduplicated: Boolean(startData.deduplicated),
+      mode: "job",
+      jobsEndpoint,
+      pollIntervalMs,
+      perRequestTimeoutMs,
+      stepTimeoutMs,
+      maxStallMs,
+      maxConsecutivePollFailures,
+      signal: options.signal,
+      getAuthToken: options.getAuthToken,
+      initialAuthHeader: authHeader,
+      onProgress: options.onProgress,
+      fetchImpl,
+      sleepImpl,
+      storage: options.storage,
+      cancelOnAbort: true,
+      initialProgress: startData.progress,
+      initialPartialPosts: Array.isArray(startData.partialPosts) ? startData.partialPosts : [],
+    });
+  }
 
   return pollJobUntilSettled({
     jobId: persistedJob.jobId,
@@ -800,6 +1195,8 @@ export async function runResilientBatchGeneration(
     jobsEndpoint,
     pollIntervalMs,
     perRequestTimeoutMs,
+    stepTimeoutMs,
+    maxStallMs,
     maxConsecutivePollFailures,
     signal: options.signal,
     getAuthToken: options.getAuthToken,
@@ -825,6 +1222,8 @@ export async function resumePersistedGenerationJob(
   const jobsEndpoint = options.jobsEndpoint ?? "/api/generate-posts-jobs";
   const pollIntervalMs = options.pollIntervalMs ?? 1000;
   const perRequestTimeoutMs = options.perRequestTimeoutMs ?? 20000;
+  const stepTimeoutMs = options.stepTimeoutMs ?? 95_000;
+  const maxStallMs = options.maxStallMs ?? 180_000;
   const maxConsecutivePollFailures = options.maxConsecutivePollFailures ?? 12;
 
   const authHeader = await resolveAuthHeader(options.getAuthToken);
@@ -842,6 +1241,8 @@ export async function resumePersistedGenerationJob(
       jobsEndpoint,
       pollIntervalMs,
       perRequestTimeoutMs,
+      stepTimeoutMs,
+      maxStallMs,
       maxConsecutivePollFailures,
       signal: options.signal,
       getAuthToken: options.getAuthToken,
@@ -879,6 +1280,34 @@ export async function resumePersistedGenerationJob(
       return null;
     }
 
+    if (latestData.job.stepMode === "durable_chunked") {
+      return driveDurableChunkedJob({
+        jobId: latestData.job.jobId,
+        jobToken: null,
+        clientRequestId: `recover_srv_${Date.now()}`,
+        targetCategory: latestData.job.category,
+        requestedCount: latestData.job.requestedCount,
+        deduplicated: true,
+        mode: "recovered_job",
+        jobsEndpoint,
+        pollIntervalMs,
+        perRequestTimeoutMs,
+        stepTimeoutMs,
+        maxStallMs,
+        maxConsecutivePollFailures,
+        signal: options.signal,
+        getAuthToken: options.getAuthToken,
+        initialAuthHeader: authHeader,
+        onProgress: options.onProgress,
+        fetchImpl,
+        sleepImpl,
+        storage: options.storage,
+        cancelOnAbort: false,
+        initialProgress: latestData.job.progress,
+        initialPartialPosts: Array.isArray(latestData.job.partialPosts) ? latestData.job.partialPosts : [],
+      });
+    }
+
     return pollJobUntilSettled({
       jobId: latestData.job.jobId,
       jobToken: null,
@@ -890,6 +1319,8 @@ export async function resumePersistedGenerationJob(
       jobsEndpoint,
       pollIntervalMs,
       perRequestTimeoutMs,
+      stepTimeoutMs,
+      maxStallMs,
       maxConsecutivePollFailures,
       signal: options.signal,
       getAuthToken: options.getAuthToken,
