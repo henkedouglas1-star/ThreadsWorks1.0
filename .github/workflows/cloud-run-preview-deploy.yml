@@ -250,60 +250,82 @@ jobs:
               "Content-Type": "application/json",
           }
 
-          # 1. Inspect Firebase Auth Authorized Domains (read-only)
-          auth_domains_status = "UNKNOWN"
-          preview_domain_authorized = "unknown"
+          # 0. Authoritative IAM permission check on deployer SA for Firebase Auth
+          granted_fb_perms = set()
           try:
-              req = urllib.request.Request(
-                  f"https://identitytoolkit.googleapis.com/admin/v2/projects/{project}/config",
-                  headers=headers,
-                  method="GET",
+              iam_payload = json.dumps({
+                  "permissions": ["firebaseauth.users.get", "firebaseauth.configs.get"]
+              }).encode("utf-8")
+              iam_req = urllib.request.Request(
+                  f"https://cloudresourcemanager.googleapis.com/v1/projects/{project}:testIamPermissions",
+                  data=iam_payload,
+                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                  method="POST",
               )
-              with urllib.request.urlopen(req, timeout=15) as resp:
-                  cfg = json.loads(resp.read().decode("utf-8"))
-                  domains = cfg.get("authorizedDomains", [])
-                  auth_domains_status = f"READ_OK ({len(domains)} authorized domains)"
-                  preview_domain_authorized = "true" if preview_host in domains else "false"
-          except urllib.error.HTTPError as e:
-              auth_domains_status = f"PERMISSION_DENIED_OR_HTTP_{e.code}"
-          except Exception as e:
-              auth_domains_status = f"ERROR_{type(e).__name__}"
+              with urllib.request.urlopen(iam_req, timeout=15) as resp:
+                  iam_data = json.loads(resp.read().decode("utf-8"))
+                  granted_fb_perms = set(iam_data.get("permissions", []))
+          except Exception:
+              granted_fb_perms = set()
+
+          # 1. Inspect Firebase Auth Authorized Domains (read-only)
+          auth_domains_status = "PERMISSION_DENIED (missing firebaseauth.configs.get)"
+          preview_domain_authorized = "unknown"
+          if "firebaseauth.configs.get" in granted_fb_perms:
+              try:
+                  req = urllib.request.Request(
+                      f"https://identitytoolkit.googleapis.com/admin/v2/projects/{project}/config",
+                      headers=headers,
+                      method="GET",
+                  )
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      cfg = json.loads(resp.read().decode("utf-8"))
+                      domains = cfg.get("authorizedDomains", [])
+                      auth_domains_status = f"READ_OK ({len(domains)} authorized domains)"
+                      preview_domain_authorized = "true" if preview_host in domains else "false"
+              except urllib.error.HTTPError as e:
+                  auth_domains_status = f"PERMISSION_DENIED_OR_HTTP_{e.code}"
+              except Exception as e:
+                  auth_domains_status = f"ERROR_{type(e).__name__}"
 
           # 2. Check authorized Firebase Auth lookup for founder UID (never print UID)
           founder_uid_status = "ALREADY_CONFIGURED" if already_set else "SKIPPED"
           founder_uid_ready = "false"
           if not already_set and configure_uid:
-              payload = json.dumps({"email": ["henkedouglas1@gmail.com"]}).encode("utf-8")
-              req = urllib.request.Request(
-                  f"https://identitytoolkit.googleapis.com/v1/projects/{project}/accounts:lookup",
-                  data=payload,
-                  headers=headers,
-                  method="POST",
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=15) as resp:
-                      data = json.loads(resp.read().decode("utf-8"))
-                      users = data.get("users", [])
-                      if len(users) == 1:
-                          u = users[0]
-                          uid = str(u.get("localId") or "").strip()
-                          email = str(u.get("email") or "").strip().lower()
-                          verified = bool(u.get("emailVerified"))
-                          disabled = bool(u.get("disabled"))
-                          if uid and email == "henkedouglas1@gmail.com" and verified and not disabled:
-                              print(f"::add-mask::{uid}")
-                              with open("/tmp/founder_uid.txt", "w", encoding="utf-8") as uf:
-                                  uf.write(uid)
-                              founder_uid_status = "AUTHORIZED_AND_VERIFIED"
-                              founder_uid_ready = "true"
+              if "firebaseauth.users.get" not in granted_fb_perms:
+                  founder_uid_status = "PERMISSION_DENIED (missing firebaseauth.users.get on deployer SA)"
+              else:
+                  payload = json.dumps({"email": ["henkedouglas1@gmail.com"]}).encode("utf-8")
+                  req = urllib.request.Request(
+                      f"https://identitytoolkit.googleapis.com/v1/projects/{project}/accounts:lookup",
+                      data=payload,
+                      headers=headers,
+                      method="POST",
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                          users = data.get("users", [])
+                          if len(users) == 1:
+                              u = users[0]
+                              uid = str(u.get("localId") or "").strip()
+                              email = str(u.get("email") or "").strip().lower()
+                              verified = bool(u.get("emailVerified"))
+                              disabled = bool(u.get("disabled"))
+                              if uid and email == "henkedouglas1@gmail.com" and verified and not disabled:
+                                  print(f"::add-mask::{uid}")
+                                  with open("/tmp/founder_uid.txt", "w", encoding="utf-8") as uf:
+                                      uf.write(uid)
+                                  founder_uid_status = "AUTHORIZED_AND_VERIFIED"
+                                  founder_uid_ready = "true"
+                              else:
+                                  founder_uid_status = f"FOUND_BUT_NOT_ELIGIBLE (verified={verified}, disabled={disabled})"
                           else:
-                              founder_uid_status = f"FOUND_BUT_NOT_ELIGIBLE (verified={verified}, disabled={disabled})"
-                      else:
-                          founder_uid_status = f"LOOKUP_RETURNED_{len(users)}_USERS"
-              except urllib.error.HTTPError as e:
-                  founder_uid_status = f"UNAUTHORIZED_HTTP_{e.code}"
-              except Exception as e:
-                  founder_uid_status = f"LOOKUP_ERROR_{type(e).__name__}"
+                              founder_uid_status = f"LOOKUP_RETURNED_{len(users)}_USERS"
+                  except urllib.error.HTTPError as e:
+                      founder_uid_status = f"UNAUTHORIZED_HTTP_{e.code}"
+                  except Exception as e:
+                      founder_uid_status = f"LOOKUP_ERROR_{type(e).__name__}"
 
           with open(gh_out, "a", encoding="utf-8") as f:
               f.write(f"auth_domains_status={auth_domains_status}\n")
@@ -312,6 +334,7 @@ jobs:
               f.write(f"founder_uid_ready={founder_uid_ready}\n")
               f.write(f"expected_preview_host={preview_host}\n")
 
+          print(f"Firebase Auth IAM check granted={sorted(granted_fb_perms)}")
           print(f"Firebase Auth config check: {auth_domains_status} (preview host authorized={preview_domain_authorized})")
           print(f"Founder UID lookup status: {founder_uid_status}")
           PY
@@ -392,8 +415,11 @@ jobs:
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
           printf '%s' "$rev_json" > /tmp/preview_revision.json
 
-          PREVIEW_REV="$PREVIEW_REV" PROD_SA="${{ steps.baseline.outputs.prod_sa }}" python3 - <<'PY'
-          import json, os, sys
+          AR_TOKEN=$(gcloud auth print-access-token)
+          echo "::add-mask::$AR_TOKEN"
+
+          AR_TOKEN="$AR_TOKEN" PREVIEW_REV="$PREVIEW_REV" PROD_SA="${{ steps.baseline.outputs.prod_sa }}" python3 - <<'PY'
+          import json, os, sys, urllib.request
 
           with open("/tmp/preview_revision.json", "r", encoding="utf-8") as f:
               rev = json.load(f)
@@ -413,8 +439,38 @@ jobs:
           is_ready = bool(ready_cond and ready_cond[0].get("status") == "True")
           if not is_ready:
               sys.exit(f"Preview revision is not Ready: {ready_cond}")
+
+          digest_match_mode = "exact"
           if actual_image != expected_image:
-              sys.exit(f"Image mismatch on preview revision: got {actual_image}, expected {expected_image}")
+              expected_repo, expected_sha = expected_image.split("@", 1)
+              if "@" not in actual_image:
+                  sys.exit(f"Preview revision image is not digest-pinned: {actual_image}")
+              actual_repo, actual_sha = actual_image.split("@", 1)
+              if actual_repo != expected_repo:
+                  sys.exit(f"Repository mismatch on preview revision: got {actual_repo}, expected {expected_repo}")
+              host, repo_path = expected_repo.split("/", 1)
+              manifest_url = f"https://{host}/v2/{repo_path}/manifests/{expected_sha}"
+              req = urllib.request.Request(
+                  manifest_url,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['AR_TOKEN']}",
+                      "Accept": "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  idx = json.loads(resp.read().decode("utf-8"))
+              amd64_digests = [
+                  m.get("digest")
+                  for m in idx.get("manifests", [])
+                  if (m.get("platform") or {}).get("os") == "linux"
+                  and (m.get("platform") or {}).get("architecture") == "amd64"
+              ]
+              if actual_sha not in amd64_digests:
+                  sys.exit(
+                      f"Image mismatch on preview revision: got {actual_image}; expected {expected_image} "
+                      f"or linux/amd64 child manifest in {amd64_digests}"
+                  )
+              digest_match_mode = f"oci_index_linux_amd64_child ({actual_sha})"
           if timeout_s != 1800:
               sys.exit(f"Timeout mismatch on preview revision: got {timeout_s}, expected 1800")
           if sa != os.environ["PROD_SA"]:
@@ -447,8 +503,10 @@ jobs:
               out.write(f"founder_email_present={'SET' if founder_email_present else 'MISSING'}\n")
               out.write(f"productworks_vars_present={len(pw_present)}/{len(pw_vars)}\n")
               out.write(f"durable_dispatch_required={'SET' if durable_req_present else 'UNSET'}\n")
+              out.write(f"resolved_image={actual_image}\n")
+              out.write(f"digest_match_mode={digest_match_mode}\n")
 
-          print(f"Verified preview revision {os.environ['PREVIEW_REV']}: Ready=True, image matches digest, timeout=1800s, SA preserved, {len(env_names)} env vars preserved.")
+          print(f"Verified preview revision {os.environ['PREVIEW_REV']}: Ready=True, image verified ({digest_match_mode}), timeout=1800s, SA preserved, {len(env_names)} env vars preserved.")
           PY
         env:
           PROD_REVISION: ${{ steps.baseline.outputs.prod_revision }}
@@ -496,7 +554,8 @@ jobs:
           - **Preview URL:** ${{ steps.verify_config.outputs.preview_url }}
           - **Preview Revision:** \`${{ steps.verify_config.outputs.preview_revision }}\` (**0% production traffic**, tag: \`$PREVIEW_TAG\`)
           - **Production Rollback Target (Unchanged, 100% traffic):** \`${{ steps.baseline.outputs.prod_revision }}\`
-          - **Immutable Image Digest:** \`$IMAGE_DIGEST\`
+          - **Immutable Image Digest (OCI Index):** \`$IMAGE_DIGEST\`
+          - **Resolved Cloud Run Revision Image:** \`${{ steps.verify_config.outputs.resolved_image }}\` (\`${{ steps.verify_config.outputs.digest_match_mode }}\`)
           - **Source Commit:** \`$SOURCE_COMMIT\`
           - **Request Timeout:** \`1800s\` (previous production: \`${{ steps.baseline.outputs.prod_timeout }}s\`)
           - **Runtime Service Account (Preserved):** \`${{ steps.baseline.outputs.prod_sa }}\`
