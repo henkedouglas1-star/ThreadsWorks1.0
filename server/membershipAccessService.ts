@@ -1,4 +1,4 @@
-import { getAuth } from "firebase-admin/auth";
+import { hasOwnerEntitlement } from "./ownerEntitlement";
 import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { resolveMembershipAccess } from "../src/data/membershipCatalog";
 import { MEMBERSHIP_SUBSCRIPTIONS } from "./membershipWebhookService";
@@ -10,18 +10,12 @@ export async function readMembershipAccess(
   env: NodeJS.ProcessEnv = process.env
 ) {
   if (!userId || userId.includes("/") || userId === "anonymous") throw new Error("Authentication required.");
-  const founderEmail = env.CONTENTPAYS_FOUNDER_EMAIL?.trim().toLowerCase();
-  if (founderEmail) {
-    try {
-      const account = await getAuth().getUser(userId);
-      if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
-        const planIds = ["contentpaysbundle"];
-        return { planIds, appIds: resolveMembershipAccess(planIds) };
-      }
-    } catch { /* Identity lookup failure never grants founder access. */ }
+  if (await hasOwnerEntitlement(userId, env)) {
+    const planIds = ["contentpaysbundle"];
+    return { planIds, appIds: resolveMembershipAccess(planIds), isOwner: true };
   }
   const mode = env.MEMBERSHIP_STRIPE_MODE;
-  if (mode !== "live" && mode !== "test") return { planIds: [] as string[], appIds: [] as string[] };
+  if (mode !== "live" && mode !== "test") return { planIds: [] as string[], appIds: [] as string[], isOwner: false };
   // Query only the authenticated owner's server-written records.
   const query = db.collection(MEMBERSHIP_SUBSCRIPTIONS).where("userId", "==", userId);
   const snapshot = transaction ? await transaction.get(query) : await query.get();
@@ -32,5 +26,5 @@ export async function readMembershipAccess(
     data.livemode === (mode === "live") &&
     (data.planId === "contentpaysclub" || data.planId === "contentpaysbundle")
   ).map(data => data.planId as string))].sort();
-  return { planIds, appIds: resolveMembershipAccess(planIds) };
+  return { planIds, appIds: resolveMembershipAccess(planIds), isOwner: false };
 }

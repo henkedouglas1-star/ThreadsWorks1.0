@@ -12,6 +12,7 @@ import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ThreadsConnectionProvider } from "./context/ThreadsConnectionContext";
 import ContentEngineView from "./components/ContentEngineView";
 import { isEntitledAccount } from "./utils/contentLimit";
+import { fetchCommerceEntitlements } from "./services/commerceClient";
 import { clearThreadsLocalConnection, invalidateThreadsConnectionCache, checkThreadsConnection } from "./utils/threadsApi";
 import { useAuthSession } from "./hooks/useAuthSession";
 import {
@@ -746,17 +747,36 @@ function MainApp() {
       limit(1)
     );
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      if (!snapshot.empty) {
-        setSubscriptionStatus("active");
-      } else {
-        setSubscriptionStatus("free");
+    let cancelled = false;
+    let hasOwnerAccess = false;
+    let hasLegacySubscription = false;
+    const updateStatus = () => {
+      if (!cancelled) setSubscriptionStatus(hasOwnerAccess || hasLegacySubscription ? "active" : "free");
+    };
+
+    updateStatus();
+    const refreshEntitlements = async () => {
+      try {
+        const membership = await fetchCommerceEntitlements();
+        hasOwnerAccess = membership.userId === user.uid && membership.isOwner === true;
+        updateStatus();
+      } catch (error) {
+        if (!cancelled) console.warn("[SUBSCRIPTION_LISTENER] Failed to verify membership:", error);
       }
+    };
+    void refreshEntitlements();
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      hasLegacySubscription = !snapshot.empty;
+      updateStatus();
     }, (error) => {
       console.warn("[SUBSCRIPTION_LISTENER] Failed to listen to subscription updates:", error);
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [user]);
 
   // Hook to handle incoming Thread OAuth handshake, postMessage, or redirects on mount

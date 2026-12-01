@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import { getAuth } from "firebase-admin/auth";
+import { hasOwnerEntitlement } from "./ownerEntitlement";
 import type { Firestore } from "firebase-admin/firestore";
 import {
   FREE_PLAN_ALLOWANCES,
@@ -264,8 +265,7 @@ export function createBillingRouter(
   router.get("/founder-stats", async (_req: Request, res: Response) => {
     try {
       const caller = res.locals.billingCaller;
-      const founderEmail = (env.CONTENTPAYS_FOUNDER_EMAIL || "").trim().toLowerCase();
-      if (!founderEmail || !caller.email_verified || caller.email?.toLowerCase() !== founderEmail) {
+      if (!(await hasOwnerEntitlement(caller.uid, env))) {
         return res.status(403).json({ success: false, code: "FORBIDDEN", error: "Founder access required." });
       }
       const subSnapshot = await db.collection("stripe_subscriptions").where("active", "==", true).get();

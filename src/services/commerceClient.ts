@@ -85,6 +85,16 @@ export async function fetchPublicCommerceCatalog(options?: {
   };
 }
 
+export async function fetchCommerceEntitlements(): Promise<CommerceAccountSnapshot["entitlements"]> {
+  const headers = await getBearerHeaders();
+  const res = await fetch("/api/billing/entitlements", { headers, cache: "no-store" });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success || !data.entitlements) {
+    throw new CommerceClientError("NETWORK_ERROR", res.status, "Unable to verify membership.");
+  }
+  return data.entitlements;
+}
+
 export async function fetchCommerceSummary(options?: {
   includeComingSoon?: boolean;
 }): Promise<CommerceAccountSnapshot> {

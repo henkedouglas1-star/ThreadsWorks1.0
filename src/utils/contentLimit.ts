@@ -11,7 +11,6 @@ export const FREE_DAILY_SCHEDULE_LIMIT = 5;
  * Master list of accounts with permanent application-level Pro / Premium access entitlement.
  */
 export const ENTITLED_PRO_EMAILS = new Set([
-  "henkedouglas1@gmail.com",
   "henkedouglas1@email.com",
   "douglas.henke@threadsworks.internal",
   "preview-tester@threadsworks.internal",
@@ -20,7 +19,6 @@ export const ENTITLED_PRO_EMAILS = new Set([
 ]);
 
 export const ENTITLED_PRO_USERNAMES = new Set([
-  "henkedouglas1",
   "douglas.henke",
   "preview-tester",
   "socialcrystals",

@@ -101,6 +101,7 @@ export interface CommerceEntitlementsSummary {
   userId: string;
   activePlanIds: string[];
   accessibleAppIds: string[];
+  isOwner?: boolean;
   isBundleSubscriber: boolean;
   isClubSubscriber: boolean;
   isProSubscriber: boolean;
