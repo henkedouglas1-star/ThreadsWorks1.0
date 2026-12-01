@@ -67,7 +67,8 @@ jobs:
           import json, os, sys
           items = json.load(sys.stdin)
           names = [x.get("metadata", {}).get("name") for x in items]
-          print(f"- **{os.environ[\"REGION\"]} services:** {names}")
+          r = os.environ["REGION"]
+          print(f"- **{r} services:** {names}")
           ' | tee -a "$GITHUB_STEP_SUMMARY"
             else
               emit "- **$region services:** ACCESS_DENIED_OR_ERROR ($(printf '%s' "$list_json" | tr '\n' ' ' | cut -c1-200))"
@@ -132,6 +133,7 @@ jobs:
               printf '%s' "$dm_json" | REGION="$region" python3 -c '
           import json, os, sys
           items = json.load(sys.stdin)
+          r = os.environ["REGION"]
           summary = []
           for d in items:
               summary.append({
@@ -139,7 +141,7 @@ jobs:
                   "routeName": d.get("spec", {}).get("routeName"),
                   "conditions": [{k: c.get(k) for k in ("type", "status", "reason")} for c in d.get("status", {}).get("conditions", [])],
               })
-          print(f"- **{os.environ[\"REGION\"]} domain mappings:**", json.dumps(summary))
+          print(f"- **{r} domain mappings:**", json.dumps(summary))
           ' | tee -a "$GITHUB_STEP_SUMMARY"
             else
               emit "- **$region domain mappings:** UNAVAILABLE ($(printf '%s' "$dm_json" | tr '\n' ' ' | cut -c1-200))"
@@ -154,13 +156,14 @@ jobs:
               printf '%s' "$q_json" | REGION="$region" python3 -c '
           import json, os, sys
           items = json.load(sys.stdin)
+          r = os.environ["REGION"]
           out = [{
               "name": q.get("name"),
               "state": q.get("state"),
               "retryConfig": q.get("retryConfig"),
               "rateLimits": q.get("rateLimits"),
           } for q in items]
-          print(f"- **{os.environ[\"REGION\"]} Cloud Tasks queues:**", json.dumps(out))
+          print(f"- **{r} Cloud Tasks queues:**", json.dumps(out))
           ' | tee -a "$GITHUB_STEP_SUMMARY"
             else
               emit "- **$region Cloud Tasks queues:** UNAVAILABLE ($(printf '%s' "$q_json" | tr '\n' ' ' | cut -c1-200))"
@@ -173,6 +176,7 @@ jobs:
           import json, os, sys
           from urllib.parse import urlparse
           items = json.load(sys.stdin)
+          r = os.environ["REGION"]
           out = []
           for j in items:
               ht = j.get("httpTarget", {})
@@ -188,7 +192,7 @@ jobs:
                   "oidcServiceAccount": oidc.get("serviceAccountEmail"),
                   "oidcAudience": oidc.get("audience"),
               })
-          print(f"- **{os.environ[\"REGION\"]} Cloud Scheduler jobs:**", json.dumps(out))
+          print(f"- **{r} Cloud Scheduler jobs:**", json.dumps(out))
           ' | tee -a "$GITHUB_STEP_SUMMARY"
             else
               emit "- **$region Cloud Scheduler jobs:** UNAVAILABLE ($(printf '%s' "$s_json" | tr '\n' ' ' | cut -c1-200))"
@@ -222,7 +226,7 @@ jobs:
           try:
               data = json.load(sys.stdin)
               print("- **Deployer project testIamPermissions:**", json.dumps(data.get("permissions", data)))
-          except Exception as e:
+          except Exception:
               print("- **Deployer project testIamPermissions:** PARSE_ERROR")
           ' | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -236,11 +240,14 @@ jobs:
                 -d '{"permissions":["iam.serviceAccounts.actAs","iam.serviceAccounts.getIamPolicy"]}' 2>&1 || true)
               printf '%s' "$sa_perm" | RGN="$rgn" SVC="$svc" SA="$sa" python3 -c '
           import json, os, sys
+          svc = os.environ["SVC"]
+          rgn = os.environ["RGN"]
+          sa = os.environ["SA"]
           try:
               data = json.load(sys.stdin)
-              print(f"- **Deployer actAs check on {os.environ[\"SVC\"]} ({os.environ[\"RGN\"]}) runtime SA `{os.environ[\"SA\"]}`:**", json.dumps(data.get("permissions", data)))
+              print(f"- **Deployer actAs check on {svc} ({rgn}) runtime SA `{sa}`:**", json.dumps(data.get("permissions", data)))
           except Exception:
-              print(f"- **Deployer actAs check on {os.environ[\"SVC\"]} ({os.environ[\"RGN\"]}):** PARSE_ERROR")
+              print(f"- **Deployer actAs check on {svc} ({rgn}):** PARSE_ERROR")
           ' | tee -a "$GITHUB_STEP_SUMMARY"
             fi
           done
