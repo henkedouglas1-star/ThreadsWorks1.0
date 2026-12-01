@@ -31,6 +31,7 @@ function getHumanStageLabel(job: ProductJob): string {
   const total = Math.max(1, job.totalSections || job.sectionStates.length || 1);
   if (job.status === "ready_for_review") return "Your product is ready.";
   if (job.status === "queued") {
+    if (job.dispatchMode === "manual_recovery") return "Continuing from your saved progress.";
     if (job.dispatchErrorCode === "WORKER_CONFIG_ERROR") return "Worker configuration needs attention.";
     if (job.dispatchErrorCode) return "Waiting for the background worker to recover.";
     if (job.workerInstanceId) return "The worker has started preparing your product.";
@@ -149,12 +150,12 @@ export function CreateProgressStageView({
   }
 
   const isRunning = ["queued", "extracting", "planning", "generating", "validating"].includes(job.status);
-  const showActiveSpinner = isRunning && !pollPaused && !job.dispatchErrorCode;
+  const foreground = isRunning && job.dispatchMode === "manual_recovery";
+  const showActiveSpinner = isRunning && !pollPaused && (foreground || !job.dispatchErrorCode);
   const canRetry =
     job.status === "partially_completed" ||
     job.status === "failed" ||
-    Boolean(job.stale) ||
-    Boolean(job.recoverySuggested);
+    (!foreground && (Boolean(job.stale) || Boolean(job.recoverySuggested)));
   const canContinueToFinish =
     job.status === "ready_for_review" ||
     (job.status === "partially_completed" && job.completedSections > 0);
@@ -164,8 +165,9 @@ export function CreateProgressStageView({
     : getHumanStageLabel(job);
   const progressValue = Math.min(100, Math.max(isRunning ? 6 : 0, job.progressPercent || 0));
 
-  const durabilityNote =
-    job.dispatchMode === "inline_fallback"
+  const durabilityNote = foreground
+    ? "Keep this page open while ProductWorks finishes. If you leave, reopen the product to continue from the last saved section."
+    : job.dispatchMode === "inline_fallback"
       ? "Progress is saved after every section. If anything interrupts this run, you can safely resume from My Products without losing completed sections."
       : "Progress is saved after every section. You can safely leave or refresh this page and return to your progress anytime.";
 
@@ -178,7 +180,7 @@ export function CreateProgressStageView({
             ? "Your product is ready."
             : pollPaused && isRunning
             ? "Waiting to reconnect to your run."
-            : job.dispatchErrorCode
+            : job.dispatchErrorCode && !foreground
             ? "Your progress is saved."
             : "We’re creating your product."}
         </h2>
@@ -280,7 +282,7 @@ export function CreateProgressStageView({
         )}
 
         {/* Stale / Recovery Notice */}
-        {(job.stale || job.recoverySuggested) && isRunning && !job.dispatchErrorCode && (
+        {(job.stale || job.recoverySuggested) && isRunning && !foreground && !job.dispatchErrorCode && (
           <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-sm text-amber-950 dark:text-amber-100 space-y-1">
             <p className="font-semibold">
               Creation is waiting to continue. Click “Resume Generation Now” to pick up right where it left off without using another credit.
@@ -321,7 +323,7 @@ export function CreateProgressStageView({
         )}
 
         {/* Error Summary + Optional Technical Details Disclosure */}
-        {(job.errorMessage || job.dispatchErrorMessage) && (
+        {(job.errorMessage || (!foreground && job.dispatchErrorMessage)) && (
           <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/25 p-3.5 space-y-2">
             <p className="text-sm font-medium text-rose-900 dark:text-rose-200">
               {job.errorMessage || job.dispatchErrorMessage}

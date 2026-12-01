@@ -1,6 +1,6 @@
 import { GoogleAuth } from "google-auth-library";
 import { randomUUID, createHash } from "node:crypto";
-import type { Firestore } from "firebase-admin/firestore";
+import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { ThinkingLevel } from "@google/genai";
 import { callGenerateContentWithRetry, getAI } from "./geminiClient";
 import { readMembershipAccess } from "./membershipAccessService";
@@ -420,6 +420,7 @@ async function dispatchJobExecution(
   options: {
     aiProvider?: ProductWorksAiProvider;
     retryFailedOnly?: boolean;
+    allowForeground?: boolean;
     taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
     env?: NodeJS.ProcessEnv;
   } = {}
@@ -488,7 +489,7 @@ async function dispatchJobExecution(
     return { ...current, ...patch };
   });
 
-  if (durableRequired && !dispatched && nextJob.status === "queued" &&
+  if (!options.allowForeground && durableRequired && !dispatched && nextJob.status === "queued" &&
       !nextJob.workerInstanceId && nextJob.dispatchMode !== "cloud_tasks") {
     // Do not clear the allowance reservation: an authenticated sweep or a task
     // whose create response was lost can still claim this same job.
@@ -3092,7 +3093,7 @@ export async function claimProductGenerationJob(
   db: Firestore,
   jobId: string,
   workerInstanceId = PRODUCTWORKS_WORKER_INSTANCE_ID,
-  options?: { nowMs?: number; dispatchGeneration?: number }
+  options?: { nowMs?: number; dispatchGeneration?: number; foregroundOwnerId?: string }
 ): Promise<{ claimed: boolean; job?: ProductJob; reason?: string }> {
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
   const nowMs = options?.nowMs ?? Date.now();
@@ -3101,6 +3102,10 @@ export async function claimProductGenerationJob(
 
   const evaluateClaim = (data: ProductJob | undefined): { claimed: boolean; next?: ProductJob; reason?: string } => {
     if (!data) return { claimed: false, reason: "not_found" };
+    if (options?.foregroundOwnerId !== undefined) {
+      if (data.ownerId !== options.foregroundOwnerId) throw new ProductWorksAccessError();
+      if (data.dispatchMode !== "manual_recovery") return { claimed: false, reason: "background_delivery" };
+    }
     if (data.cancelRequested || data.status === "cancelled") {
       return { claimed: false, reason: "cancelled" };
     }
@@ -3150,6 +3155,7 @@ export async function claimProductGenerationJob(
       if (!decision.claimed || !decision.next) {
         return { claimed: false, job: existing, reason: decision.reason };
       }
+      if (options?.foregroundOwnerId !== undefined) await renewRecoveryReservation(db, tx, existing);
       tx.set(jobRef, sanitizeForFirestoreWrite(decision.next), { merge: true });
       return { claimed: true, job: decision.next };
     });
@@ -3164,6 +3170,35 @@ export async function claimProductGenerationJob(
   }
   await jobRef.set(sanitizeForFirestoreWrite(decision.next), { merge: true });
   return { claimed: true, job: decision.next };
+}
+
+async function renewRecoveryReservation(
+  db: Firestore,
+  tx: Transaction,
+  job: ProductJob,
+  env?: NodeJS.ProcessEnv
+) {
+  const { id: jobId, ownerId } = job;
+  if (job.entitlementCharged) return;
+  const usageRef = db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(ownerId);
+  const usage = (await tx.get(usageRef)).data() || {};
+  if (usage.chargedJobIds?.includes(jobId)) return;
+
+  const now = Date.now();
+  const pending = usage.activeReservation;
+  if (pending?.jobId !== jobId && pending?.expiresAt > now) {
+    throw new ProductWorksConflictError("Another ProductWorks generation is active. Wait for it to finish before retrying.");
+  }
+  if (!(pending?.jobId === jobId && pending.expiresAt > now) &&
+      monthlyProductUsage(usage, new Date(now)) >= FREE_GENERATION_LIMIT) {
+    const entitlement = await getUserEntitlements(db, ownerId, { env });
+    if (!entitlement.isBundleSubscriber && !entitlement.accessibleAppIds.includes("productworks")) {
+      throw new ProductWorksEntitlementError("Your free ProductWorks generation for this month has been used.");
+    }
+  }
+  tx.set(usageRef, {
+    activeReservation: { jobId, expiresAt: now + PRODUCTWORKS_STALE_JOB_MS }
+  }, { merge: true });
 }
 
 /**
@@ -3272,6 +3307,7 @@ export async function startProductGenerationJob(
     projectId?: string;
     aiProvider?: ProductWorksAiProvider;
     runInline?: boolean; // Useful for deterministic tests
+    allowForeground?: boolean;
     taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
     env?: NodeJS.ProcessEnv;
   }
@@ -3308,7 +3344,7 @@ export async function startProductGenerationJob(
       if (projSnap.exists && prodSnap.exists) {
         const job = existingJob.status === "queued" && !existingJob.workerInstanceId && !params.runInline
           ? await retryProductGenerationJob(db, params.ownerId, existingJob.id, {
-              aiProvider: params.aiProvider, taskDispatcher: params.taskDispatcher, env: params.env
+              aiProvider: params.aiProvider, taskDispatcher: params.taskDispatcher, env: params.env, allowForeground: params.allowForeground
             })
           : existingJob;
         return {
@@ -3578,6 +3614,7 @@ export async function startProductGenerationJob(
 
   const dispatched = await dispatchJobExecution(db, job, {
     aiProvider: params.aiProvider || defaultAiProvider,
+    allowForeground: params.allowForeground,
     taskDispatcher: params.taskDispatcher,
     env: params.env
   });
@@ -3593,6 +3630,7 @@ export async function executeProductGenerationJob(
     retryFailedOnly?: boolean;
     workerInstanceId?: string;
     leaseToken?: string;
+    foregroundOwnerId?: string;
     alreadyClaimed?: boolean;
   }
 ): Promise<ProductJob> {
@@ -3602,7 +3640,7 @@ export async function executeProductGenerationJob(
 
   let job: ProductJob;
   if (!options?.alreadyClaimed) {
-    const claim = await claimProductGenerationJob(db, jobId, workerId);
+    const claim = await claimProductGenerationJob(db, jobId, workerId, { foregroundOwnerId: options?.foregroundOwnerId });
     if (!claim.claimed) {
       if (claim.reason === "not_found") {
         throw new ProductWorksNotFoundError("Generation job not found.");
@@ -3641,6 +3679,7 @@ export async function executeProductGenerationJob(
       const latest = (await tx.get(jobRef)).data() as ProductJob | undefined;
       if (!ownsLease(latest)) return;
       const nowMs = Date.now();
+      if (options?.foregroundOwnerId !== undefined) await renewRecoveryReservation(db, tx, latest);
       tx.set(jobRef, {
         lastHeartbeatAt: new Date(nowMs).toISOString(),
         leaseExpiresAt: nowMs + PRODUCTWORKS_LEASE_MS
@@ -3670,7 +3709,7 @@ export async function executeProductGenerationJob(
 
     const updateJob = async (
       patch: Partial<ProductJob>,
-      isTerminal = false,
+      releaseLease = false,
       checkpoint?: { product?: Partial<ProductDocument>; project?: Partial<ProductProject> }
     ): Promise<boolean> => {
       const result = await db.runTransaction(async (tx) => {
@@ -3681,10 +3720,10 @@ export async function executeProductGenerationJob(
         const changes: Partial<ProductJob> = {
           ...patch,
           costTelemetry,
-          workerInstanceId: isTerminal ? null : workerId,
-          leaseToken: isTerminal ? null : activeLeaseToken,
+          workerInstanceId: releaseLease ? null : workerId,
+          leaseToken: releaseLease ? null : activeLeaseToken,
           lastHeartbeatAt: nowIso,
-          leaseExpiresAt: isTerminal ? 0 : nowMs + PRODUCTWORKS_LEASE_MS,
+          leaseExpiresAt: releaseLease ? 0 : nowMs + PRODUCTWORKS_LEASE_MS,
           stageUpdatedAt: patch.status || patch.currentStageLabel ? nowIso : latest.stageUpdatedAt || nowIso,
           updatedAt: nowIso
         };
@@ -3698,6 +3737,7 @@ export async function executeProductGenerationJob(
       return true;
     };
 
+    const singleStep = options?.foregroundOwnerId !== undefined;
     const abortIfCancelledOrLeaseLost = async (): Promise<{ stop: boolean; job: ProductJob }> => {
       const check = await checkLeaseAndCancellation();
       return { stop: check.leaseLost, job: check.latest || job };
@@ -3767,9 +3807,10 @@ export async function executeProductGenerationJob(
           knowledgeUnits: units,
           updatedAt: new Date().toISOString()
         };
-        if (!(await updateJob({ progressPercent: 22 }, false, { product }))) {
+        if (!(await updateJob({ progressPercent: 22 }, singleStep, { product }))) {
           return (await jobRef.get()).data() as ProductJob;
         }
+        if (singleStep) return job;
       }
 
       // STAGE 2: Build Product Blueprint (automatically skipped if checkpoint already exists)
@@ -3834,16 +3875,19 @@ export async function executeProductGenerationJob(
           totalSections: blueprint.sections.length,
           sectionStates,
           progressPercent: 34
-        }, false, {
+        }, singleStep, {
           product,
           project: { title: blueprint.title, updatedAt: product.updatedAt }
         }))) return (await jobRef.get()).data() as ProductJob;
+        if (singleStep) return job;
       }
 
       // STAGE 3: Generate Sections Sequentially With Deduplicated Checkpoints & Bounded Retries
       const totalSections = product.blueprint.sections.length;
       const sectionStates: ProductJobSectionState[] = product.blueprint.sections.map((bp) => {
         const existing = product.sections.find((s) => s.id === bp.id);
+        const previous = job.sectionStates.find(state => state.sectionId === bp.id);
+        if (existing?.status === "failed" && previous?.status === "failed") return previous;
         return {
           sectionId: bp.id,
           title: bp.title,
@@ -3869,6 +3913,8 @@ export async function executeProductGenerationJob(
           };
           continue;
         }
+
+        if (sectionStates[i].status === "failed") continue;
 
         const sectionStartMs = Date.now();
         sectionStates[i] = {
@@ -3994,10 +4040,11 @@ export async function executeProductGenerationJob(
           failedSections: failedCount,
           sectionStates: [...sectionStates],
           progressPercent: computeMilestoneProgress(product)
-        }, false, { product });
+        }, singleStep, { product });
         if (!checkpointOk) {
           return (await jobRef.get()).data() as ProductJob;
         }
+        if (singleStep) return job;
       }
 
       const preValGuard = await abortIfCancelledOrLeaseLost();
@@ -4244,6 +4291,7 @@ export async function retryProductGenerationJob(
   options?: {
     aiProvider?: ProductWorksAiProvider;
     runInline?: boolean;
+    allowForeground?: boolean;
     taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
     env?: NodeJS.ProcessEnv;
     productId?: string;
@@ -4285,28 +4333,7 @@ export async function retryProductGenerationJob(
 
     // A previously charged job can finish without a new allowance. For an
     // uncharged job, refresh its original reservation under the current plan.
-    if (!job.entitlementCharged) {
-      const usageRef = db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(ownerId);
-      const usage = (await tx.get(usageRef)).data() || {};
-      if (!Array.isArray(usage.chargedJobIds) || !usage.chargedJobIds.includes(jobId)) {
-        const now = Date.now();
-        const pending = usage.activeReservation;
-        if (pending?.jobId !== jobId || pending.expiresAt <= now) {
-          if (pending && pending.jobId !== jobId && pending.expiresAt > now) {
-            throw new ProductWorksConflictError("Another ProductWorks generation is active. Wait for it to finish before retrying.");
-          }
-          if (monthlyProductUsage(usage, new Date(now)) >= FREE_GENERATION_LIMIT) {
-            const entitlement = await getUserEntitlements(db, ownerId, { env: options?.env });
-            if (!entitlement.isBundleSubscriber && !entitlement.accessibleAppIds.includes("productworks")) {
-              throw new ProductWorksEntitlementError("Your free ProductWorks generation for this month has been used.");
-            }
-          }
-          tx.set(usageRef, {
-            activeReservation: { jobId, expiresAt: now + PRODUCTWORKS_STALE_JOB_MS }
-          }, { merge: true });
-        }
-      }
-    }
+    await renewRecoveryReservation(db, tx, job, options?.env);
 
     // Reuse the delivery generation while Cloud Tasks has yet to acknowledge it.
     if (queued && !job.dispatchedAt && job.dispatchErrorCode !== "WORKER_DELIVERY_EXPIRED") {
@@ -4385,6 +4412,7 @@ export async function retryProductGenerationJob(
   const dispatched = await dispatchJobExecution(db, resetJob, {
     aiProvider: options?.aiProvider || defaultAiProvider,
     retryFailedOnly: true,
+    allowForeground: options?.allowForeground,
     taskDispatcher: options?.taskDispatcher,
     env: options?.env
   });
@@ -4403,6 +4431,7 @@ export async function retryProductById(
   options?: {
     aiProvider?: ProductWorksAiProvider;
     runInline?: boolean;
+    allowForeground?: boolean;
     taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
   }
 ): Promise<{
