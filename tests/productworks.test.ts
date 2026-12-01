@@ -17,6 +17,7 @@ import {
 import {
   classifyProductWorksError,
   dispatchProductWorksTask,
+  resolveProductWorksDispatchConfig,
   cancelProductGenerationJob,
   claimProductGenerationJob,
   createProductExport,
@@ -1252,6 +1253,31 @@ test("Cloud Tasks dispatch uses stable attempt name and explicit OIDC audience",
   }), true);
   assert.equal(await dispatchProductWorksTask(job, env, async () => { throw { response: { status: 409 } }; }), true);
   await assert.rejects(dispatchProductWorksTask(job, env, async () => { throw new Error("dispatch failed"); }));
+});
+
+test("Cloud Tasks resolves the same worker audience for preflight and delivery", async () => {
+  const base = {
+    PRODUCTWORKS_TASKS_PROJECT: "test-project",
+    PRODUCTWORKS_TASKS_REGION: "us-west1",
+    PRODUCTWORKS_TASKS_QUEUE: "jobs",
+    PRODUCTWORKS_WORKER_BASE_URL: "https://worker.example.com/",
+    PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL: "worker@test-project.iam.gserviceaccount.com"
+  };
+  for (const [setting, expected] of [
+    [undefined, "https://worker.example.com"],
+    [" ", "https://worker.example.com"],
+    [" , custom-audience, second", "custom-audience"]
+  ] as const) {
+    const env = { ...base, PRODUCTWORKS_WORKER_OIDC_AUDIENCE: setting };
+    assert.equal(resolveProductWorksDispatchConfig(env).configured, true);
+    let audience: string | undefined;
+    await dispatchProductWorksTask({ id: "pwjob_test", attempts: 1 }, env, async (_, body: any) => {
+      audience = body.task.httpRequest.oidcToken.audience;
+    });
+    assert.equal(audience, expected);
+  }
+  assert.equal(resolveProductWorksDispatchConfig({ ...base, PRODUCTWORKS_WORKER_BASE_URL: "http://worker.example.com" }).configured, false);
+  assert.equal(resolveProductWorksDispatchConfig({ ...base, PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL: "" }).configured, false);
 });
 
 test("ProductWorks webhook requires paid checkout intent and isolates cancellation", async () => {
