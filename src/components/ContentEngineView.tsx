@@ -1842,7 +1842,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       }
       controller = new AbortController();
       abortControllerRef.current = controller;
-      const timeoutMs = count >= 32 ? 360000 : (count >= 16 ? 270000 : 200000);
+      const timeoutMs =
+        count >= 32 ? 360000 : count >= 16 ? 290000 : count >= 7 ? 260000 : count >= 4 ? 195000 : 135000;
       timeoutId = setTimeout(() => {
         isTimeoutTriggered = true;
         try {
@@ -1951,6 +1952,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     let responseHttpStatus = 0;
     let stage: "network_request" | "response_parse" | "validation" | "state_update" = "network_request";
     let rawResponseBody = "";
+    let wasDeduplicatedResult = false;
     const idempotencyKey = createIdempotencyKey();
 
     try {
@@ -1975,6 +1977,10 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           onProgress: (progress, meta) => {
             if (meta?.reconnecting) {
               setGenerationStatusLabel("Reconnecting...");
+            } else if (progress.stage === "recovering" && progress.requestedCount > 1) {
+              setGenerationStatusLabel(
+                `Recovering (${progress.completedCount}/${progress.requestedCount})...`
+              );
             } else if (progress.completedCount > 0 && progress.requestedCount > 1) {
               setGenerationStatusLabel(
                 `Generating (${progress.completedCount}/${progress.requestedCount})...`
@@ -1989,6 +1995,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         });
         responseHttpStatus = result.httpStatus;
         rawResponseBody = result.rawResponseBody;
+        wasDeduplicatedResult = Boolean(result.deduplicated);
         data = result.data;
         stage = "response_parse";
         console.log(
@@ -2163,7 +2170,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
 
       // Secondary non-critical operation: Daily limit tracking (safely isolated)
       try {
-        if (!isPro) {
+        if (!isPro && !wasDeduplicatedResult) {
           recordPostCreation(effectiveUserId);
           const check = canCreatePost(effectiveUserId, profile, subscriptionStatus);
           setDailyLimitReached(!check.allowed);

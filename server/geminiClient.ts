@@ -53,6 +53,7 @@ export interface GeminiCallParams {
   optimizationComplexity?: TaskComplexity;
   strictContentGeneration?: boolean;
   timeoutMs?: number;
+  deadlineAtMs?: number;
   contents?: any;
   config?: any;
   [key: string]: any;
@@ -67,7 +68,7 @@ export async function callGenerateContentWithRetry(
   params: GeminiCallParams, 
   maxRetries = 1
 ): Promise<any> {
-  const { strictContentGeneration = false, timeoutMs, ...providerParams } = params;
+  const { strictContentGeneration = false, timeoutMs, deadlineAtMs, ...providerParams } = params;
   params = providerParams;
   const taskId = params.optimizationTaskId || "DEFAULT";
   const complexity = params.optimizationComplexity || "LEVEL_2_STANDARD";
@@ -184,9 +185,43 @@ export async function callGenerateContentWithRetry(
             const { thinkingConfig: _dropThinking, ...restCfg } = effectiveConfig;
             effectiveConfig = restCfg;
           }
+
+          let effectiveTimeoutMs: number | undefined =
+            typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : undefined;
+          if (typeof deadlineAtMs === "number" && deadlineAtMs > 0) {
+            const remainingMs = deadlineAtMs - Date.now();
+            if (remainingMs <= 1000) {
+              const deadlineErr = new Error(
+                `Gemini request for ${taskId} on ${currentModel} skipped: batch deadline exceeded (${Math.max(0, remainingMs)}ms remaining).`
+              );
+              (deadlineErr as any).code = "DEADLINE_EXCEEDED";
+              (deadlineErr as any).status = 504;
+              throw deadlineErr;
+            }
+            effectiveTimeoutMs =
+              effectiveTimeoutMs !== undefined
+                ? Math.max(1000, Math.min(effectiveTimeoutMs, remainingMs))
+                : remainingMs;
+            effectiveConfig = {
+              ...effectiveConfig,
+              httpOptions: {
+                ...(effectiveConfig.httpOptions || {}),
+                timeout: effectiveTimeoutMs
+              }
+            };
+          } else if (effectiveTimeoutMs !== undefined && effectiveConfig.httpOptions?.timeout) {
+            effectiveConfig = {
+              ...effectiveConfig,
+              httpOptions: {
+                ...effectiveConfig.httpOptions,
+                timeout: Math.min(Number(effectiveConfig.httpOptions.timeout) || effectiveTimeoutMs, effectiveTimeoutMs)
+              }
+            };
+          }
+
           const currentParams = { ...params, model: currentModel, config: effectiveConfig };
           let response: any;
-          if (typeof timeoutMs === "number" && timeoutMs > 0) {
+          if (typeof effectiveTimeoutMs === "number" && effectiveTimeoutMs > 0) {
             let timer: ReturnType<typeof setTimeout> | null = null;
             try {
               response = await Promise.race([
@@ -194,11 +229,12 @@ export async function callGenerateContentWithRetry(
                 new Promise<never>((_, reject) => {
                   timer = setTimeout(() => {
                     const timeoutErr = new Error(
-                      `Gemini request for ${taskId} on ${currentModel} timed out after ${Math.round(timeoutMs / 1000)}s.`
+                      `Gemini request for ${taskId} on ${currentModel} timed out after ${Math.round(effectiveTimeoutMs! / 1000)}s.`
                     );
                     (timeoutErr as any).code = "ETIMEDOUT";
+                    (timeoutErr as any).status = 504;
                     reject(timeoutErr);
-                  }, timeoutMs);
+                  }, effectiveTimeoutMs);
                 })
               ]);
             } finally {

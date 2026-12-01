@@ -74,3 +74,23 @@ Permanent chronological log maintained across all AI and human development sessi
   - GitHub Actions `push` CI on `main` (run `46714573603`): **PASS (59s)**
 - **Total Backlog Updated:** **332 tasks** (`docs/MASTER_BACKLOG.md`, `docs/KNOWN_ISSUES.md`, `docs/CURRENT_STATE.md`, `docs/COMPLETED_TASKS.md`, `docs/APPLICATION_READINESS.md`, `docs/SECURITY.md`, `docs/NEXT_SESSION.md`).
 - **Deployment Status:** No production deployment performed (per assignment rule). Next step: fix Tasks #331 & #332 or run `Cloud Run release inspection` / `Cloud Run release image` when ready.
+
+---
+
+## Session 3 — 2026-12-01 (Google Antigravity — Critical ThreadsWorks Repairs: Tasks #331 & #332)
+
+### Summary
+- **Baseline:** `main` @ `91d326b` | **Branch:** `fix/tasks-331-332-scheduling-and-7post-generation`
+- **Task #331 (`KI-012`) — Four-Part Thread Scheduling Repair:**
+  - *Root Causes:* (1) Ephemeral client-generated post IDs (`attention-*`, `trust-*`, `sales-*`, `manual-*`, `best_post_*`, `post_v3_*`) were not recognized by `isLocalOnlyId()`, causing `ScheduleModal` and `AddAllToCalendarModal` to send unsaved client IDs as `single.id`, which `server/bulkScheduleRouter.ts` rejected as missing Firestore docs (`409: "A draft changed or is unavailable. Refresh and preview again."`). (2) Previously unscheduled drafts returned to `Draft`/`Ready`/`Planned` by `cancelScheduledPostTransaction` retained `isCanceled: true`, causing single-mode rescheduling to fail with the same 409 conflict. (3) Single-mode retries lacked transactional idempotency keys (`clientRequestId`).
+  - *Fixes:* Expanded `isLocalOnlyId()` in `src/lib/canonicalContent.ts`, added `isSingleScheduleEligible()` + Firestore timestamp object normalization + bounded transactional `singleRequests` idempotency receipts in `server/bulkScheduleRouter.ts`, and wired per-session `clientRequestId` + stable success-state handling in `src/components/ScheduleModal.tsx` and `src/components/AddAllToCalendarModal.tsx`.
+- **Task #332 (`KI-013`) — Seven-Post Generation HTTP 504 / `DEADLINE_EXCEEDED` Repair:**
+  - *Root Causes:* (1) 7-post batches used heavy 3-post chunks (`[3,3,1]`) with `writerConcurrency = 3` and a tight 45s Gemini `httpOptions.timeout`, causing multi-part 3-post JSON calls (with `ThinkingLevel.LOW`) to exceed Gemini's deadline (`504 DEADLINE_EXCEEDED`). (2) `callGenerateContentWithRetry` did not dynamically re-clamp `httpOptions.timeout` per failover attempt against the remaining batch deadline. (3) No automatic single-slot split recovery existed when a multi-post chunk timed out, and chunk-0 timeout discarded already-completed prefetched chunks and accepted sibling drafts on repair timeout. (4) `classifyProviderOrNetworkError` missed gRPC `DEADLINE_EXCEEDED` strings without numeric 504, expired jobs in `ContentGenerationJobStore.pruneExpired` did not release unreleased quota handles, and failure responses lacked structured stage/timeoutSource diagnostics.
+  - *Fixes:* Added `computeBatchExecutionProfile()` (caps 4 & 7-post chunks at <= 2 posts/call `[2,2,2,1]` with concurrency 2 and realistic deadlines: 1→90s, 4→150s, 7→210s), added `deadlineAtMs` per-attempt timeout clamping in `server/geminiClient.ts`, added `executeChunkWithSplitRecovery()` + sibling preservation in `server/contentBatchContract.ts` + prefetched chunk preservation in `server.ts`, wired `onJobExpired` reservation release in `server/contentGenerationJobs.ts`, aligned client timeouts & dedup local usage guards in `src/components/ContentEngineView.tsx`, and surfaced actionable structured `diagnostics` end-to-end (`server.ts` → `contentGenerationClient.ts` → `errorClassifier.ts`).
+- **Validation Performed (Level 2):**
+  - `npm run lint` (`tsc --noEmit`): **PASS** (0 errors)
+  - `npm run test:auth`: **23 / 23 PASS**
+  - `npm run test:voice`: **13 / 13 PASS**
+  - `THREADSWORKS_TEST_OFFLINE=1 npm test`: **416 / 416 PASS** (8 new tests in `tests/tasks331And332Regression.test.ts`)
+  - `npm run build` + `node --check dist/server.cjs`: **PASS** (2,440 modules, 16 prerendered pages, `dist/server.cjs` 2.6 MB verified)
+- **Deployment Status:** No production deployment performed. Live Level 4/5 verification on Preview (`us-west2`) and Production (`us-west1`) required after image rollout.

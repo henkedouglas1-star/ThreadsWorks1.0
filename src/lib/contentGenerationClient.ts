@@ -184,6 +184,8 @@ function createApiError(
     retryable?: boolean;
     failedDrafts?: unknown;
     responseBodyText?: string;
+    requestId?: string;
+    diagnostics?: Record<string, unknown>;
   }
 ): Error {
   const err = new Error(message);
@@ -192,6 +194,8 @@ function createApiError(
   (err as any).retryable = meta.retryable;
   (err as any).failedDrafts = meta.failedDrafts;
   (err as any).responseBodyText = meta.responseBodyText;
+  if (meta.requestId) (err as any).requestId = meta.requestId;
+  if (meta.diagnostics) (err as any).diagnostics = meta.diagnostics;
   return err;
 }
 
@@ -451,6 +455,8 @@ async function pollJobUntilSettled(params: {
               retryable: parsed.retryable ?? true,
               failedDrafts: parsed.failedDrafts,
               responseBodyText: errorText,
+              requestId: parsed.requestId,
+              diagnostics: parsed.diagnostics,
             }
           );
         }
@@ -509,6 +515,8 @@ async function pollJobUntilSettled(params: {
               retryable: pollData.retryable ?? true,
               failedDrafts: pollData.failedDrafts,
               responseBodyText: rawPollBody,
+              requestId: pollData.requestId,
+              diagnostics: pollData.diagnostics,
             }
           );
         }
@@ -579,6 +587,8 @@ async function runSyncFallback(
             retryable: parsed.retryable,
             failedDrafts: parsed.failedDrafts,
             responseBodyText: errorText,
+            requestId: parsed.requestId,
+            diagnostics: parsed.diagnostics,
           }
         );
       }
@@ -694,6 +704,8 @@ export async function runResilientBatchGeneration(
             retryable: parsed.retryable,
             failedDrafts: parsed.failedDrafts,
             responseBodyText: errorText,
+            requestId: parsed.requestId,
+            diagnostics: parsed.diagnostics,
           }
         );
       }

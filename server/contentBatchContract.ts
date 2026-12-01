@@ -45,6 +45,21 @@ function defaultHttpStatusForCode(code: GenerationErrorCode): number {
   }
 }
 
+export interface GenerationFailureDiagnostics {
+  stage?: string;
+  timeoutSource?: string;
+  requestedCount?: number;
+  acceptedCount?: number;
+  completedChunks?: number;
+  totalChunks?: number;
+  chunkSize?: number;
+  elapsedMs?: number;
+  requestId?: string;
+  jobId?: string;
+  modelCallCount?: number;
+  failedSlotNumbers?: number[];
+}
+
 export class GenerationPipelineError extends Error {
   public readonly code: GenerationErrorCode;
   public readonly httpStatus: number;
@@ -52,6 +67,7 @@ export class GenerationPipelineError extends Error {
   public readonly failedDrafts?: FailedDraftInfo[];
   public readonly validDraftCount?: number;
   public readonly requestedCount?: number;
+  public readonly diagnostics?: GenerationFailureDiagnostics;
 
   constructor(
     code: GenerationErrorCode,
@@ -62,6 +78,7 @@ export class GenerationPipelineError extends Error {
       failedDrafts?: FailedDraftInfo[];
       validDraftCount?: number;
       requestedCount?: number;
+      diagnostics?: GenerationFailureDiagnostics;
       cause?: unknown;
     }
   ) {
@@ -73,6 +90,7 @@ export class GenerationPipelineError extends Error {
     this.failedDrafts = options?.failedDrafts;
     this.validDraftCount = options?.validDraftCount;
     this.requestedCount = options?.requestedCount;
+    this.diagnostics = options?.diagnostics;
     if (options?.cause !== undefined) {
       (this as any).cause = options.cause;
     }
@@ -91,11 +109,17 @@ export function classifyProviderOrNetworkError(err: unknown): GenerationPipeline
   const rawMessage = err instanceof Error ? err.message : String(err);
   const lower = rawMessage.toLowerCase();
   const status = Number((err as any)?.status || (err as any)?.code || 0);
+  const errCodeStr = String((err as any)?.code || (err as any)?.status || '').toLowerCase();
 
-  // Network / timeout / abort failures
+  // Network / timeout / abort failures (including gRPC/Gemini DEADLINE_EXCEEDED)
   if (
     status === 504 ||
     status === 408 ||
+    errCodeStr === 'deadline_exceeded' ||
+    errCodeStr === 'etimedout' ||
+    lower.includes('deadline_exceeded') ||
+    lower.includes('deadline exceeded') ||
+    lower.includes('deadline expired') ||
     lower.includes('did not complete in time') ||
     lower.includes('timed out') ||
     lower.includes('timeout') ||
@@ -108,7 +132,13 @@ export function classifyProviderOrNetworkError(err: unknown): GenerationPipeline
     lower.includes('network error') ||
     (err instanceof Error && err.name === 'AbortError')
   ) {
-    const isTimeout = status === 504 || status === 408 || lower.includes('time');
+    const isTimeout =
+      status === 504 ||
+      status === 408 ||
+      errCodeStr === 'deadline_exceeded' ||
+      errCodeStr === 'etimedout' ||
+      lower.includes('time') ||
+      lower.includes('deadline');
     return new GenerationPipelineError('NETWORK_ERROR', rawMessage, {
       httpStatus: isTimeout ? 504 : 502,
       retryable: true,
@@ -1098,7 +1128,14 @@ export async function writeValidatedChunk(
           }
         } catch (err) {
           const infraErr = classifyProviderOrNetworkError(err);
-          if (infraErr) throw infraErr;
+          if (infraErr) {
+            if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+              latestDefects = [infraErr.message || 'Upstream timeout during draft repair.'];
+              latestErrorCode = infraErr.code;
+              break;
+            }
+            throw infraErr;
+          }
           if (err instanceof GenerationPipelineError) {
             latestDefects = [err.message];
             latestErrorCode = err.code;
@@ -1150,7 +1187,14 @@ export async function writeValidatedChunk(
         }
       } catch (err) {
         const infraErr = classifyProviderOrNetworkError(err);
-        if (infraErr) throw infraErr;
+        if (infraErr) {
+          if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+            latestDefects = [infraErr.message || 'Upstream timeout during draft replacement.'];
+            latestErrorCode = infraErr.code;
+            break;
+          }
+          throw infraErr;
+        }
         if (err instanceof GenerationPipelineError) {
           latestDefects = [err.message];
           latestErrorCode = err.code;
@@ -1192,6 +1236,143 @@ export async function writeValidatedChunk(
   }
 
   return { acceptedDrafts, failedSlots, stats };
+}
+
+export interface SplitRecoveryChunkOptions extends Omit<ValidatedChunkOptions, 'generateChunk'> {
+  generateChunk: (schemaRetryFeedback?: string) => Promise<unknown>;
+  generateSingleSlot: (
+    slotNumber: number,
+    acceptedDrafts: any[],
+    schemaRetryFeedback?: string
+  ) => Promise<unknown>;
+  canAttemptSplitRecovery: () => boolean;
+  onSplitRecovery?: (slotNumbers: number[], cause: GenerationPipelineError) => void;
+  onSlotRecovered?: (slotNumber: number, draft: any) => void;
+  runChunk?: (options: ValidatedChunkOptions) => Promise<ValidatedChunkResult>;
+}
+
+export interface SplitRecoveryChunkResult extends ValidatedChunkResult {
+  splitRecovered: boolean;
+}
+
+/**
+ * Executes a validated chunk and, if a multi-post chunk hits an upstream timeout
+ * (HTTP 504 DEADLINE_EXCEEDED / NETWORK_ERROR) or retryable provider error while
+ * budget remains, splits it into fast single-post calls so completed work is preserved
+ * and the batch can still complete cleanly.
+ */
+export async function executeChunkWithSplitRecovery(
+  options: SplitRecoveryChunkOptions
+): Promise<SplitRecoveryChunkResult> {
+  const runValidated = options.runChunk ?? writeValidatedChunk;
+  try {
+    const res = await runValidated({
+      slotNumbers: options.slotNumbers,
+      priorAcceptedDrafts: options.priorAcceptedDrafts,
+      validation: options.validation,
+      generateChunk: options.generateChunk,
+      reviewDrafts: options.reviewDrafts,
+      repairDraft: options.repairDraft,
+      replaceDraft: options.replaceDraft,
+      maxRepairAttempts: options.maxRepairAttempts,
+      maxReplacementAttempts: options.maxReplacementAttempts,
+      maxMalformedChunkRetries: options.maxMalformedChunkRetries,
+      allowPartialChunk: options.allowPartialChunk,
+    });
+    return { ...res, splitRecovered: false };
+  } catch (err) {
+    const infraErr = classifyProviderOrNetworkError(err);
+    const shouldSplit =
+      options.slotNumbers.length > 1 &&
+      Boolean(infraErr) &&
+      (infraErr!.code === 'NETWORK_ERROR' ||
+        (infraErr!.code === 'PROVIDER_ERROR' && infraErr!.retryable)) &&
+      options.canAttemptSplitRecovery();
+
+    if (!shouldSplit || !infraErr) {
+      throw err;
+    }
+
+    options.onSplitRecovery?.(options.slotNumbers, infraErr);
+
+    const acceptedDrafts: any[] = [];
+    const failedSlots: FailedDraftInfo[] = [];
+    const stats = {
+      initialValidCount: 0,
+      repairedCount: 0,
+      replacedCount: 0,
+      failedCount: 0,
+    };
+    let lastInfraErr: GenerationPipelineError = infraErr;
+
+    for (const slotNumber of options.slotNumbers) {
+      if (!options.canAttemptSplitRecovery()) {
+        failedSlots.push({
+          slotNumber,
+          reasons: ['Batch time budget reached before single-slot recovery could run.'],
+          errorCode: lastInfraErr.code,
+        });
+        stats.failedCount++;
+        continue;
+      }
+
+      const currentPrior = [...options.priorAcceptedDrafts, ...acceptedDrafts];
+      try {
+        const singleRes = await runValidated({
+          slotNumbers: [slotNumber],
+          priorAcceptedDrafts: currentPrior,
+          validation: {
+            ...options.validation,
+            lockedHook: slotNumber === 1 ? options.validation.lockedHook : undefined,
+          },
+          generateChunk: async schemaRetryFeedback => {
+            const raw = await options.generateSingleSlot(slotNumber, currentPrior, schemaRetryFeedback);
+            return Array.isArray(raw) ? raw : [raw];
+          },
+          reviewDrafts: options.reviewDrafts,
+          repairDraft: options.repairDraft,
+          replaceDraft: options.replaceDraft,
+          maxRepairAttempts: options.maxRepairAttempts,
+          maxReplacementAttempts: options.maxReplacementAttempts,
+          maxMalformedChunkRetries: options.maxMalformedChunkRetries,
+          allowPartialChunk: options.allowPartialChunk,
+        });
+
+        for (const draft of singleRes.acceptedDrafts) {
+          acceptedDrafts.push(draft);
+          options.onSlotRecovered?.(slotNumber, draft);
+        }
+        failedSlots.push(...singleRes.failedSlots);
+        stats.initialValidCount += singleRes.stats.initialValidCount;
+        stats.repairedCount += singleRes.stats.repairedCount;
+        stats.replacedCount += singleRes.stats.replacedCount;
+        stats.failedCount += singleRes.stats.failedCount;
+      } catch (slotErr) {
+        const slotInfra = classifyProviderOrNetworkError(slotErr);
+        if (slotInfra) {
+          lastInfraErr = slotInfra;
+        }
+        if (!options.allowPartialChunk) {
+          throw slotInfra || slotErr;
+        }
+        failedSlots.push({
+          slotNumber,
+          reasons: [
+            slotInfra?.message ||
+              (slotErr instanceof Error ? slotErr.message : 'Single-slot recovery failed.'),
+          ],
+          errorCode: slotInfra?.code || (slotErr instanceof GenerationPipelineError ? slotErr.code : 'NETWORK_ERROR'),
+        });
+        stats.failedCount++;
+      }
+    }
+
+    if (acceptedDrafts.length === 0) {
+      throw lastInfraErr;
+    }
+
+    return { acceptedDrafts, failedSlots, stats, splitRecovered: true };
+  }
 }
 
 export interface ValidatedBatchOptions {
@@ -1456,6 +1637,72 @@ export function computeAdaptiveChunkSize(
 
   const budgetChunkSize = Math.floor(TARGET_MAX_PARTS_PER_CHUNK / Math.max(1, avgParts));
   return Math.min(safeTotal, Math.max(2, Math.min(4, budgetChunkSize)));
+}
+
+export interface BatchExecutionProfile {
+  chunkSize: number;
+  chunkCount: number;
+  writerConcurrency: number;
+  batchDeadlineMs: number;
+  writerCallTimeoutMs: number;
+  singleSlotCallTimeoutMs: number;
+  reviewCallTimeoutMs: number;
+  repairCallTimeoutMs: number;
+  minSplitRecoveryRemainingMs: number;
+}
+
+/**
+ * Computes execution sizing and timeout budgets for interactive 1, 4, and 7 post batches
+ * (as well as larger internal batches). Caps 4-post and 7-post chunks at <= 2 posts per Gemini
+ * call with bounded concurrency of 2 so multi-part 7-post runs execute as fast 2-post waves
+ * instead of heavy 3-post calls that exceed Gemini's per-request deadline (HTTP 504 DEADLINE_EXCEEDED).
+ */
+export function computeBatchExecutionProfile(
+  postCount: number,
+  baseChunkSize: number,
+  parallelEnabled: boolean
+): BatchExecutionProfile {
+  const safeCount = Math.max(1, Math.floor(postCount));
+  const safeBase = Math.max(1, Math.min(safeCount, Math.floor(baseChunkSize || 1)));
+
+  let chunkSize = safeBase;
+  if (safeCount === 1) {
+    chunkSize = 1;
+  } else if (safeCount === 4) {
+    chunkSize = parallelEnabled && safeBase >= 4 ? 2 : Math.min(2, safeBase);
+  } else if (safeCount === 7) {
+    // 7 posts split cleanly into [2, 2, 2, 1] (or smaller for deep/long threads)
+    // so every writer call stays within the fast 2-post token budget.
+    chunkSize = Math.min(2, safeBase);
+  }
+
+  const chunkCount = Math.ceil(safeCount / chunkSize);
+  const writerConcurrency = parallelEnabled
+    ? Math.min(2, chunkCount)
+    : 1;
+
+  const batchDeadlineMs =
+    safeCount >= 32
+      ? 300_000
+      : safeCount >= 16
+        ? 240_000
+        : safeCount >= 7
+          ? 210_000
+          : safeCount >= 4
+            ? 150_000
+            : 90_000;
+
+  return {
+    chunkSize,
+    chunkCount,
+    writerConcurrency,
+    batchDeadlineMs,
+    writerCallTimeoutMs: safeCount === 1 ? 45_000 : 55_000,
+    singleSlotCallTimeoutMs: 40_000,
+    reviewCallTimeoutMs: safeCount === 1 ? 25_000 : 30_000,
+    repairCallTimeoutMs: 35_000,
+    minSplitRecoveryRemainingMs: 15_000,
+  };
 }
 
 export function createUniversalGenerationContract(params: {

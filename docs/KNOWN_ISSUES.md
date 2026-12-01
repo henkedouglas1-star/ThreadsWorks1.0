@@ -24,18 +24,6 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 
 ## Active P1 — Production Bugs & Core Application Gaps
 
-### KI-012 (Task #331): Four-Part Thread Scheduling Fails After Pressing Schedule
-- **Severity:** P1 — Core customer workflow failure (Calendar & Publishing)
-- **Reported Error:** `"A draft changed or is unavailable. Refresh and preview again."`
-- **Reproduction Context:** Occurs after pressing **Schedule** on a four-part thread.
-- **Status:** Registered (`Broken`); queued for next dedicated bug-fix session (not fixed during PR consolidation).
-
-### KI-013 (Task #332): Seven-Post Generation Fails With HTTP 504 / DEADLINE_EXCEEDED
-- **Severity:** P1 — Core customer workflow failure (ThreadsWorks Content Engine)
-- **Reported Error:** `HTTP 504`, `NETWORK_ERROR`, `DEADLINE_EXCEEDED`
-- **Incident Timestamp:** `2026-12-01T16:44:20.483Z`
-- **Status:** Registered (`Broken`); queued for next dedicated bug-fix session (not fixed during PR consolidation).
-
 ### KI-007: ProductWorks Still Gated `In Development` Pending Live Certification
 - **Location:** `src/data/contentPaysUsRegistry.ts:214`
 - **Symptom:** ProductWorks remains labeled `In Development` until live background generation, checkpoint recovery, exports (PDF/DOCX/MD/JSON), mobile downloads, and all 5 ecosystem handoffs pass Level 4/5 verification.
@@ -64,4 +52,6 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 | **KI-003** | Global `X-Request-Id`, redacted structured JSON error logging (`server/structuredLogger.ts`), global Express error handler, `/api/health` runtime identity | Merged **PR #97** (`ac9c852`) |
 | **KI-004** | Membership inconsistencies in `postArtRouter.ts`, `generationLimitService.ts`, and legacy `stripeCheckoutHandler.ts` / `stripePortalHandler.ts` | Merged **PR #97** (`ac9c852`) & **PR #98** (`29cf7ca`) |
 | **KI-005** | CI validation on `push` to `main` and dual-region (`us-west1` + `us-west2`) non-secret Cloud Run inspection | Merged **PR #97** (`ac9c852`) |
-| **KI-011** | Open PR fragmentation (merged #96, #97, #98, #93, #95; verified & closed superseded #86, #89, #91, #92; only draft #87/#88 remain open) | Consolidated on `main` @ `a82d319` |
+| **KI-011** | Open PR fragmentation (merged #96, #97, #98, #93, #95; verified & closed superseded #86, #89, #91, #92; only draft #87/#88 remain open) | Consolidated on `main` @ `91d326b` |
+| **KI-012 (Task #331)** | Four-part thread scheduling 409 conflict: expanded `isLocalOnlyId()` for ephemeral `attention-`/`trust-`/`sales-`/`manual-`/`best_post_`/`post_v3_` IDs, added `isSingleScheduleEligible()` for unscheduled/reschedulable drafts while preserving ownership/published/canceled guards, and added transactional `clientRequestId` idempotency to prevent duplicates on retries | Branch `fix/tasks-331-332-scheduling-and-7post-generation` (`tests/tasks331And332Regression.test.ts`; live rollout L4/L5 pending) |
+| **KI-013 (Task #332)** | Seven-post generation HTTP 504 `DEADLINE_EXCEEDED`: capped 4/7-post chunks at <= 2 posts/call (`[2,2,2,1]`, concurrency 2) via `computeBatchExecutionProfile`, added per-attempt `deadlineAtMs` clamping in `geminiClient`, added automatic single-slot split recovery (`executeChunkWithSplitRecovery`) & prefetched chunk preservation, wired expired-job reservation release, and surfaced structured `diagnostics` (`stage`, `timeoutSource`, `requestId`) | Branch `fix/tasks-331-332-scheduling-and-7post-generation` (`tests/tasks331And332Regression.test.ts`; live rollout L4/L5 pending) |

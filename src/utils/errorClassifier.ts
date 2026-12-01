@@ -201,19 +201,46 @@ export function classifyGenerationError(
   }
 
   if (errorCode === "NETWORK_ERROR") {
-    const isTimeout = httpStatus === 504 || httpStatus === 408 || lowerMessage.includes("time");
+    const isTimeout =
+      httpStatus === 504 ||
+      httpStatus === 408 ||
+      lowerMessage.includes("time") ||
+      lowerMessage.includes("deadline");
+    const diag = (err?.diagnostics && typeof err.diagnostics === "object")
+      ? err.diagnostics
+      : (() => {
+          if (!context?.responseBodyText) return undefined;
+          try {
+            const parsed = JSON.parse(context.responseBodyText);
+            return parsed?.diagnostics && typeof parsed.diagnostics === "object" ? parsed.diagnostics : undefined;
+          } catch {
+            return undefined;
+          }
+        })();
+    const diagParts: string[] = [];
+    if (diag?.timeoutSource) diagParts.push(`source=${diag.timeoutSource}`);
+    if (diag?.stage) diagParts.push(`stage=${diag.stage}`);
+    if (typeof diag?.completedChunks === "number" && typeof diag?.totalChunks === "number") {
+      diagParts.push(`chunks=${diag.completedChunks}/${diag.totalChunks}`);
+    }
+    if (typeof diag?.elapsedMs === "number") {
+      diagParts.push(`elapsed=${Math.round(diag.elapsedMs / 1000)}s`);
+    }
+    const reqId = err?.requestId || diag?.requestId;
+    if (reqId) diagParts.push(`requestId=${reqId}`);
+    const diagSuffix = diagParts.length > 0 ? ` [${diagParts.join(" · ")}]` : "";
     return {
       category: isTimeout ? "Timeout" : "Network",
       errorCode,
       title: isTimeout ? "Request Timed Out" : "Upstream Connection Interrupted",
       userMessage: isTimeout
-        ? "The generation server took longer than expected to complete. Please try again with fewer posts or shorter thread lengths."
-        : "The connection to the AI service was interrupted before generation completed. Please try again.",
+        ? "The AI generation step exceeded its response window. No generation allowance was consumed — click Retry to run again."
+        : "The connection to the AI service was interrupted before generation completed. No generation allowance was consumed — please retry.",
       underlyingExceptionName: rawName,
       underlyingExceptionMessage: rawMessage,
       stack: rawStack,
       httpStatus: httpStatus || (isTimeout ? 504 : 502),
-      technicalDetails: `Upstream network/timeout error: ${rawMessage}`,
+      technicalDetails: `Upstream network/timeout error${diagSuffix}: ${rawMessage}`,
       isRetryable: true,
       timestamp
     };
@@ -240,6 +267,8 @@ export function classifyGenerationError(
     rawName === "TimeoutError" ||
     lowerMessage.includes("timeout") ||
     lowerMessage.includes("timed out") ||
+    lowerMessage.includes("deadline_exceeded") ||
+    lowerMessage.includes("deadline exceeded") ||
     lowerMessage.includes("did not complete in time") ||
     httpStatus === 504 ||
     httpStatus === 408
@@ -247,12 +276,12 @@ export function classifyGenerationError(
     return {
       category: "Timeout",
       title: "Request Timed Out",
-      userMessage: "The generation server took longer than expected to complete. Please try again with fewer posts or shorter thread lengths.",
+      userMessage: "The AI generation step took longer than expected to respond. No generation allowance was consumed — click Retry to try again.",
       underlyingExceptionName: rawName,
       underlyingExceptionMessage: rawMessage,
       stack: rawStack,
       httpStatus: httpStatus || 504,
-      technicalDetails: `Generation timed out at stage [${stage || "unknown"}]. Server response was not received within timeout limit.`,
+      technicalDetails: `Generation timed out at stage [${stage || "unknown"}]: ${rawMessage}`,
       isRetryable: true,
       timestamp
     };

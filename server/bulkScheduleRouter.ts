@@ -3,8 +3,27 @@ import type { Auth } from "firebase-admin/auth";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { ENTITLED_PRO_UIDS, ENTITLED_PRO_EMAILS } from "./generationLimitService";
 import { readMembershipAccess } from "./membershipAccessService";
+import { getRequestId, logStructuredError } from "./structuredLogger";
 
 class ScheduleConflict extends Error {}
+const CLIENT_REQUEST_ID_PATTERN = /^[a-zA-Z0-9_.:-]{6,128}$/;
+const SINGLE_SCHEDULABLE_STATUSES = new Set(["draft", "ready", "planned", "scheduled", "idea", "failed"]);
+const MAX_STORED_SINGLE_REQUESTS = 25;
+
+interface StoredSingleScheduleReceipt {
+  id: string;
+  scheduledFor: string;
+  updatedAt: string;
+  recordedAtMs: number;
+}
+
+export function normalizeScheduleClientRequestId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !CLIENT_REQUEST_ID_PATTERN.test(trimmed)) return null;
+  return trimmed;
+}
+
 export function resolveScheduleTimeZone(requested: string, stored?: unknown): string {
   const canonical = (zone: string) => new Intl.DateTimeFormat("en-US", {timeZone: zone}).resolvedOptions().timeZone;
   try {
@@ -18,8 +37,29 @@ export function resolveScheduleTimeZone(requested: string, stored?: unknown): st
 }
 function iso(value: any): string | null {
   if (!value) return null;
-  const date = typeof value.toDate === "function" ? value.toDate() : new Date(value);
+  let date: Date;
+  if (typeof value.toDate === "function") {
+    date = value.toDate();
+  } else if (typeof value.seconds === "number") {
+    date = new Date(value.seconds * 1000);
+  } else if (typeof value._seconds === "number") {
+    date = new Date(value._seconds * 1000);
+  } else {
+    date = new Date(value);
+  }
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+/** Single-post scheduling eligibility checked inside the transaction for existing cloud documents. */
+export function isSingleScheduleEligible(data: any, uid: string): boolean {
+  if (!data || data.userId !== uid) return false;
+  if (data.isPublished || data.publishingClaimToken || data.cancelRequested) return false;
+  const rawStatus = String(data.status || data.stage || "").trim().toLowerCase();
+  if (!SINGLE_SCHEDULABLE_STATUSES.has(rawStatus)) return false;
+  // Permanently canceled posts (status "Canceled") are already excluded above.
+  // Posts unscheduled back to Draft/Ready/Planned carry isCanceled: true from cancelScheduledPostTransaction
+  // solely to abort stale dispatchers and must remain re-schedulable in single mode.
+  if (rawStatus === "scheduled" && (data.isCanceled || data.isCancelled)) return false;
+  return true;
 }
 /** Eligibility is checked inside the same transaction that reserves calendar slots. */
 export function isBulkScheduleEligible(data: any, uid: string, updatedAt: string, day: string, weekly: boolean): boolean {
@@ -46,9 +86,41 @@ export function validateBulkSlots(input: unknown, now = Date.now()) {
     return { id: item.id, updatedAt: item.updatedAt as string, date, minute };
   });
 }
+function pruneSingleRequestReceipts(
+  existing: unknown,
+  nextKey: string,
+  nextReceipt: StoredSingleScheduleReceipt
+): Record<string, StoredSingleScheduleReceipt> {
+  const entries: Array<[string, StoredSingleScheduleReceipt]> = [];
+  if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+    for (const [k, v] of Object.entries(existing as Record<string, any>)) {
+      if (
+        k !== nextKey &&
+        v &&
+        typeof v.id === "string" &&
+        typeof v.scheduledFor === "string" &&
+        typeof v.updatedAt === "string"
+      ) {
+        entries.push([
+          k,
+          {
+            id: v.id,
+            scheduledFor: v.scheduledFor,
+            updatedAt: v.updatedAt,
+            recordedAtMs: typeof v.recordedAtMs === "number" ? v.recordedAtMs : 0,
+          },
+        ]);
+      }
+    }
+  }
+  entries.push([nextKey, nextReceipt]);
+  entries.sort((a, b) => b[1].recordedAtMs - a[1].recordedAtMs);
+  return Object.fromEntries(entries.slice(0, MAX_STORED_SINGLE_REQUESTS));
+}
 export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
   const router = Router();
   router.post("/", async (req, res) => {
+    const requestId = getRequestId(req, res);
     const header = req.headers.authorization;
     if (!header?.startsWith("Bearer ")) return res.status(401).json({error:"Sign in before scheduling."});
     let caller;
@@ -63,6 +135,9 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
       if (single && weekly) throw new ScheduleConflict("Choose one scheduling mode.");
       if (single !== undefined && (!single || typeof single !== "object" || Array.isArray(single) || (single.id !== undefined && (typeof single.id !== "string" || !single.id)))) throw new ScheduleConflict("Invalid single-post selection.");
       if (single && req.body?.slots) throw new ScheduleConflict("Choose one scheduling mode.");
+      const singleClientRequestId = single
+        ? normalizeScheduleClientRequestId(single.clientRequestId ?? req.body?.clientRequestId ?? req.headers["x-idempotency-key"])
+        : null;
       const newRef = single && !single.id ? db.collection("posts").doc() : null;
       const slots = validateBulkSlots(single ? [{id: single.id || newRef?.id, updatedAt: new Date().toISOString(), scheduledFor: single.scheduledFor}] : req.body?.slots);
       const edit = single ? {
@@ -88,7 +163,25 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         // All bulk requests for an account contend on this server-owned document.
         const guard = db.collection("bulk_schedule_guards").doc(uid);
         const guardSnapshot = await tx.get(guard);
-        const canonicalZone = resolveScheduleTimeZone(zone, guardSnapshot.data()?.timeZone);
+        const guardData = guardSnapshot.data();
+        const canonicalZone = resolveScheduleTimeZone(zone, guardData?.timeZone);
+
+        // Idempotent replay check for single-post scheduling retries (prevents duplicates on lost HTTP responses).
+        if (single && singleClientRequestId) {
+          const prior = guardData?.singleRequests?.[singleClientRequestId];
+          if (prior && typeof prior.id === "string" && typeof prior.scheduledFor === "string") {
+            const priorSnap = await tx.get(db.collection("posts").doc(prior.id));
+            const priorData = priorSnap.data();
+            if (priorSnap.exists && priorData?.userId === uid) {
+              return {
+                scheduled: [{ id: prior.id, scheduledFor: prior.scheduledFor }],
+                updatedAt: typeof prior.updatedAt === "string" ? prior.updatedAt : iso(priorData.updatedAt) || new Date().toISOString(),
+                deduplicated: true,
+              };
+            }
+          }
+        }
+
         const subs = await tx.get(db.collection("stripe_subscriptions").where("userId","==",uid).where("status","in",["active","trialing"]).limit(1));
         const membership = await readMembershipAccess(db, uid, tx);
         const pro = ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
@@ -115,7 +208,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const now = new Date();
         for (let i=0;i<slots.length;i++) {
           const slot = slots[i], data = drafts.get(slot.id)?.data(), key = day(slot.date);
-          if (single ? (!newRef && (!data || data.userId !== uid || !["Draft","Ready","Planned","Scheduled","Idea"].includes(data.status) || data.isPublished || data.publishingClaimToken || data.cancelRequested || data.isCanceled || data.isCancelled)) : !isBulkScheduleEligible(data, uid, slot.updatedAt, key, weekly)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
+          if (single ? (!newRef && !isSingleScheduleEligible(data, uid)) : !isBulkScheduleEligible(data, uid, slot.updatedAt, key, weekly)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
           const parts = edit ? edit.threadParts : Array.isArray(data?.threadParts) && data.threadParts.length ? data.threadParts : [data?.singlePost];
           if (parts.length > 15 || parts.some((p: unknown)=>typeof p !== "string" || !p.trim() || Array.from(p).length>500) || slot.date.getTime() <= now.getTime()) throw new ScheduleConflict("A draft has invalid content or scheduling time.");
           if (fillGaps) {
@@ -136,14 +229,31 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
             else tx.update(refs[i],{...content,...schedule});
           } else tx.update(refs[i],schedule);
         }
-        tx.set(guard,{timeZone:canonicalZone,updatedAt:Timestamp.fromDate(now)},{merge:true});
+        const guardUpdate: Record<string, unknown> = {timeZone:canonicalZone,updatedAt:Timestamp.fromDate(now)};
+        if (single && singleClientRequestId) {
+          guardUpdate.singleRequests = pruneSingleRequestReceipts(guardData?.singleRequests, singleClientRequestId, {
+            id: slots[0].id,
+            scheduledFor: slots[0].date.toISOString(),
+            updatedAt: now.toISOString(),
+            recordedAtMs: now.getTime(),
+          });
+        }
+        tx.set(guard,guardUpdate,{merge:true});
         return {scheduled:slots.map(s=>({id:s.id,scheduledFor:s.date.toISOString()})),updatedAt:now.toISOString()};
       });
       return res.json(result);
     } catch (error) {
-      if (error instanceof ScheduleConflict) return res.status(409).json({error:error.message});
-      console.error("[BULK_SCHEDULE]",error);
-      return res.status(503).json({error:"Scheduling could not be confirmed. Refresh your calendar before retrying."});
+      if (error instanceof ScheduleConflict) return res.status(409).json({error:error.message, requestId});
+      logStructuredError({
+        event: "bulk_schedule_failed",
+        app: "calendar",
+        route: "/api/posts/bulk-schedule",
+        method: "POST",
+        statusCode: 503,
+        requestId,
+        error,
+      });
+      return res.status(503).json({error:"Scheduling could not be confirmed. Refresh your calendar before retrying.", requestId});
     }
   });
   return router;

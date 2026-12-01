@@ -102,8 +102,15 @@ export function isLocalOnlyId(id?: string | null): boolean {
     id.startsWith("sim-") ||
     id.startsWith("temp-") ||
     id.startsWith("post-") ||
+    id.startsWith("post_v3_") ||
     id.startsWith("gen-") ||
-    id.startsWith("scheduled-")
+    id.startsWith("scheduled-") ||
+    id.startsWith("attention-") ||
+    id.startsWith("trust-") ||
+    id.startsWith("sales-") ||
+    id.startsWith("auto-") ||
+    id.startsWith("manual-") ||
+    id.startsWith("best_post_")
   );
 }
 
