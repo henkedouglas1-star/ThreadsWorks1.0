@@ -383,6 +383,7 @@ export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string
             <Store className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
             StoreWorks Product Catalog & Pricing
           </h3>
+          <div className="my-3 flex flex-wrap gap-2"><a className={BTN_PRIMARY} href="/marketplace/publish">Post a free product</a><a className={BTN_SECONDARY} href="/marketplace">Browse marketplace</a></div>
           <p className="text-xs text-slate-600 dark:text-zinc-400">
             Configure creator product listings, bundles, pricing tiers, and discount codes.
           </p>
@@ -476,6 +477,7 @@ export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3">
+                <a className="text-xs font-semibold underline" href={`/marketplace/publish?draft=${encodeURIComponent(item.id)}`}>Post a free edition</a>
                 <button
                   type="button"
                   onClick={() => beginEditListing(item)}
