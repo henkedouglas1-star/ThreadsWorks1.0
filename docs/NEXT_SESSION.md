@@ -1,43 +1,41 @@
 # Next Session Handoff — Start Here
 
-**Updated:** 2026-12-01 (End of Session 1 — Google Antigravity)  
-**Authoritative Branch:** `main` @ `ea7f6f2`  
-**Baseline Health:** `npm run lint` PASS · `THREADSWORKS_TEST_OFFLINE=1 npm test` **400 / 400 PASS** (on PR #97) · `npm run build` PASS
+**Updated:** 2026-12-01 (End of Session 2 — PR Consolidation & Bug Registration)  
+**Authoritative Branch:** `main` @ `a82d319` (+ docs PR updating totals to 332)  
+**Baseline Health:** `npm run lint` PASS · `test:auth` **23/23 PASS** · `test:voice` **13/13 PASS** · `npm test` **408/408 PASS** · `npm run build` PASS · GitHub CI run `46714573603` PASS
 
 Read this file first at the start of any new session (Antigravity, Codex, or ChatGPT), followed by `AGENTS.md`, `docs/CURRENT_STATE.md`, and `docs/MASTER_BACKLOG.md`.
 
 ---
 
-## 1. Active Open Pull Requests (Action Required)
+## 1. Current Pull Request State (Consolidated)
 
-| PR | Branch | Purpose | CI Status | Recommended Action |
-| --- | --- | --- | --- | --- |
-| **#96** | `docs/persistent-development-memory` | Permanent Knowledge System (13 docs in `docs/` + Constitution in `AGENTS.md`) | Passing | **Merge first** so `main` holds the permanent memory & constitution |
-| **#97** | `fix/p0-infra-logging-worker-membership` | P0 structured error logging, ProductWorks OIDC/retry hardening, unified PostArt & GenerationLimit entitlements, dual-region CI inspection | Running / Validated locally (400/400) | **Merge second** to resolve `KI-002`, `KI-003`, `KI-004`, `KI-005` |
-| **#93** | `fix/productworks-foreground-recovery` | Open-tab checkpoint continuation if Cloud Tasks dispatch fails | Passing | **Review & merge** after #97 (re-check mergeability on `productworksService.ts`) |
-| **#95** | `feat/storeworks-free-marketplace` | StoreWorks Free Digital Product Marketplace (`/marketplace`, `/marketplace/publish`) | Passing | **Review & merge** once P0 infra settles |
-| **#87 / #88** | `productworks/intelligence-recovery` + `productworks/handoff-recovery` | Draft: Shared Intelligence backfill + native 5-app handoffs & 1/4/7 campaigns | #87 Passing | Semantically reconcile against `main` before promoting from draft |
-| **#86, #89, #91, #92** | Superseded branches | Security rules (#86), Calendar (#89), Dispatch retry (#91), OIDC audience (#92) | N/A | **Close** after #97 merges (all valid changes are on `main` or in #97) |
+- **Merged into `main`:** PRs **#96**, **#97**, **#98**, **#93**, **#95**
+- **Verified & Closed (superseded):** PRs **#86**, **#89**, **#91**, **#92**
+- **Remaining Open PRs (2 Draft PRs only):**
+  - **PR #87** (`productworks/intelligence-recovery`, Draft, CI passing) — held for semantic reconciliation against `main`
+  - **PR #88** (`productworks/handoff-recovery`, Draft, stacked on #87) — held for semantic reconciliation after #87
 
 ---
 
-## 2. Founder Manual GCP Actions Blocking Live Verification
+## 2. Highest-Priority Next Autonomous Code Tasks (Start Here!)
 
-The remote VM has GitHub access (`gh`) but **no live GCP/Stripe credentials**. Until these are verified in GCP Console / GitHub Actions, live verification items remain `Blocked by infrastructure`:
+Per Constitution Section 16 (Core Customer Workflow Failures first), resolve these two newly registered live production bugs before starting any new features:
 
-1. **Run GitHub Action `Cloud Run release inspection` on `main`** (after merging PR #97) to inspect West1 (`threadsworks`) and West2 (`ais-dev-wqabw2zr6tsvgudvy34ugu`) revisions, service accounts, timeouts, and critical env var presence (`SET`/`MISSING`).
-2. **Verify `firebase.json` Hosting Rewrite (`KI-001`):** Confirm in Firebase/GCP Console whether `threadsworks.com` uses direct Cloud Run domain mapping (`us-west1`) or Firebase Hosting before changing `firebase.json`.
-3. **Verify Owner & Worker IAM/Env Vars:** Follow `docs/OWNER_MEMBERSHIP_CLOUD_RUN.md` and `docs/PRODUCTWORKS_WORKER_OPERATIONS.md` (`CONTENTPAYS_FOUNDER_UID`, `CONTENTPAYS_FOUNDER_EMAIL`, `roles/firebaseauth.viewer`, Cloud Tasks queue & IAM, Cloud Scheduler sweep OIDC flags, `firestore.indexes.json`).
-4. **Publish & Promote Container Digest:** Run `Cloud Run release image` (`workflow_dispatch` on `main`) after PR #97 merges → deploy digest to Preview (`us-west2`) → verify → deploy to Production (`us-west1`) with rollback revision recorded.
+1. **Task #331 (`KI-012` — Broken):** Scheduling fails after pressing **Schedule** on a four-part thread with error `"A draft changed or is unavailable. Refresh and preview again."`
+   - *Starting points:* Inspect `server/bulkScheduleRouter.ts`, `src/components/ScheduleModal.tsx`, `src/components/AddAllToCalendarModal.tsx`, and `src/components/CalendarView.tsx` for draft fingerprint/hash/version comparison on multi-part threads.
+2. **Task #332 (`KI-013` — Broken):** Seven-post generation fails with `HTTP 504`, `NETWORK_ERROR`, `DEADLINE_EXCEEDED` (observed `2026-12-01T16:44:20.483Z`).
+   - *Starting points:* Inspect `/api/generate-posts-batch` and `/api/generate-posts-jobs` in `server.ts`, `src/lib/contentGenerationClient.ts`, `server/contentBatchContract.ts`, and `server/geminiClient.ts` for synchronous 7-post request deadline vs resumable job polling and Cloud Run / proxy timeout limits.
+3. **PR #87 & PR #88 Semantic Reconciliation:** Reconcile `productworks/intelligence-recovery` (#87) and `productworks/handoff-recovery` (#88) against consolidated `main`.
+4. **Preview/Production Smoke Script (`scripts/smoke-test.ts`):** Add non-destructive L4/L5 verification script checking `/api/health`, prerendered SEO routes, `/marketplace`, and 401 enforcement on protected endpoints.
 
 ---
 
-## 3. Highest-Priority Next Autonomous Code Tasks (Track 02)
+## 3. Founder Manual GCP Actions Blocking Live Verification
 
-Start the next coding session in this exact order (per Constitution Section 16 Prioritization):
+No live GCP (`gcloud`), Firebase CLI, or Stripe credentials exist in this VM:
 
-1. **SEC-004 (Priority #1 Security — Legacy Stripe Endpoints):** Harden or delegate legacy `/api/stripe/create-checkout-session` (`stripeCheckoutHandler.ts`) and `/api/stripe/create-portal-session` (`stripePortalHandler.ts`) to `server/billingCheckoutService.ts` so email-only Stripe customer lookup and arbitrary `Origin`/`Referer` redirect URLs are eliminated without breaking backwards compatibility. Add regression tests.
-2. **PR #93 & PR #95 Integration Follow-up:** Reconcile PR #93 cleanly on top of PR #97 if needed; after PR #95 merges, add view/download tracking, abuse reporting, and "Promote in ThreadsWorks" bridge.
-3. **PR #87 & PR #88 Semantic Reconciliation:** Diff `productworks/intelligence-recovery` (#87) and `productworks/handoff-recovery` (#88) against `main` so native ProductWorks → ThreadsWorks / StoreWorks / DeliveryWorks / OfferWorks / FunnelWorks handoffs are clean and tested.
-4. **Production & Preview Smoke Test Script (`scripts/smoke-test.ts`):** Add a non-destructive CLI smoke test validating `/api/health`, prerendered SEO routes, and auth rejection on protected routes for Level 4/5 verification.
-5. **P1 Core App Polish:** Mobile ProductWorks form/progress polish (`WorkflowProgressBar.tsx`, `IdeaStageView.tsx`), PostArt live error diagnosis, and Analytics 24-hour check design.
+1. **Inspect West1 vs West2:** Run `Cloud Run release inspection` (`workflow_dispatch` on `main`) to audit both `threadsworks` (`us-west1`) and `ais-dev-wqabw2zr6tsvgudvy34ugu` (`us-west2`) revisions and env var presence (`SET`/`MISSING`).
+2. **Verify `firebase.json` Hosting Rewrite (`KI-001`):** Confirm in Firebase/GCP Console whether `threadsworks.com` uses direct Cloud Run domain mapping (`us-west1`) or Firebase Hosting before modifying `firebase.json`.
+3. **Confirm Owner & ProductWorks Runtime IAM/Env:** Verify `CONTENTPAYS_FOUNDER_UID`, `CONTENTPAYS_FOUNDER_EMAIL`, `roles/firebaseauth.viewer`, Cloud Tasks queue/IAM, Cloud Scheduler sweep OIDC flags, and deployed `firestore.indexes.json`.
+4. **Build & Promote Consolidated Image (when ready — do not deploy without approval):** Run `Cloud Run release image` on `main` → validate on Preview (`us-west2`) → promote to Production (`us-west1`) preserving previous revision for rollback.

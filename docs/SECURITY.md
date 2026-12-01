@@ -44,8 +44,8 @@
 | ID | Finding | Priority | Status |
 | --- | --- | --- | --- |
 | SEC-001 | `firestore.rules` billing field protection & user-scoped `stripe_subscriptions` reads | P0 | **Fixed on `main`** (verified by `tests/productworksPhase2Security.test.ts`; live Firebase Emulator verification still needed) |
-| SEC-002 | `postArtRouter.ts` & `generationLimitService.ts` entitlement bypass/drift | P0 | **Fixed in PR #97** (delegated to `getUserEntitlements`) |
-| SEC-003 | Unredacted ad-hoc server error logs lacking request IDs | P0 | **Fixed in PR #97** (`server/structuredLogger.ts`) |
-| SEC-004 | Legacy `/api/stripe/create-checkout-session` (`stripeCheckoutHandler.ts`) and `/api/stripe/create-portal-session` (`stripePortalHandler.ts`) still perform email-only Stripe customer lookup and accept unvalidated `Origin`/`Referer` redirect URLs | **P0/P1 (Next Track)** | **Open** — frontend (`src/utils/stripeClient.ts`) already migrated to `/api/billing/*`; delegate or harden legacy handlers next |
+| SEC-002 | `postArtRouter.ts` & `generationLimitService.ts` entitlement bypass/drift | P0 | **Fixed on `main`** (PR #97 `ac9c852` — delegated to `getUserEntitlements`) |
+| SEC-003 | Unredacted ad-hoc server error logs lacking request IDs | P0 | **Fixed on `main`** (PR #97 `ac9c852` — `server/structuredLogger.ts`) |
+| SEC-004 | Legacy `/api/stripe/create-checkout-session` and `/api/stripe/create-portal-session` email-only lookup & unvalidated redirect URLs | P0 | **Fixed on `main`** (PR #98 `29cf7ca` — delegated to `server/billingCheckoutService.ts` with trusted origin + `tests/legacyStripeSecurity.test.ts`) |
 | SEC-005 | `firebase.json` `/api/**` rewrite points to preview service `us-west2` | P0 | **Open** — confirm production DNS/Hosting setup before modifying |
 | SEC-006 | `generationLimitService.ts` retains legacy `ENTITLED_PRO_EMAILS` / `ENTITLED_PRO_USERNAMES` fallback for backwards compatibility | P1 | **Open** — audit active grandfathered accounts with founder before removing |
