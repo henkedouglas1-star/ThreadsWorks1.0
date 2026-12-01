@@ -1,3 +1,4 @@
+import { marketplaceRoutes } from "./freeMarketplace";
 import { getHistoricalContentBackfillStatus, getHistoricalContentCoverageAudit, runHistoricalContentBackfill, runHistoricalContentCoverageAudit } from "./historicalContentBackfillService";
 import express from "express";
 import { readGroundedResearch, buildDemandKnowledgePrompt, parseDemandKnowledge } from "./demandResearch";
@@ -85,10 +86,12 @@ function cleanString(val: unknown, maxLen = 2000): string {
   return typeof val === "string" ? val.trim().slice(0, maxLen) : "";
 }
 
-export function createEcosystemRouter(db: Firestore, auth: Auth) {
+export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: string) {
   const router = express.Router();
 
-  // Require valid Firebase ID token on EVERY ecosystem route
+  router.use("/marketplace", marketplaceRoutes(db, bucketName, "public"));
+
+  // All workspace and creator-management routes require a Firebase ID token.
   router.use(async (req, res, next) => {
     const caller = await verifyCaller(auth, req);
     if (!caller) {
@@ -99,6 +102,8 @@ export function createEcosystemRouter(db: Firestore, auth: Auth) {
   });
 
   // =========================================================================
+  router.use("/marketplace/me", marketplaceRoutes(db, bucketName, "creator"));
+
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
   // =========================================================================
   // Scoped billing is read from server-owned subscription records only.
