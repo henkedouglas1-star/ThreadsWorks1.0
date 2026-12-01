@@ -421,7 +421,7 @@ export function createFunnelworksRouter(
     }
 
     // Respect existing monthly generation entitlements
-    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email);
+    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email, true);
     if (!quota.allowed) {
       return res.status(403).json({
         error: quota.error || "Monthly AI generation limit reached.",

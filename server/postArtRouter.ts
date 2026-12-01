@@ -5,6 +5,7 @@ import type { Auth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import { createHash, randomUUID } from "node:crypto";
 import { postArtAllowance } from "../src/lib/postArtPolicy";
+import { hasOwnerEntitlement } from "./ownerEntitlement";
 
 export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: string) {
   const router = Router();
@@ -51,7 +52,7 @@ export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: stri
       const attempt = randomUUID();
       // Use server-side Stripe records, never client-provided tier or fail-open entitlement.
       const subscription = await db.collection("stripe_subscriptions").where("userId", "==", uid).where("status", "in", ["active", "trialing"]).limit(1).get();
-      const allowance = postArtAllowance(!subscription.empty);
+      const allowance = postArtAllowance(!subscription.empty || await hasOwnerEntitlement(uid));
       const existing = await db.runTransaction(async tx => {
         const [a, q] = await Promise.all([tx.get(asset), tx.get(quota)]);
         if (a.get("status") === "ready") return true;
