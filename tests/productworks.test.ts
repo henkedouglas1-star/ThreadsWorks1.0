@@ -2375,5 +2375,79 @@ test("Phase 1 Regression: Strict mock Firestore rejects undefined writes directl
   assert.equal(ent.freeGenerationsUsed, 1);
 });
 
+test("Open-tab recovery checkpoints each step and finishes once across reconnects", async () => {
+  const db = createMockFirestore();
+  const ownerId = "foreground-owner";
+  const aiProvider = createStubAiProvider();
+  const started = await startProductGenerationJob(db, {
+    ownerId,
+    input: { idea: "A practical guide to fixed-scope audits for freelance designers.", format: "guide" },
+    aiProvider, env: { NODE_ENV: "production" }, allowForeground: true,
+    taskDispatcher: async () => false
+  });
+  const advance = (uid = ownerId) => executeProductGenerationJob(db, started.job.id, { aiProvider, foregroundOwnerId: uid });
+  assert.equal(started.job.dispatchMode, "manual_recovery");
+  await assert.rejects(advance("other-owner"), ProductWorksAccessError);
+  const [first, second] = await Promise.all([advance(), advance()]);
+  assert.equal(first.completedSections + second.completedSections, 0);
+  const planned = await advance();
+  assert.equal(planned.progressPercent, 34);
+  for (let completed = 1; completed <= 4; completed++) {
+    const step = await advance();
+    assert.equal(step.completedSections, completed);
+    assert.equal(step.workerInstanceId, null);
+  }
+  assert.equal((await advance()).status, "ready_for_review");
+  assert.equal((await advance()).status, "ready_for_review");
+  assert.equal((await getProductWorksEntitlementStatus(db, ownerId)).freeGenerationsUsed, 1);
+});
 
+test("Open-tab advancement respects background delivery and cancellation", async () => {
+  const db = createMockFirestore();
+  const ownerId = "background-owner";
+  const started = await startProductGenerationJob(db, {
+    ownerId,
+    input: { idea: "A practical guide to fixed-scope audits for freelance designers.", format: "guide" },
+    allowForeground: true, taskDispatcher: async () => true
+  });
+  const advance = () => executeProductGenerationJob(db, started.job.id, { foregroundOwnerId: ownerId });
+  assert.equal((await advance()).workerInstanceId, null);
+  assert.equal((await advance()).dispatchMode, "cloud_tasks");
+  await cancelProductGenerationJob(db, ownerId, started.job.id);
+  await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(started.job.id).set({ dispatchMode: "manual_recovery" }, { merge: true });
+  assert.equal((await advance()).status, "cancelled");
+});
 
+test("Open-tab recovery exits after a failed section and explicit retry fills only that gap", async () => {
+  const db = createMockFirestore();
+  const ownerId = "foreground-partial";
+  const provider = createStubAiProvider();
+  const calls: string[] = [];
+  let failSection = true;
+  const aiProvider: ProductWorksAiProvider = {
+    async generateJson<T>(params) {
+      calls.push(params.taskId);
+      if (failSection && params.taskId === "PRODUCTWORKS_SECTION_2") throw new Error("Section unavailable");
+      return provider.generateJson<T>(params);
+    }
+  };
+  const options = {
+    aiProvider, allowForeground: true, env: { NODE_ENV: "production" }, taskDispatcher: async () => false
+  };
+  const start = await startProductGenerationJob(db, {
+    ownerId, ...options,
+    input: { idea: "A practical guide to fixed-scope audits for freelance designers.", format: "guide" }
+  });
+  const advance = () => executeProductGenerationJob(db, start.job.id, { aiProvider, foregroundOwnerId: ownerId });
+  let job = start.job;
+  for (let i = 0; i < 7; i++) job = await advance();
+  assert.equal(job.status, "partially_completed");
+  assert.equal(job.completedSections, 3);
+  failSection = false;
+  calls.length = 0;
+  await retryProductGenerationJob(db, ownerId, job.id, options);
+  await advance();
+  assert.equal((await advance()).status, "ready_for_review");
+  assert.deepEqual(calls, ["PRODUCTWORKS_SECTION_2"]);
+  assert.equal((await getProductWorksEntitlementStatus(db, ownerId)).freeGenerationsUsed, 1);
+});
