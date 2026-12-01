@@ -1644,10 +1644,15 @@ export interface BatchExecutionProfile {
   chunkCount: number;
   writerConcurrency: number;
   batchDeadlineMs: number;
+  chunkStepBudgetMs: number;
   writerCallTimeoutMs: number;
   singleSlotCallTimeoutMs: number;
   reviewCallTimeoutMs: number;
   repairCallTimeoutMs: number;
+  durableWriterCallTimeoutMs: number;
+  durableSingleSlotCallTimeoutMs: number;
+  durableReviewCallTimeoutMs: number;
+  durableRepairCallTimeoutMs: number;
   minSplitRecoveryRemainingMs: number;
 }
 
@@ -1656,6 +1661,8 @@ export interface BatchExecutionProfile {
  * (as well as larger internal batches). Caps 4-post and 7-post chunks at <= 2 posts per Gemini
  * call with bounded concurrency of 2 so multi-part 7-post runs execute as fast 2-post waves
  * instead of heavy 3-post calls that exceed Gemini's per-request deadline (HTTP 504 DEADLINE_EXCEEDED).
+ * Also defines tight per-chunk budgets for durable request-scoped chunk advancement so each
+ * Cloud Run HTTP step finishes quickly with full CPU allocated.
  */
 export function computeBatchExecutionProfile(
   postCount: number,
@@ -1697,10 +1704,15 @@ export function computeBatchExecutionProfile(
     chunkCount,
     writerConcurrency,
     batchDeadlineMs,
+    chunkStepBudgetMs: chunkSize <= 1 ? 55_000 : 75_000,
     writerCallTimeoutMs: safeCount === 1 ? 45_000 : 55_000,
     singleSlotCallTimeoutMs: 40_000,
     reviewCallTimeoutMs: safeCount === 1 ? 25_000 : 30_000,
     repairCallTimeoutMs: 35_000,
+    durableWriterCallTimeoutMs: chunkSize <= 1 ? 35_000 : 42_000,
+    durableSingleSlotCallTimeoutMs: 28_000,
+    durableReviewCallTimeoutMs: 18_000,
+    durableRepairCallTimeoutMs: 22_000,
     minSplitRecoveryRemainingMs: 15_000,
   };
 }

@@ -28,6 +28,30 @@ export interface ContentGenerationJobFailure {
   diagnostics?: Record<string, unknown>;
 }
 
+export type ContentGenerationStepMode = "durable_chunked" | "background";
+
+export interface ContentGenerationExecutionState {
+  stepMode: "durable_chunked";
+  body: Record<string, unknown>;
+  activeUserId: string;
+  effectiveTabId?: string | null;
+  limitGuardMs: number;
+  limitHandle: string | null;
+  postCount: number;
+  chunkSize: number;
+  chunkCount: number;
+  nextOffset: number;
+  randomSeed: number;
+  acceptedDrafts: any[];
+  failedSlots: Array<{ slotNumber: number; reasons: string[]; errorCode: string }>;
+  modelCallCount: number;
+  repairAttempts: number;
+  replacementAttempts: number;
+  completedChunks: number;
+  leaseOwner: string | null;
+  leaseExpiresAt: number;
+}
+
 export interface ContentGenerationJobRecord {
   jobId: string;
   requestId: string;
@@ -36,6 +60,7 @@ export interface ContentGenerationJobRecord {
   accessToken: string | null;
   accessTokenHash: string;
   status: ContentGenerationJobStatus;
+  stepMode: ContentGenerationStepMode;
   category: string;
   requestedCount: number;
   createdAt: number;
@@ -47,6 +72,7 @@ export interface ContentGenerationJobRecord {
   failure: ContentGenerationJobFailure | null;
   abortController: AbortController;
   limitHandle: string | null;
+  executionState: ContentGenerationExecutionState | null;
 }
 
 export interface ContentGenerationJobPublicResponse {
@@ -54,11 +80,13 @@ export interface ContentGenerationJobPublicResponse {
   requestId: string;
   idempotencyKey?: string;
   status: ContentGenerationJobStatus;
+  stepMode?: ContentGenerationStepMode;
   category: string;
   requestedCount: number;
   progress: ContentGenerationJobProgress;
   partialPosts?: unknown[];
   elapsedMs: number;
+  inProgress?: boolean;
   result?: Record<string, unknown>;
   httpStatus?: number;
   error?: string;
@@ -77,11 +105,18 @@ export interface CreateContentGenerationJobParams {
   requestedCount: number;
   idempotencyKey?: string | null;
   limitHandle?: string | null;
+  stepMode?: ContentGenerationStepMode;
+  totalChunks?: number;
+  executionState?: ContentGenerationExecutionState | null;
 }
 
 export type CreateContentGenerationJobResult =
   | { ok: true; job: ContentGenerationJobRecord; deduplicated: boolean }
   | { ok: false; reason: "TOO_MANY_CONCURRENT_JOBS" };
+
+export type AcquireAdvanceLeaseResult =
+  | { acquired: true; job: ContentGenerationJobRecord }
+  | { acquired: false; reason: "not_found" | "not_running" | "already_leased" | "not_chunked"; job: ContentGenerationJobRecord | null };
 
 export interface JobAccessAuthContext {
   jobToken?: string | null;
@@ -163,6 +198,7 @@ async function withBoundedTimeout<T>(
 export class ContentGenerationJobStore {
   private readonly jobs = new Map<string, ContentGenerationJobRecord>();
   private readonly idempotencyIndex = new Map<string, string>();
+  private readonly localActiveLeases = new Set<string>();
   private readonly finishedJobTtlMs: number;
   private readonly runningJobMaxAgeMs: number;
   private readonly maxActivePerUser: number;
@@ -299,6 +335,13 @@ export class ContentGenerationJobStore {
     const accessTokenHash = hashAccessToken(accessToken);
     const requestedCount = Math.max(1, Math.floor(params.requestedCount || 1));
 
+    const stepMode: ContentGenerationStepMode =
+      params.stepMode ?? (params.executionState ? "durable_chunked" : "background");
+    const totalChunks = Math.max(
+      1,
+      Math.floor(params.totalChunks || params.executionState?.chunkCount || 1)
+    );
+
     const job: ContentGenerationJobRecord = {
       jobId,
       requestId: params.requestId,
@@ -307,6 +350,7 @@ export class ContentGenerationJobStore {
       accessToken,
       accessTokenHash,
       status: "running",
+      stepMode,
       category: params.category || "auto",
       requestedCount,
       createdAt: now,
@@ -317,7 +361,7 @@ export class ContentGenerationJobStore {
         completedCount: 0,
         requestedCount,
         currentChunk: 0,
-        totalChunks: 1,
+        totalChunks,
         updatedAt: now,
       },
       partialPosts: [],
@@ -325,6 +369,7 @@ export class ContentGenerationJobStore {
       failure: null,
       abortController: new AbortController(),
       limitHandle: params.limitHandle || null,
+      executionState: params.executionState ?? null,
     };
 
     this.jobs.set(jobId, job);
@@ -335,10 +380,16 @@ export class ContentGenerationJobStore {
       );
     }
 
-    // Fire-and-forget initial persistence so job creation stays <100ms
+    // Fire-and-forget initial persistence for sync callers; durable callers await persistJobNow(jobId).
     void this.persistJobSnapshot(job);
 
     return { ok: true, job, deduplicated: false };
+  }
+
+  async persistJobNow(jobId: string): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    await this.persistJobSnapshot(job);
   }
 
   getJob(jobId: string): ContentGenerationJobRecord | null {
@@ -354,24 +405,51 @@ export class ContentGenerationJobStore {
     return job;
   }
 
-  async getJobAsync(jobId: string): Promise<ContentGenerationJobRecord | null> {
+  async getJobAsync(
+    jobId: string,
+    options?: { forceRefresh?: boolean }
+  ): Promise<ContentGenerationJobRecord | null> {
     const inMem = this.getJob(jobId);
-    if (inMem) return inMem;
-    if (!isValidJobId(jobId) || !this.firestoreDb) return null;
+    // Fix multi-instance Cloud Run split-brain: if this instance is NOT actively executing
+    // a lease for a running job (or caller asks for forceRefresh), read fresh state from Firestore
+    // so polls/advances never get stuck on a stale in-memory "running" copy.
+    const shouldRefreshFromFirestore =
+      Boolean(this.firestoreDb) &&
+      isValidJobId(jobId) &&
+      (!inMem ||
+        options?.forceRefresh === true ||
+        (inMem.status === "running" &&
+          inMem.ownerUserId !== "anonymous" &&
+          !this.localActiveLeases.has(jobId)));
+
+    if (!shouldRefreshFromFirestore) {
+      return inMem;
+    }
 
     try {
       const snap = await withBoundedTimeout(
-        this.firestoreDb.collection(FIRESTORE_COLLECTION).doc(jobId).get(),
+        this.firestoreDb!.collection(FIRESTORE_COLLECTION).doc(jobId).get(),
         FIRESTORE_OP_TIMEOUT_MS,
         null
       );
-      if (!snap || !snap.exists) return null;
+      if (!snap || !snap.exists) {
+        return inMem;
+      }
       const hydrated = this.hydrateFromFirestoreDoc(snap.id, snap.data());
-      if (!hydrated) return null;
+      if (!hydrated) return inMem;
 
       const now = Date.now();
       if (hydrated.completedAt !== null && now - hydrated.completedAt > this.finishedJobTtlMs) {
+        this.deleteJobFromMemory(jobId);
         return null;
+      }
+      // Preserve plaintext accessToken & active abortController if already in memory on this instance
+      if (inMem) {
+        if (inMem.accessToken) hydrated.accessToken = inMem.accessToken;
+        hydrated.abortController = inMem.abortController;
+        if (!hydrated.limitHandle && inMem.limitHandle && hydrated.status === "running") {
+          hydrated.limitHandle = inMem.limitHandle;
+        }
       }
       this.jobs.set(hydrated.jobId, hydrated);
       if (hydrated.idempotencyKey) {
@@ -383,7 +461,167 @@ export class ContentGenerationJobStore {
       return hydrated;
     } catch (err: any) {
       console.warn(`[CONTENT_JOBS] Firestore getJobAsync warning for ${jobId}:`, err?.message || err);
-      return null;
+      return inMem;
+    }
+  }
+
+  async acquireAdvanceLease(
+    jobId: string,
+    leaseOwner: string,
+    leaseTtlMs: number = 90_000
+  ): Promise<AcquireAdvanceLeaseResult> {
+    if (!isValidJobId(jobId)) {
+      return { acquired: false, reason: "not_found", job: null };
+    }
+    const now = Date.now();
+
+    if (this.firestoreDb) {
+      const existing = await this.getJobAsync(jobId, { forceRefresh: true });
+      if (!existing) {
+        return { acquired: false, reason: "not_found", job: null };
+      }
+      if (existing.ownerUserId !== "anonymous") {
+        const docRef = this.firestoreDb.collection(FIRESTORE_COLLECTION).doc(jobId);
+        try {
+          const txResult = await withBoundedTimeout(
+            this.firestoreDb.runTransaction(async (tx) => {
+              const snap = await tx.get(docRef);
+              if (!snap.exists) {
+                return { acquired: false as const, reason: "not_found" as const, data: null };
+              }
+              const data = snap.data() as Record<string, any>;
+              if (data.status !== "running") {
+                return { acquired: false as const, reason: "not_running" as const, data };
+              }
+              const execState = data.executionState as ContentGenerationExecutionState | undefined;
+              if (!execState || execState.stepMode !== "durable_chunked") {
+                return { acquired: false as const, reason: "not_chunked" as const, data };
+              }
+              const activeLeaseOwner = execState.leaseOwner;
+              const activeLeaseExpiresAt = Number(execState.leaseExpiresAt || 0);
+              if (activeLeaseOwner && activeLeaseOwner !== leaseOwner && activeLeaseExpiresAt > now) {
+                return { acquired: false as const, reason: "already_leased" as const, data };
+              }
+              const nextExecState: ContentGenerationExecutionState = {
+                ...execState,
+                leaseOwner,
+                leaseExpiresAt: now + leaseTtlMs,
+              };
+              const nextDoc = stripUndefinedDeep({
+                ...data,
+                updatedAt: now,
+                executionState: nextExecState,
+              });
+              tx.set(docRef, nextDoc, { merge: true });
+              return { acquired: true as const, reason: null, data: nextDoc };
+            }),
+            FIRESTORE_OP_TIMEOUT_MS,
+            null
+          );
+
+          if (txResult) {
+            const hydrated = txResult.data ? this.hydrateFromFirestoreDoc(jobId, txResult.data) : null;
+            if (hydrated) {
+              if (existing.accessToken) hydrated.accessToken = existing.accessToken;
+              hydrated.abortController = existing.abortController;
+              this.jobs.set(jobId, hydrated);
+            }
+            if (!txResult.acquired) {
+              return { acquired: false, reason: txResult.reason, job: hydrated || existing };
+            }
+            this.localActiveLeases.add(jobId);
+            return { acquired: true, job: hydrated || existing };
+          }
+        } catch (err: any) {
+          console.warn(`[CONTENT_JOBS] Transactional lease acquire fallback for ${jobId}:`, err?.message || err);
+        }
+      }
+    }
+
+    // In-memory / offline / anonymous fallback
+    const job = this.getJob(jobId);
+    if (!job) {
+      return { acquired: false, reason: "not_found", job: null };
+    }
+    if (job.status !== "running") {
+      return { acquired: false, reason: "not_running", job };
+    }
+    if (!job.executionState || job.executionState.stepMode !== "durable_chunked") {
+      return { acquired: false, reason: "not_chunked", job };
+    }
+    if (
+      job.executionState.leaseOwner &&
+      job.executionState.leaseOwner !== leaseOwner &&
+      job.executionState.leaseExpiresAt > now
+    ) {
+      return { acquired: false, reason: "already_leased", job };
+    }
+    job.executionState.leaseOwner = leaseOwner;
+    job.executionState.leaseExpiresAt = now + leaseTtlMs;
+    job.updatedAt = now;
+    this.localActiveLeases.add(jobId);
+    return { acquired: true, job };
+  }
+
+  async checkpointAdvanceStep(
+    jobId: string,
+    leaseOwner: string,
+    update: {
+      nextOffset: number;
+      acceptedDrafts: any[];
+      failedSlots: Array<{ slotNumber: number; reasons: string[]; errorCode: string }>;
+      partialPosts: unknown[];
+      completedChunks: number;
+      modelCallCount: number;
+      repairAttempts: number;
+      replacementAttempts: number;
+      stage: string;
+      currentChunk: number;
+      totalChunks: number;
+    }
+  ): Promise<ContentGenerationJobRecord | null> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== "running" || !job.executionState) {
+      this.localActiveLeases.delete(jobId);
+      return job || null;
+    }
+    const now = Date.now();
+    job.updatedAt = now;
+    job.partialPosts = [...update.partialPosts];
+    job.progress = {
+      stage: update.stage,
+      completedCount: update.acceptedDrafts.length,
+      requestedCount: job.requestedCount,
+      currentChunk: update.currentChunk,
+      totalChunks: update.totalChunks,
+      updatedAt: now,
+    };
+    job.executionState = {
+      ...job.executionState,
+      nextOffset: update.nextOffset,
+      acceptedDrafts: [...update.acceptedDrafts],
+      failedSlots: [...update.failedSlots],
+      completedChunks: update.completedChunks,
+      modelCallCount: update.modelCallCount,
+      repairAttempts: update.repairAttempts,
+      replacementAttempts: update.replacementAttempts,
+      leaseOwner: job.executionState.leaseOwner === leaseOwner ? null : job.executionState.leaseOwner,
+      leaseExpiresAt: job.executionState.leaseOwner === leaseOwner ? 0 : job.executionState.leaseExpiresAt,
+    };
+    this.localActiveLeases.delete(jobId);
+    await this.persistJobSnapshot(job);
+    return job;
+  }
+
+  async releaseAdvanceLease(jobId: string, leaseOwner: string): Promise<void> {
+    this.localActiveLeases.delete(jobId);
+    const job = this.jobs.get(jobId);
+    if (!job || !job.executionState) return;
+    if (job.executionState.leaseOwner === leaseOwner) {
+      job.executionState.leaseOwner = null;
+      job.executionState.leaseExpiresAt = 0;
+      job.updatedAt = Date.now();
+      await this.persistJobSnapshot(job);
     }
   }
 
@@ -501,6 +739,7 @@ export class ContentGenerationJobStore {
   }
 
   async completeJob(jobId: string, result: Record<string, unknown>): Promise<boolean> {
+    this.localActiveLeases.delete(jobId);
     const job = this.jobs.get(jobId);
     if (!job || job.status !== "running") return false;
     const now = Date.now();
@@ -508,6 +747,14 @@ export class ContentGenerationJobStore {
     job.result = result;
     job.failure = null;
     job.limitHandle = null;
+    if (job.executionState) {
+      job.executionState = {
+        ...job.executionState,
+        limitHandle: null,
+        leaseOwner: null,
+        leaseExpiresAt: 0,
+      };
+    }
     job.updatedAt = now;
     job.completedAt = now;
     const acceptedPosts = Array.isArray((result as any).posts) ? (result as any).posts : [];
@@ -523,6 +770,7 @@ export class ContentGenerationJobStore {
   }
 
   async failJob(jobId: string, failure: ContentGenerationJobFailure): Promise<boolean> {
+    this.localActiveLeases.delete(jobId);
     const job = this.jobs.get(jobId);
     if (!job || job.status !== "running") return false;
     const now = Date.now();
@@ -530,6 +778,14 @@ export class ContentGenerationJobStore {
     job.failure = failure;
     job.result = null;
     job.limitHandle = null;
+    if (job.executionState) {
+      job.executionState = {
+        ...job.executionState,
+        limitHandle: null,
+        leaseOwner: null,
+        leaseExpiresAt: 0,
+      };
+    }
     job.updatedAt = now;
     job.completedAt = now;
     job.progress = {
@@ -542,6 +798,7 @@ export class ContentGenerationJobStore {
   }
 
   cancelJob(jobId: string): { cancelled: boolean; limitHandle: string | null } {
+    this.localActiveLeases.delete(jobId);
     const job = this.jobs.get(jobId);
     if (!job) {
       return { cancelled: false, limitHandle: null };
@@ -550,8 +807,16 @@ export class ContentGenerationJobStore {
       return { cancelled: job.status === "cancelled", limitHandle: null };
     }
     const now = Date.now();
-    const limitHandle = job.limitHandle;
+    const limitHandle = job.limitHandle || job.executionState?.limitHandle || null;
     job.limitHandle = null;
+    if (job.executionState) {
+      job.executionState = {
+        ...job.executionState,
+        limitHandle: null,
+        leaseOwner: null,
+        leaseExpiresAt: 0,
+      };
+    }
     job.status = "cancelled";
     job.updatedAt = now;
     job.completedAt = now;
@@ -569,27 +834,48 @@ export class ContentGenerationJobStore {
     return { cancelled: true, limitHandle };
   }
 
+  async cancelJobAsync(jobId: string): Promise<{ cancelled: boolean; limitHandle: string | null }> {
+    const job = await this.getJobAsync(jobId, { forceRefresh: true });
+    if (!job) {
+      return { cancelled: false, limitHandle: null };
+    }
+    const result = this.cancelJob(jobId);
+    if (result.cancelled) {
+      await this.persistJobSnapshot(job);
+    }
+    return result;
+  }
+
   consumeLimitHandle(jobId: string): string | null {
     const job = this.jobs.get(jobId);
-    if (!job || !job.limitHandle) return null;
-    const handle = job.limitHandle;
+    if (!job) return null;
+    const handle = job.limitHandle || job.executionState?.limitHandle || null;
+    if (!handle) return null;
     job.limitHandle = null;
+    if (job.executionState) {
+      job.executionState.limitHandle = null;
+    }
     return handle;
   }
 
-  toPublicResponse(job: ContentGenerationJobRecord): ContentGenerationJobPublicResponse {
+  toPublicResponse(
+    job: ContentGenerationJobRecord,
+    extra?: { inProgress?: boolean }
+  ): ContentGenerationJobPublicResponse {
     const endTime = job.completedAt ?? Date.now();
     const base: ContentGenerationJobPublicResponse = {
       jobId: job.jobId,
       requestId: job.requestId,
       ...(job.idempotencyKey ? { idempotencyKey: job.idempotencyKey } : {}),
       status: job.status,
+      ...(job.stepMode === "durable_chunked" ? { stepMode: "durable_chunked" as const } : {}),
       category: job.category,
       requestedCount: job.requestedCount,
       progress: { ...job.progress },
       ...(job.partialPosts.length > 0 && job.status === "running"
         ? { partialPosts: job.partialPosts }
         : {}),
+      ...(extra?.inProgress ? { inProgress: true } : {}),
       elapsedMs: Math.max(0, endTime - job.createdAt),
     };
 
@@ -622,8 +908,17 @@ export class ContentGenerationJobStore {
         this.deleteJobFromMemory(jobId);
         removed++;
       } else if (job.status === "running" && now - job.createdAt > this.runningJobMaxAgeMs) {
-        const unreleasedHandle = job.limitHandle;
+        this.localActiveLeases.delete(jobId);
+        const unreleasedHandle = job.limitHandle || job.executionState?.limitHandle || null;
         job.limitHandle = null;
+        if (job.executionState) {
+          job.executionState = {
+            ...job.executionState,
+            limitHandle: null,
+            leaseOwner: null,
+            leaseExpiresAt: 0,
+          };
+        }
         try {
           job.abortController.abort("Generation job exceeded maximum lifetime");
         } catch {
@@ -672,11 +967,13 @@ export class ContentGenerationJobStore {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;
     }
+    this.localActiveLeases.clear();
     this.jobs.clear();
     this.idempotencyIndex.clear();
   }
 
   private deleteJobFromMemory(jobId: string): void {
+    this.localActiveLeases.delete(jobId);
     const job = this.jobs.get(jobId);
     if (job?.idempotencyKey) {
       const composite = this.getIdempotencyCompositeKey(job.ownerUserId, job.idempotencyKey);
@@ -713,6 +1010,7 @@ export class ContentGenerationJobStore {
         userId: job.ownerUserId,
         accessTokenHash: job.accessTokenHash,
         status: job.status,
+        stepMode: job.stepMode,
         category: job.category,
         requestedCount: job.requestedCount,
         createdAt: job.createdAt,
@@ -722,6 +1020,11 @@ export class ContentGenerationJobStore {
         partialPosts: job.partialPosts,
         result: job.result,
         failure: job.failure,
+        // Persist server-only executionState while job is running; drop body once terminal to keep Firestore docs lean
+        executionState:
+          job.status === "running" && job.executionState
+            ? job.executionState
+            : null,
       });
       await withBoundedTimeout(
         this.firestoreDb
@@ -750,6 +1053,17 @@ export class ContentGenerationJobStore {
     ) {
       return null;
     }
+    const rawExec =
+      data.executionState &&
+      typeof data.executionState === "object" &&
+      data.executionState.stepMode === "durable_chunked"
+        ? (data.executionState as ContentGenerationExecutionState)
+        : null;
+    const stepMode: ContentGenerationStepMode =
+      data.stepMode === "durable_chunked" || rawExec?.stepMode === "durable_chunked"
+        ? "durable_chunked"
+        : "background";
+
     return {
       jobId: docId,
       requestId: typeof data.requestId === "string" ? data.requestId : `req_hydrated_${docId}`,
@@ -758,6 +1072,7 @@ export class ContentGenerationJobStore {
       accessToken: null,
       accessTokenHash: typeof data.accessTokenHash === "string" ? data.accessTokenHash : "",
       status,
+      stepMode,
       category: typeof data.category === "string" ? data.category : "auto",
       requestedCount: typeof data.requestedCount === "number" ? data.requestedCount : 1,
       createdAt: typeof data.createdAt === "number" ? data.createdAt : Date.now(),
@@ -769,7 +1084,7 @@ export class ContentGenerationJobStore {
             completedCount: Number(data.progress.completedCount || 0),
             requestedCount: Number(data.progress.requestedCount || data.requestedCount || 1),
             currentChunk: Number(data.progress.currentChunk || 0),
-            totalChunks: Number(data.progress.totalChunks || 1),
+            totalChunks: Number(data.progress.totalChunks || rawExec?.chunkCount || 1),
             updatedAt: Number(data.progress.updatedAt || Date.now()),
           }
         : {
@@ -777,14 +1092,15 @@ export class ContentGenerationJobStore {
             completedCount: 0,
             requestedCount: Number(data.requestedCount || 1),
             currentChunk: 0,
-            totalChunks: 1,
+            totalChunks: rawExec?.chunkCount || 1,
             updatedAt: Date.now(),
           },
       partialPosts: Array.isArray(data.partialPosts) ? data.partialPosts : [],
       result: data.result && typeof data.result === "object" ? data.result : null,
       failure: data.failure && typeof data.failure === "object" ? data.failure : null,
       abortController: new AbortController(),
-      limitHandle: null,
+      limitHandle: status === "running" && rawExec?.limitHandle ? rawExec.limitHandle : null,
+      executionState: status === "running" ? rawExec : null,
     };
   }
 }

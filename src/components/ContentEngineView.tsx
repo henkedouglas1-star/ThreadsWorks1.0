@@ -1842,14 +1842,10 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       }
       controller = new AbortController();
       abortControllerRef.current = controller;
-      const timeoutMs =
-        count >= 32 ? 360000 : count >= 16 ? 290000 : count >= 7 ? 260000 : count >= 4 ? 195000 : 135000;
-      timeoutId = setTimeout(() => {
-        isTimeoutTriggered = true;
-        try {
-          controller?.abort(`Generation request timed out after ${timeoutMs / 1000} seconds`);
-        } catch {}
-      }, timeoutMs);
+      // Durable chunked generation enforces bounded per-step timeouts (95s/chunk) and stall
+      // detection inside runResilientBatchGeneration rather than cancelling active jobs on a
+      // rigid global wall-clock timer.
+      timeoutId = null;
 
       clientRequestId = `req_client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       requestUrl = "/api/generate-posts-jobs";
@@ -1956,8 +1952,11 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     const idempotencyKey = createIdempotencyKey();
 
     try {
-      setGenerationStatusLabel("Generating...");
+      setGenerationStatusLabel(count > 1 ? `Starting (0/${count})...` : "Generating...");
       let data: any;
+      let lastRenderedPartialCount = 0;
+      const previewCategory: "attention" | "trust" | "sales" =
+        targetCat === "trust" || targetCat === "sales" ? targetCat : "attention";
       try {
         const result = await runResilientBatchGeneration({
           payloadString,
@@ -1967,6 +1966,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           targetCategory: targetCat,
           requestedCount: count,
           signal: controller.signal,
+          stepTimeoutMs: 95_000,
+          maxStallMs: 180_000,
           getAuthToken: async () => {
             try {
               return auth.currentUser ? await auth.currentUser.getIdToken() : null;
@@ -1975,21 +1976,64 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             }
           },
           onProgress: (progress, meta) => {
+            const totalChunks = Math.max(1, progress.totalChunks || 1);
+            const nextChunk = Math.min(totalChunks, Math.max(1, (progress.currentChunk || 0) + 1));
             if (meta?.reconnecting) {
-              setGenerationStatusLabel("Reconnecting...");
+              setGenerationStatusLabel(
+                progress.completedCount > 0
+                  ? `Reconnecting (${progress.completedCount}/${progress.requestedCount} saved)...`
+                  : "Reconnecting..."
+              );
             } else if (progress.stage === "recovering" && progress.requestedCount > 1) {
               setGenerationStatusLabel(
                 `Recovering (${progress.completedCount}/${progress.requestedCount})...`
               );
             } else if (progress.completedCount > 0 && progress.requestedCount > 1) {
               setGenerationStatusLabel(
-                `Generating (${progress.completedCount}/${progress.requestedCount})...`
+                totalChunks > 1
+                  ? `Generated ${progress.completedCount}/${progress.requestedCount} (chunk ${nextChunk}/${totalChunks})...`
+                  : `Generating (${progress.completedCount}/${progress.requestedCount})...`
               );
+            } else if (progress.stage === "queued" && totalChunks > 1) {
+              setGenerationStatusLabel(`Queued (0/${progress.requestedCount} • ${totalChunks} chunks)...`);
+            } else if (totalChunks > 1) {
+              setGenerationStatusLabel(`Writing chunk ${nextChunk}/${totalChunks}...`);
             } else {
               setGenerationStatusLabel("Generating...");
             }
+
+            if (
+              Array.isArray(meta?.partialPosts) &&
+              meta.partialPosts.length > lastRenderedPartialCount
+            ) {
+              lastRenderedPartialCount = meta.partialPosts.length;
+              const incrementalPosts = meta.partialPosts.map((p: any, idx: number) => {
+                const rawParts =
+                  Array.isArray(p.threadParts) && p.threadParts.length > 0
+                    ? p.threadParts
+                    : [p.singlePost || p.hook || ""];
+                return {
+                  id: `${previewCategory}-preview-${idx}`,
+                  title: p.title || `${previewCategory.toUpperCase()} Draft #${idx + 1}`,
+                  hook: p.hook || rawParts[0] || "",
+                  singlePost: rawParts[0] || "",
+                  threadParts: rawParts,
+                  explanation: p.explanation || "",
+                  pillar: p.pillar || previewCategory,
+                  category: previewCategory,
+                  cta: p.cta || "",
+                  ctaType: p.ctaDecision === "include" ? "destination" : "natural",
+                  ctaText: p.cta || "",
+                  ctaDecision: p.ctaDecision || "",
+                  ctaStrategy: p.ctaStrategy || ""
+                };
+              });
+              setPostsForCategory(previewCategory, incrementalPosts);
+              setActiveCategory(previewCategory);
+            }
+
             console.log(
-              `[ThreadsWorks Pipeline] ${clientRequestId} • Progress: ${progress.stage} (${progress.completedCount}/${progress.requestedCount})${meta?.reconnecting ? " [reconnecting]" : ""}`
+              `[ThreadsWorks Pipeline] ${clientRequestId} • Progress: ${progress.stage} (${progress.completedCount}/${progress.requestedCount}, chunk ${progress.currentChunk}/${totalChunks})${meta?.reconnecting ? " [reconnecting]" : ""}`
             );
           }
         });
