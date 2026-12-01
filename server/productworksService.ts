@@ -276,6 +276,25 @@ export interface ProductWorksDispatchConfigStatus {
   hasOidcIdentity: boolean;
 }
 
+function resolveProductWorksWorkerTarget(env: NodeJS.ProcessEnv) {
+  const base = env.PRODUCTWORKS_WORKER_BASE_URL?.trim();
+  let origin: string | undefined;
+  if (base) {
+    try {
+      const url = new URL(base);
+      if (url.protocol === "https:" && !url.username && !url.password &&
+          url.pathname === "/" && !url.search && !url.hash) {
+        origin = url.origin;
+      }
+    } catch {
+      // Invalid worker targets are reported by the dispatch configuration check.
+    }
+  }
+  const audience = env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE?.split(",")
+    .map(value => value.trim()).find(Boolean) || origin;
+  return { base, origin, audience };
+}
+
 export function resolveProductWorksDispatchConfig(
   env: NodeJS.ProcessEnv = process.env
 ): ProductWorksDispatchConfigStatus {
@@ -283,8 +302,7 @@ export function resolveProductWorksDispatchConfig(
   const project = env.PRODUCTWORKS_TASKS_PROJECT?.trim();
   const region = env.PRODUCTWORKS_TASKS_REGION?.trim();
   const queue = env.PRODUCTWORKS_TASKS_QUEUE?.trim();
-  const base = env.PRODUCTWORKS_WORKER_BASE_URL?.trim();
-  const audience = env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE?.trim();
+  const { base, origin, audience } = resolveProductWorksWorkerTarget(env);
   const email = (env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL || env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL)?.trim();
 
   if (!project) missingVars.push("PRODUCTWORKS_TASKS_PROJECT");
@@ -294,21 +312,7 @@ export function resolveProductWorksDispatchConfig(
   if (!audience) missingVars.push("PRODUCTWORKS_WORKER_OIDC_AUDIENCE");
   if (!email) missingVars.push("PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL");
 
-  let baseUrlValid = false;
-  if (base) {
-    try {
-      const parsed = new URL(base);
-      baseUrlValid =
-        parsed.protocol === "https:" &&
-        !parsed.username &&
-        !parsed.password &&
-        parsed.pathname === "/" &&
-        !parsed.search &&
-        !parsed.hash;
-    } catch {
-      baseUrlValid = false;
-    }
-  }
+  const baseUrlValid = Boolean(origin);
 
   const hasWorkerSecret = Boolean((env.PRODUCTWORKS_WORKER_SECRET || env.CRON_SECRET_KEY || "").trim());
   const hasOidcIdentity = Boolean(email && audience);
@@ -337,19 +341,17 @@ export async function dispatchProductWorksTask(job: Pick<ProductJob, "id" | "att
   const project = env.PRODUCTWORKS_TASKS_PROJECT?.trim();
   const region = env.PRODUCTWORKS_TASKS_REGION?.trim();
   const queue = env.PRODUCTWORKS_TASKS_QUEUE?.trim();
-  const base = env.PRODUCTWORKS_WORKER_BASE_URL?.trim();
-  const audience = env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE?.trim();
+  const { base, origin, audience } = resolveProductWorksWorkerTarget(env);
   const email = (env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL || env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL)?.trim();
   if (!project || !region || !queue || !base || !audience || !email) return false;
-  const origin = new URL(base);
-  if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) throw new Error("Invalid ProductWorks worker base URL");
+  if (!origin) throw new Error("Invalid ProductWorks worker base URL");
   const parent = `projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(region)}/queues/${encodeURIComponent(queue)}`;
   const url = `https://cloudtasks.googleapis.com/v2/${parent}/tasks`;
   const generation = job.dispatchGeneration ?? (job.attempts || 1);
   const body = { task: {
     name: `${parent}/tasks/${job.id}-${generation}`,
     dispatchDeadline: "1800s",
-    httpRequest: { httpMethod: "POST", url: `${origin.origin}/api/productworks/worker/run/${encodeURIComponent(job.id)}`,
+    httpRequest: { httpMethod: "POST", url: `${origin}/api/productworks/worker/run/${encodeURIComponent(job.id)}`,
       headers: { "Content-Type": "application/json" }, body: Buffer.from(JSON.stringify({ generation })).toString("base64"),
       oidcToken: { serviceAccountEmail: email, audience } }
   }};
