@@ -41,16 +41,16 @@ Permanent chronological log maintained across all AI and human development sessi
 4. **Structured Error Logging Gap (`KI-003`):** No global `X-Request-Id` middleware or redacted structured JSON error logger exists across Express routes.
 5. **CI Workflow Gaps (`KI-005`):** `threadsworks-validation.yml` does not run on `push` to `main`; `cloud-run-release-inspection.yml` only inspects `us-west1`.
 
+### Permanent Knowledge System Ratified (PR #96 — Complete 14-File System)
+- Reconciled `AGENTS.md` with all 26 sections of the **ContentPaysUs Permanent Engineering & Product Constitution** while preserving all existing ThreadsWorks Core Engine Rules, 15 Development Prompt Protocols, and Standard Core Protocol.
+- Completed the full 14-file repository intelligence suite: `AGENTS.md`, `docs/PRODUCT_VISION.md`, `docs/MASTER_BACKLOG.md`, `docs/CURRENT_STATE.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `docs/COMPLETED_TASKS.md`, `docs/APPLICATION_READINESS.md` (10-stage taxonomy + 6 validation levels), `docs/DEPLOYMENT_RUNBOOK.md`, `docs/DEVELOPMENT_LOG.md`, `docs/NEXT_SESSION.md`, `docs/SECURITY.md`, and `docs/COST_MANAGEMENT.md`.
+
 ### Immediate Next Actions (Executed & Queued)
-- **PR #96 (`docs/persistent-development-memory`, commit `f03b40d`)**: Opened and passed GitHub CI (`validate: pass`).
-- **PR #97 (`fix/p0-infra-logging-worker-membership`, commit `978b8a5`)**: Opened resolving `KI-002`, `KI-003`, `KI-004`, and `KI-005`:
-  - `server/structuredLogger.ts` + `server.ts` (global `X-Request-Id`, redacted structured JSON error logging, `/api/health` runtime metadata, global Express error middleware)
-  - `server/productworksService.ts` + `server/productworksRoutes.ts` (OIDC audience origin fallback & trailing-slash normalization, non-secret 401 diagnostics, bounded transient Cloud Tasks retries with stable task identity)
-  - `server/postArtRouter.ts` + `server/generationLimitService.ts` (unified server-authoritative `getUserEntitlements` parity for verified owner, Pro, and ContentPaysBundle)
-  - `.github/workflows/threadsworks-validation.yml` (`push: main` trigger) + `.github/workflows/cloud-run-release-inspection.yml` (dual-region `us-west1` + `us-west2` non-secret inspection)
-  - `tests/p0InfraWorkerMembership.test.ts` — Full validation passed locally (**400 / 400 tests**, `tsc --noEmit` 0 errors, `npm run build` + `node --check dist/server.cjs` pass).
-- **Next Recommended Merges & Live Actions**:
-  1. Merge **PR #96** (Persistent Memory) and **PR #97** (P0 Fixes) to `main`.
-  2. Review and merge **PR #93** (ProductWorks foreground recovery during dispatch outages) and **PR #95** (StoreWorks Free Digital Product Marketplace); close superseded PRs **#86**, **#89**, **#91**, and **#92**.
-  3. Trigger `Cloud Run release inspection` on `main` (via GitHub Actions) to inspect West1 vs West2 env presence and verify `firebase.json` Hosting routing (`KI-001`).
+- **PR #96 (`docs/persistent-development-memory`)**: Permanent Knowledge System + Constitution.
+- **PR #97 (`fix/p0-infra-logging-worker-membership`, commit `978b8a5`)**: Resolves `KI-002`, `KI-003`, `KI-004`, and `KI-005` — **400 / 400** tests pass (L1–L2).
+- **Next Autonomous Code Track (Track 02 — SEC-004)**: Harden/delegate legacy `/api/stripe/create-checkout-session` and `/api/stripe/create-portal-session` onto `server/billingCheckoutService.ts` (eliminating email-only Stripe customer lookup and arbitrary return URL redirects).
+- **Founder Manual GCP Actions**:
+  1. Merge **PR #96** and **PR #97** to `main`.
+  2. Review and merge **PR #93** (ProductWorks foreground recovery) and **PR #95** (StoreWorks Free Marketplace); close superseded PRs **#86**, **#89**, **#91**, and **#92**.
+  3. Trigger `Cloud Run release inspection` on `main` (GitHub Actions) to inspect West1 vs West2 env presence and verify `firebase.json` Hosting routing (`KI-001`).
   4. Trigger `Cloud Run release image` on `main`, roll out to Preview (`us-west2`) first, verify owner access + ProductWorks retry, then promote to Production (`us-west1`).

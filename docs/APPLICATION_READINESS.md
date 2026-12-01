@@ -3,58 +3,67 @@
 **Last Updated:** 2026-12-01  
 **Source of Truth:** `src/data/contentPaysUsRegistry.ts`, `src/data/ecosystemToolRegistry.ts`, `server/ecosystemRoutes.ts`, `server/productworksRoutes.ts`, `server.ts`
 
-Every application in the ecosystem must pass its acceptance criteria on real infrastructure (not solely mocked tests) before being promoted to `Production Certified`.
+### Readiness Taxonomy (Constitution Section 15)
+`Concept` · `Planned` · `In Development` · `Implemented` · `Locally Validated` · `Preview Validated` · `Production Validated` · `Customer Validated` · `Blocked` · `Deprecated`
+
+### Validation Levels (Constitution Section 14)
+- **L1:** Compiles (`tsc --noEmit`, `npm run build`)
+- **L2:** Unit tests pass (`THREADSWORKS_TEST_OFFLINE=1 npm test`)
+- **L3:** Integration tests pass (real Firebase/Stripe/Gemini/Tasks)
+- **L4:** Preview works (`us-west2`)
+- **L5:** Production works (`us-west1`, `threadsworks.com`)
+- **L6:** Real customer workflow succeeds
 
 ---
 
 ## 1. Independent Destinations & Core Platform
 
-| Destination | Registry Status | Code Implementation | Production Verification Status | Acceptance Criteria |
+| Destination | UI Label | Readiness Classification | Highest Validation | Evidence & Remaining Acceptance Gate |
 | --- | --- | --- | --- | --- |
-| **ContentPaysUs Academy** (`/learn`, `/academy`) | `Available` | Complete (`AcademyHub`, `AcademyLessonPlayer`, `courseFirstSale.ts`, `courseFirst1000Followers.ts`, Firestore progress + AI accelerators) | Implemented, unverified live | Course access, lesson completion persistence, PDF worksheets, membership gates, and weekly First Sale experience verified live. |
-| **First Sale Engine** (`/workspace`) | `Available` | Complete (`FirstSaleEnginePanel.tsx`, 12 milestones backed by real workspace records) | Implemented, unverified live | Real milestone progression across apps without fabricated sales data. |
-| **Free Digital Product Marketplace** (`/marketplace`) | Pending PR #95 | Implemented on open PR #95 (`feat/storeworks-free-marketplace`) | Not yet merged to `main` | Public browse/search/filter/download, creator profiles, authenticated upload/unpublish, abuse reporting, mobile usability. |
+| **ContentPaysUs Academy** (`/learn`, `/academy`) | `Available` | **Locally Validated** | L2 | `courseFirstSale.ts`, `courseFirst1000Followers.ts`, `tests/academyCurriculum.test.ts`, prerendered SEO pass. Needs L4/L5 live course progress & Club gate QA. |
+| **First Sale Engine** (`/workspace`) | `Available` | **Locally Validated** | L2 | `FirstSaleEnginePanel.tsx` & `tests/contentPaysUsPhase21.test.ts` pass. Needs L4/L5 live milestone progression check. |
+| **Free Digital Product Marketplace** (`/marketplace`) | Pending PR #95 | **Implemented** (PR #95) | L2 (PR #95 CI) | Implemented on open PR #95 (`feat/storeworks-free-marketplace`). Merge, then run L4/L5 browse/upload/download/mobile QA. |
 
 ---
 
 ## 2. Category 1 — Create & Sell (10 Applications)
 
-| # | App | Registry Status | Backend & UI State | Live Readiness | Remaining Blockers / Acceptance Gate |
-| --- | --- | --- | --- | --- | --- |
-| 1 | **ThreadsWorks** | `Available` | Full engine (`server.ts`, `bulkScheduleRouter`, `postArtRouter`, `PostResponder`, `CalendarView`, `AnalyticsView`) | Production (needs verification pass) | Verify 1/4/7 generation reliability, PostArt errors & unified entitlements, Analyze My Business load, Schedule All 7-day plan, 24h analytics & >1,000-view alerts. |
-| 2 | **ProductWorks** | `In Development` | Full 5-stage Studio + Editor + PDF/DOCX/MD/JSON exports + Durable Worker + Legacy Launch Kit | **Blocked by P0 Infra** | Cloud Tasks/Scheduler OIDC auth & live sweep, 5 consecutive live generations + restart recovery, mobile layout polish, all 5 native handoffs, real export QA. Keep `In Development` until passed. |
-| 3 | **CreatorWorks** | `Available` | 11 AI brand/positioning/voice tools in `ecosystemToolRegistry.ts` + profile sync | Implemented, unverified live | Verify end-to-end tool runs, Shared Intelligence write-back, and export formats. |
-| 4 | **DemandWorks** | `In Development` | 7 AI research tools + Brave Search API route (`/api/ecosystem/demand/research`); `live_market_scrape` gated | Partially implemented | Configure `BRAVE_SEARCH_API_KEY`, verify source synthesis & project save, budget controls. |
-| 5 | **OfferWorks** | `Available` | 11 AI offer-structuring tools + cross-app transfer | Implemented, unverified live | Verify ProductWorks → OfferWorks receiver & persistence (reconcile PR #88). |
-| 6 | **ContentWorks** | `Available` | 10 editorial strategy tools + 1-click transfer to ThreadsWorks | Implemented, unverified live | Verify transfer into ThreadsWorks drafts & Content Brain grounding. |
-| 7 | **FunnelWorks** | `In Development` | Funnel/email builders + Firestore lead capture (`/api/ecosystem/crm/*`) + Launch Kit routes | Partially implemented | Outbound ESP/SMTP email delivery not yet integrated; keep `In Development` until configured. |
-| 8 | **SalesWorks** (CRMWorks) | `Available` | Persistent Firestore CRM contacts/pipeline (`/api/ecosystem/crm/contacts`) + AI sales tools | Implemented, unverified live | Verify CRUD isolation, lead intake from FunnelWorks, deal-to-FinanceWorks flow. |
-| 9 | **StoreWorks** | `In Development` | Persistent Firestore listings (`/api/ecosystem/store/listings`); Free Marketplace in PR #95 | Partially implemented | Merge & verify PR #95 free marketplace; defer Stripe Connect seller payouts to paid marketplace phase. |
-| 10 | **DeliveryWorks** | `Available` | Persistent digital delivery & course records (`/api/ecosystem/delivery/items`) | Implemented, unverified live | Verify ProductWorks → DeliveryWorks handoff & buyer access control. |
+| # | App | UI Label | Readiness Classification | Highest Validation | Evidence & Remaining Acceptance Gate |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | **ThreadsWorks** | `Available` | **Locally Validated** (Live, needs L5/L6 verification pass) | L2 (repo) / Live prod | 1/4/7 generation, Post Responder screenshots, PostArt, Bulk Schedule, Analytics pass L2 (400/400 on PR #97). Verify live 1/4/7 reliability, PostArt unified entitlements, Analyze My Business load, and 24h analytics. |
+| 2 | **ProductWorks** | `In Development` | **Blocked** (Infra: Cloud Tasks/Scheduler OIDC) | L2 | Studio 5-stage UI, durable worker, PDF/DOCX/MD/JSON exports pass L2 (`productworksPhase1–4` + `p0InfraWorkerMembership` tests). Blocked on live GCP Cloud Tasks/Scheduler OIDC & L4/L5 certification. Keep `In Development` until L5 passes. |
+| 3 | **CreatorWorks** | `Available` | **Locally Validated** | L2 | 11 AI brand/positioning/voice tools in registry (`tests/contentPaysUsEcosystem.test.ts`). Needs L4/L5 live run & Shared Intelligence write-back QA. |
+| 4 | **DemandWorks** | `In Development` | **In Development** | L2 | 7 AI research tools + Brave Search route (`tests/demandResearch.test.ts`); `live_market_scrape` gated. Requires `BRAVE_SEARCH_API_KEY` & L4/L5 QA. |
+| 5 | **OfferWorks** | `Available` | **Locally Validated** | L2 | 11 AI offer tools live in registry. Reconcile PR #88 receiver and run L4/L5 QA. |
+| 6 | **ContentWorks** | `Available` | **Locally Validated** | L2 | 10 editorial strategy tools + ThreadsWorks handoff. Needs L4/L5 QA. |
+| 7 | **FunnelWorks** | `In Development` | **In Development** | L2 | Funnel/email builders + Firestore lead capture + Launch Kit pass L2 (`tests/funnelworksValidation.test.ts`). Outbound ESP/SMTP email delivery not yet integrated. |
+| 8 | **SalesWorks** (CRMWorks) | `Available` | **Locally Validated** | L2 | Persistent Firestore CRM (`/api/ecosystem/crm/contacts`) + sales tools pass L2 (`tests/salesCommunicator.test.ts`). Needs L4/L5 QA. |
+| 9 | **StoreWorks** | `In Development` | **In Development** | L2 | Persistent listings live; Free Marketplace ready in PR #95; Stripe Connect seller payouts deferred to paid phase. |
+| 10 | **DeliveryWorks** | `Available` | **Locally Validated** | L2 | Persistent delivery & course items (`/api/ecosystem/delivery/items`). Reconcile PR #88 handoff and run L4/L5 QA. |
 
 ---
 
 ## 3. Category 2 — Connect & Grow (7 Applications)
 
-| # | App | Registry Status | Backend & UI State | Live Readiness | Remaining Blockers / Acceptance Gate |
-| --- | --- | --- | --- | --- | --- |
-| 11 | **CommunityWorks** | `Available` | Firestore feed, posts, interactions, groups, DMs, report/block moderation (`/api/ecosystem/community/*`) | Implemented, unverified live | Verify buyers/sellers community experience, creator profile linking to Marketplace, moderation controls. |
-| 12 | **MeetingWorks** | `In Development` | Persistent rooms, invites, agendas, chat, AI summaries (`/api/ecosystem/meetings`) | Partially implemented | Live WebRTC audio/video/screen-share requires TURN/SFU media infrastructure. |
-| 13 | **ProofWorks** | `Available` | Persistent verification-tagged proof library (`/api/ecosystem/proof`) | Implemented, unverified live | Verify tier labels (self-reported vs verified) and DeliveryWorks intake. |
-| 14 | **TeamWorks** | `Available` | Shared workspaces, roles, tasks/milestones (`/api/ecosystem/team/workspaces`) | Implemented, unverified live | Verify multi-member role enforcement and cross-user isolation. |
-| 15 | **AffiliateWorks** | `Available` | Affiliate program builder (`/api/ecosystem/affiliates`) + Partner Hub (`/api/partner/*`, 50% rate) | Implemented, unverified live | Verify live referral attribution, self-referral blocking, and commission ledger accuracy. |
-| 16 | **TopicSniper** | `Available` | Integrated in registry & `/api/topic-sniper` (`server/topicSniper.ts`, `TopicSniper.tsx`) | Implemented, unverified live | Verify workspace integration, buyer-intent targeting quality, and direct Post Responder handoff. |
-| 17 | **GrowthWorks** | `Available` | Real Firestore analytics rollup (`/api/ecosystem/growth/summary`, zero synthetic metrics) | Implemented, unverified live | Verify alignment with synced Threads platform metrics. |
+| # | App | UI Label | Readiness Classification | Highest Validation | Evidence & Remaining Acceptance Gate |
+| ---: | --- | --- | --- | --- | --- |
+| 11 | **CommunityWorks** | `Available` | **Locally Validated** | L2 | Feed, interactions, groups, DMs, moderation (`/api/ecosystem/community/*`). Buyers/sellers community & marketplace profile linking not started. |
+| 12 | **MeetingWorks** | `In Development` | **In Development** | L2 | Persistent rooms, invites, agendas, chat, AI summaries live; live audio/video/screen-share requires WebRTC TURN/SFU infrastructure. |
+| 13 | **ProofWorks** | `Available` | **Locally Validated** | L2 | Verification-tagged proof library (`/api/ecosystem/proof`). Needs L4/L5 QA. |
+| 14 | **TeamWorks** | `Available` | **Locally Validated** | L2 | Shared workspaces & role boards (`/api/ecosystem/team/workspaces`). Needs L4/L5 multi-member isolation QA. |
+| 15 | **AffiliateWorks** | `Available` | **Locally Validated** | L2 | Affiliate builder + Partner Hub (`server/partnerService.ts`, 50% rate). Needs L4/L5 Stripe referral attribution QA. |
+| 16 | **TopicSniper** | `Available` | **Locally Validated** | L2 | Registered in workspace & `/api/topic-sniper` (`tests/topicSniper.test.ts`). Post Responder direct handoff pending. |
+| 17 | **GrowthWorks** | `Available` | **Locally Validated** | L2 | Real Firestore analytics rollup (`/api/ecosystem/growth/summary`, zero synthetic metrics). Needs L4/L5 comparison against Threads Insights. |
 
 ---
 
 ## 4. Category 3 — Automate & Scale (4 Applications)
 
-| # | App | Registry Status | Backend & UI State | Live Readiness | Remaining Blockers / Acceptance Gate |
-| --- | --- | --- | --- | --- | --- |
-| 18 | **AutomationWorks** | `Available` | Persistent workflows, approval gates, idempotent run engine (`/api/ecosystem/automations/*`) | Implemented, unverified live | Verify Product Saved → Promo and Order → Delivery runs with approval enforcement. |
-| 19 | **FinanceWorks** | `Available` | Persistent expense/revenue ledger & invoice export (`/api/ecosystem/finance/entries`) | Implemented, unverified live | Verify P&L excludes Stripe test transactions and invoice downloads work on mobile/desktop. |
-| 20 | **AdsWorks** | `In Development` | Ad copy, video script, budget/targeting AI planners | Partially implemented | Live Ad Platform OAuth (Meta/Google Ads) and spend sync not built; keep `In Development`. |
-| 21 | **Project Z** | `Available` | Isolated experimental sandbox in `ecosystemToolRegistry.ts` | Implemented, unverified live | Confirm strict read-only separation from production CRM/billing records. |
+| # | App | UI Label | Readiness Classification | Highest Validation | Evidence & Remaining Acceptance Gate |
+| ---: | --- | --- | --- | --- | --- |
+| 18 | **AutomationWorks** | `Available` | **Locally Validated** | L2 | Persistent trigger-condition-action workflows with approval gates & idempotent runs (`/api/ecosystem/automations/*`). Needs L4/L5 QA. |
+| 19 | **FinanceWorks** | `Available` | **Locally Validated** | L2 | Expense ledger, verified revenue rollups, HTML/CSV/print-PDF invoices (`/api/ecosystem/finance/entries`). Needs L4/L5 QA. |
+| 20 | **AdsWorks** | `In Development` | **In Development** | L2 | Ad copy/video/budget planners live; Meta/Google Ads OAuth & live spend sync not started. |
+| 21 | **Project Z** | `Available` | **Locally Validated** | L2 | Isolated experimental sandbox in `ecosystemToolRegistry.ts`. Confirm read-only separation in L4/L5 QA. |
 
-*Note: `IntelligenceWorks` / Shared Intelligence Hub is implemented as a cross-cutting platform layer (`server/sharedIntelligenceService.ts`, `/api/ecosystem/intelligence/*`, `/api/intelligence/context`) rather than a 22nd standalone app; `CRMWorks` capabilities live inside `SalesWorks`.*
+*Note: `IntelligenceWorks` / Shared Intelligence Hub is implemented as a cross-cutting platform service (`server/sharedIntelligenceService.ts`, `/api/ecosystem/intelligence/*`, `/api/intelligence/context`); `CRMWorks` lives inside `SalesWorks`.*
