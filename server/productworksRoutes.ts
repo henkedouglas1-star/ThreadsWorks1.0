@@ -352,6 +352,7 @@ export function createProductWorksRouter(
         input: req.body || {},
         projectId: typeof req.body?.projectId === "string" ? req.body.projectId : undefined,
         aiProvider: options?.aiProvider,
+        allowForeground: req.body?.allowForeground === true,
         runInline: options?.runInline
       });
       return res.status(202).json({
@@ -379,12 +380,26 @@ export function createProductWorksRouter(
     }
   });
 
+  router.post("/jobs/:id/advance", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const job = await executeProductGenerationJob(db, req.params.id, {
+        foregroundOwnerId: caller.uid,
+        aiProvider: options?.aiProvider
+      });
+      return res.json({ success: true, job });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not continue product generation.");
+    }
+  });
+
   // POST /api/productworks/jobs/:id/retry
   router.post("/jobs/:id/retry", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
     try {
       const job = await retryProductGenerationJob(db, caller.uid, req.params.id, {
         aiProvider: options?.aiProvider,
+        allowForeground: req.body?.allowForeground === true,
         runInline: options?.runInline
       });
       return res.status(202).json({ success: true, jobId: job.id, status: job.status, job });
@@ -432,6 +447,7 @@ export function createProductWorksRouter(
     try {
       const result = await retryProductById(db, caller.uid, req.params.id, {
         aiProvider: options?.aiProvider,
+        allowForeground: req.body?.allowForeground === true,
         runInline: options?.runInline
       });
       return res.status(result.alreadyComplete ? 200 : 202).json({
