@@ -1251,6 +1251,33 @@ test("Cloud Tasks dispatch uses stable attempt name and explicit OIDC audience",
   await assert.rejects(dispatchProductWorksTask(job, env, async () => { throw new Error("dispatch failed"); }));
 });
 
+test("Cloud Tasks retries transient failures with a stable task name, not permission failures", async () => {
+  const env = {
+    PRODUCTWORKS_TASKS_PROJECT: "test-project",
+    PRODUCTWORKS_TASKS_REGION: "us-west1",
+    PRODUCTWORKS_TASKS_QUEUE: "productworks-jobs",
+    PRODUCTWORKS_WORKER_BASE_URL: "https://worker.example.com",
+    PRODUCTWORKS_WORKER_OIDC_AUDIENCE: "https://worker.example.com",
+    PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL: "worker@test-project.iam.gserviceaccount.com"
+  };
+  const job = { id: "pwjob_retry", attempts: 2 };
+  const names: string[] = [];
+  assert.equal(await dispatchProductWorksTask(job, env, async (_url, body: any) => {
+    names.push(body.task.name);
+    if (names.length === 1) throw { response: { status: 503 } };
+    if (names.length === 2) throw { code: "ETIMEDOUT" };
+    throw { response: { status: 409 } };
+  }), true);
+  assert.equal(names.length, 3);
+  assert.equal(new Set(names).size, 1);
+  let calls = 0;
+  await assert.rejects(dispatchProductWorksTask(job, env, async () => {
+    calls++;
+    throw { response: { status: 403 } };
+  }));
+  assert.equal(calls, 1);
+});
+
 test("ProductWorks webhook requires paid checkout intent and isolates cancellation", async () => {
   const { handleProductWorksBillingEvent } = await import("../server/billingWebhookService");
   const { getUserEntitlements } = await import("../server/entitlementService");
