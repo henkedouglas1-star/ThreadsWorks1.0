@@ -261,7 +261,7 @@ export async function startProductGeneration(
   project: ProductProject;
   product: ProductDocument;
 }> {
-  return pwRequest("/generate", { method: "POST", body: input });
+  return pwRequest("/generate", { method: "POST", body: { ...input, allowForeground: true } });
 }
 
 export async function fetchProductJob(jobId: string): Promise<{
@@ -271,13 +271,17 @@ export async function fetchProductJob(jobId: string): Promise<{
   return pwRequest(`/jobs/${encodeURIComponent(jobId)}`);
 }
 
+export async function advanceProductJob(jobId: string): Promise<{ success: boolean; job: ProductJob }> {
+  return pwRequest(`/jobs/${encodeURIComponent(jobId)}/advance`, { method: "POST" });
+}
+
 export async function retryProductJob(jobId: string): Promise<{
   success: boolean;
   jobId: string;
   status: string;
   job: ProductJob;
 }> {
-  return pwRequest(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
+  return pwRequest(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST", body: { allowForeground: true } });
 }
 
 export async function retryProductById(productId: string): Promise<{
@@ -288,7 +292,7 @@ export async function retryProductById(productId: string): Promise<{
   job: ProductJob;
   product: ProductDocument;
 }> {
-  return pwRequest(`/products/${encodeURIComponent(productId)}/retry`, { method: "POST" });
+  return pwRequest(`/products/${encodeURIComponent(productId)}/retry`, { method: "POST", body: { allowForeground: true } });
 }
 
 export async function syncProductToSharedBrain(productId: string): Promise<{
