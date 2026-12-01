@@ -1,0 +1,270 @@
+name: Cloud Run production promote and rollback
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Release action: promote a verified preview revision or rollback to a previous production revision"
+        required: true
+        type: choice
+        options:
+          - promote
+          - rollback
+      target_revision:
+        description: "Exact Cloud Run revision name (verified preview revision for promote, or recorded prior revision for rollback)"
+        required: true
+        type: string
+      confirm_action:
+        description: "Type PROMOTE_TO_PRODUCTION (for promote) or ROLLBACK_PRODUCTION (for rollback)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-run-threadsworks-us-west1
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GCP_PROJECT: studio-6594275665-9cb0f
+      GCP_REGION: us-west1
+      CLOUD_RUN_SERVICE: threadsworks
+      ARTIFACT_REPO_IMAGE: us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed
+      PRODUCTION_URL: https://threadsworks.com
+      RELEASE_ACTION: ${{ inputs.action }}
+      TARGET_REVISION: ${{ inputs.target_revision }}
+      CONFIRM_ACTION: ${{ inputs.confirm_action }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify explicit founder approval confirmation and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+
+          action = os.environ["RELEASE_ACTION"].strip()
+          target_rev = os.environ["TARGET_REVISION"].strip()
+          confirm = os.environ["CONFIRM_ACTION"].strip()
+
+          if action not in {"promote", "rollback"}:
+              sys.exit(f"Invalid action: {action}")
+
+          expected_confirm = "PROMOTE_TO_PRODUCTION" if action == "promote" else "ROLLBACK_PRODUCTION"
+          if confirm != expected_confirm:
+              sys.exit(f"Approval confirmation failed: expected '{expected_confirm}', got '{confirm}'. No production traffic changed.")
+
+          if not re.match(r"^threadsworks-[a-z0-9-]+$", target_rev):
+              sys.exit(f"Invalid target_revision format: '{target_rev}'.")
+
+          print(f"Verified explicit confirmation for action={action} targeting revision={target_rev}.")
+          PY
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Inspect current production state and target revision (zero container rebuild)
+        id: inspect
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/svc_before.json
+          gcloud run revisions describe "$TARGET_REVISION" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/target_rev.json
+
+          python3 - <<'PY'
+          import json, os, sys
+
+          with open("/tmp/svc_before.json", "r", encoding="utf-8") as f:
+              svc = json.load(f)
+          with open("/tmp/target_rev.json", "r", encoding="utf-8") as f:
+              rev = json.load(f)
+
+          action = os.environ["RELEASE_ACTION"].strip()
+          target_rev = os.environ["TARGET_REVISION"].strip()
+          expected_repo = os.environ["ARTIFACT_REPO_IMAGE"]
+
+          traffic = svc.get("status", {}).get("traffic", [])
+          serving = [t for t in traffic if int(t.get("percent", 0)) > 0]
+          rollback_rev = serving[0].get("revisionName", "") if serving else ""
+          if not rollback_rev:
+              sys.exit(f"Unable to identify current serving production revision from traffic={traffic}")
+
+          ready_cond = [c for c in rev.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+          if not (ready_cond and ready_cond[0].get("status") == "True"):
+              sys.exit(f"Target revision {target_rev} is not Ready: {ready_cond}")
+
+          spec = rev["spec"]
+          container = spec["containers"][0]
+          image = container.get("image", "")
+          timeout_s = int(spec.get("timeoutSeconds", 0))
+          env_map = {e.get("name"): e.get("value") for e in container.get("env", []) if e.get("name")}
+          workers_disabled = str(env_map.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") or "") == "1"
+          commit_sha = str(env_map.get("THREADSWORKS_COMMIT_SHA") or "")
+
+          if action == "promote":
+              if not image.startswith(f"{expected_repo}@sha256:"):
+                  sys.exit(f"Refusing promote: target revision image is not an immutable reviewed digest: {image}")
+              if timeout_s < 1800:
+                  sys.exit(f"Refusing promote: target revision timeoutSeconds={timeout_s} (< 1800s required).")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"rollback_revision={rollback_rev}\n")
+              out.write(f"target_image={image}\n")
+              out.write(f"target_timeout={timeout_s}\n")
+              out.write(f"target_commit={commit_sha}\n")
+              out.write(f"workers_disabled={'true' if workers_disabled else 'false'}\n")
+
+          print(f"Previous production revision (rollback target): {rollback_rev}")
+          print(f"Target revision: {target_rev} | image={image} | timeout={timeout_s}s | workers_disabled={workers_disabled}")
+          PY
+
+      - name: Promote verified image or rollback traffic (no container rebuild)
+        id: execute
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTION="$RELEASE_ACTION"
+          TARGET_REV="$TARGET_REVISION"
+          WORKERS_DISABLED="${{ steps.inspect.outputs.workers_disabled }}"
+          TARGET_IMAGE="${{ steps.inspect.outputs.target_image }}"
+          TARGET_TIMEOUT="${{ steps.inspect.outputs.target_timeout }}"
+
+          if [ "$ACTION" = "rollback" ]; then
+            echo "Rolling back 100% production traffic to $TARGET_REV..."
+            gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" \
+              --to-revisions="${TARGET_REV}=100" \
+              --quiet
+            echo "active_revision=${TARGET_REV}" >> "$GITHUB_OUTPUT"
+            echo "promotion_mode=direct_rollback" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$WORKERS_DISABLED" = "true" ]; then
+            echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
+            gcloud run services update "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" \
+              --image="$TARGET_IMAGE" \
+              --timeout="$TARGET_TIMEOUT" \
+              --no-traffic \
+              --tag=prod-candidate \
+              --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS \
+              --quiet
+
+            svc_cand=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+            printf '%s' "$svc_cand" > /tmp/svc_cand.json
+
+            CAND_INFO=$(python3 - <<'PY'
+          import json, sys
+          with open("/tmp/svc_cand.json", "r", encoding="utf-8") as f:
+              svc = json.load(f)
+          entries = [t for t in svc.get("status", {}).get("traffic", []) if t.get("tag") == "prod-candidate"]
+          if len(entries) != 1:
+              sys.exit(f"Could not find prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
+          print(entries[0]["revisionName"] + "|" + entries[0]["url"])
+          PY
+            )
+            PROMOTED_REV="${CAND_INFO%%|*}"
+            CAND_URL="${CAND_INFO#*|}"
+            echo "Verifying prod-candidate health before shifting production traffic: ${CAND_URL}/api/health"
+            curl -fsS --retry 3 --retry-delay 2 "${CAND_URL}/api/health" > /tmp/cand_health.json
+            PROMOTED_REV="$PROMOTED_REV" python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/cand_health.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          if data.get("status") != "ok" or data.get("revision") != os.environ["PROMOTED_REV"]:
+              sys.exit(f"prod-candidate health mismatch: {data}")
+          print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
+          PY
+
+            gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" \
+              --to-revisions="${PROMOTED_REV}=100" \
+              --quiet
+            echo "active_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
+            echo "promotion_mode=exact_digest_workers_reenabled" >> "$GITHUB_OUTPUT"
+          else
+            echo "Shifting 100% production traffic directly to verified revision $TARGET_REV..."
+            gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" \
+              --to-revisions="${TARGET_REV}=100" \
+              --quiet
+            echo "active_revision=${TARGET_REV}" >> "$GITHUB_OUTPUT"
+            echo "promotion_mode=direct_revision_traffic_shift" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify live production health and traffic split
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIVE_REV="${{ steps.execute.outputs.active_revision }}"
+          EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          ACTION="$RELEASE_ACTION"
+
+          svc_after=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+          printf '%s' "$svc_after" > /tmp/svc_after.json
+
+          ACTIVE_REV="$ACTIVE_REV" python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/svc_after.json", "r", encoding="utf-8") as f:
+              svc = json.load(f)
+          active_rev = os.environ["ACTIVE_REV"]
+          traffic = svc.get("status", {}).get("traffic", [])
+          pct = sum(int(t.get("percent", 0)) for t in traffic if t.get("revisionName") == active_rev)
+          if pct != 100:
+              sys.exit(f"Expected 100% traffic on {active_rev}, found {pct}% (traffic={traffic})")
+          print(f"Confirmed 100% production traffic on {active_rev}.")
+          PY
+
+          curl -fsS --retry 3 --retry-delay 2 "${PRODUCTION_URL}/api/health" > /tmp/prod_health.json
+          ACTION="$ACTION" ACTIVE_REV="$ACTIVE_REV" EXPECTED_COMMIT="$EXPECTED_COMMIT" python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/prod_health.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          if data.get("status") != "ok":
+              sys.exit(f"Production health status not ok: {data}")
+          if os.environ["ACTION"] == "promote":
+              if data.get("revision") != os.environ["ACTIVE_REV"]:
+                  sys.exit(f"Production /api/health revision mismatch: got {data.get('revision')}, expected {os.environ['ACTIVE_REV']}")
+              exp_commit = os.environ.get("EXPECTED_COMMIT", "")
+              if exp_commit and data.get("commitSha") != exp_commit:
+                  sys.exit(f"Production /api/health commitSha mismatch: got {data.get('commitSha')}, expected {exp_commit}")
+          print(f"Verified live production {os.environ['PRODUCTION_URL']}/api/health: {json.dumps(data)}")
+          PY
+
+      - name: Publish production release summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<EOF | tee -a "$GITHUB_STEP_SUMMARY"
+
+          ## Cloud Run Production Release Summary
+          - **Action:** \`$RELEASE_ACTION\` (\`${{ steps.execute.outputs.promotion_mode }}\`)
+          - **Service / Region:** \`$CLOUD_RUN_SERVICE\` (\`$GCP_REGION\`)
+          - **Active Production Revision (100% traffic):** \`${{ steps.execute.outputs.active_revision }}\`
+          - **Previous Production Revision (Rollback Target):** \`${{ steps.inspect.outputs.rollback_revision }}\`
+          - **Immutable Image Digest:** \`${{ steps.inspect.outputs.target_image }}\`
+          - **Production Health:** Verified \`200 OK\` at \`${PRODUCTION_URL}/api/health\`
+          - **Instant Rollback:** Trigger \`Cloud Run production promote and rollback\` with \`action=rollback\`, \`target_revision=${{ steps.inspect.outputs.rollback_revision }}\`, \`confirm_action=ROLLBACK_PRODUCTION\`.
+          EOF
