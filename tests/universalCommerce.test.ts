@@ -3,6 +3,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import express from "express";
+import { getAuth, type UserRecord } from "firebase-admin/auth";
+import { CONTENT_PAYS_US_APPS } from "../src/data/contentPaysUsRegistry";
+import {
+  cancelProductGenerationJob,
+  getProduct,
+  getProductWorksEntitlementStatus,
+  PRODUCTWORKS_COLLECTIONS,
+  ProductWorksRateLimitError,
+  startProductGenerationJob,
+} from "../server/productworksService";
+import { readMembershipAccess } from "../server/membershipAccessService";
 import type { AddressInfo } from "node:net";
 import {
   FREE_PLAN_ALLOWANCES,
@@ -852,5 +863,113 @@ test("HTTP billing routes enforce auth (401), cross-user isolation (403), portal
     assert.equal(portalB.status, 404);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("Verified owner has the same bundle in live and preview, without billing mutations", async (t) => {
+  const db = createMemoryFirestore();
+  const uid = "firebase-owner-uid";
+  const email = "owner@example.com";
+  let account = { uid, email, emailVerified: true, disabled: false };
+  const lookup = t.mock.method(getAuth(), "getUser", async () => account as UserRecord);
+
+  const product = { id: "existing-product", ownerId: uid, title: "Saved before deployment" };
+  await db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(product.id).set(product);
+  await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(uid).set({
+    generationMonth: new Date().toISOString().slice(0, 7),
+    monthlyCompletedCount: 1
+  });
+  await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc("other-account").set({
+    generationMonth: new Date().toISOString().slice(0, 7),
+    monthlyCompletedCount: 1
+  });
+
+  const identity = { CONTENTPAYS_FOUNDER_UID: uid, CONTENTPAYS_FOUNDER_EMAIL: email.toUpperCase() };
+  for (const [region, mode] of [["us-west1", "live"], ["us-west2", "test"]]) {
+    const env = { ...identity, MEMBERSHIP_STRIPE_MODE: mode };
+    const summary = await getUserCommerceSummary(db, uid, { env });
+    const membership = await readMembershipAccess(db, uid, undefined, env);
+    assert.equal(summary.entitlements.isOwner, true, region);
+    assert.equal(summary.entitlements.isBundleSubscriber, true, region);
+    assert.equal(summary.subscriptions[0]?.source, "founder");
+    assert.equal(summary.subscriptions[0]?.canManageBilling, false);
+    assert.ok(CONTENT_PAYS_US_APPS.every(app => membership.appIds.includes(app.id)));
+    assert.ok(CONTENT_PAYS_US_APPS.every(app => summary.entitlements.accessibleAppIds.includes(app.id)));
+
+    const status = await getProductWorksEntitlementStatus(db, uid, undefined, { env });
+    assert.equal(status.tier, "bundle");
+    assert.equal(status.canGenerate, true);
+    assert.equal(status.remainingFreeGenerations, null);
+    const generationInput = { idea: "A practical guide to building a repeatable creator workflow.", format: "guide" as const };
+    const start = () => startProductGenerationJob(db, {
+      ownerId: uid, input: generationInput, env, taskDispatcher: async () => true
+    });
+    const generation = await start();
+    assert.equal(generation.job.status, "queued");
+    await cancelProductGenerationJob(db, uid, generation.job.id);
+    const usageRef = db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(uid);
+    await usageRef.set({
+      dailyDate: new Date().toISOString().slice(0, 10),
+      dailyGenerations: status.dailyGenerationsLimit
+    }, { merge: true });
+    await assert.rejects(start, ProductWorksRateLimitError);
+    await usageRef.set({ dailyGenerations: 0 }, { merge: true });
+
+    assert.deepEqual(await getProduct(db, uid, product.id), product);
+    await assert.rejects(getProduct(db, "other-account", product.id), /access denied/i);
+
+    const other = await getProductWorksEntitlementStatus(db, "other-account", email, { env });
+    assert.equal(other.tier, "free");
+    assert.equal(other.canGenerate, false);
+  }
+
+  const originalLookupCount = lookup.mock.callCount();
+  for (const env of [{ CONTENTPAYS_FOUNDER_EMAIL: email }, { CONTENTPAYS_FOUNDER_UID: uid }]) {
+    assert.equal((await getUserEntitlements(db, uid, { env })).isOwner, false);
+  }
+  assert.equal(lookup.mock.callCount(), originalLookupCount);
+  for (const candidate of [
+    { ...account, emailVerified: false },
+    { ...account, disabled: true },
+    { ...account, email: "different@example.com" },
+    { ...account, uid: "different-uid" }
+  ]) {
+    account = candidate;
+    assert.equal((await getUserEntitlements(db, uid, { env: identity })).isBundleSubscriber, false);
+  }
+  assert.equal((await db.collection("stripe_subscriptions").get()).docs.length, 0);
+  assert.equal((await db.collection("membership_subscriptions").get()).docs.length, 0);
+});
+
+test("Billing owner access requires a valid session for the pinned Firebase account", async (t) => {
+  const db = createMemoryFirestore();
+  const uid = "firebase-owner-uid";
+  const email = "owner@example.com";
+  t.mock.method(getAuth(), "getUser", async () => ({ uid, email, emailVerified: true, disabled: false }) as UserRecord);
+  const app = express();
+  app.use("/billing", createBillingRouter(db, {
+    env: { CONTENTPAYS_FOUNDER_UID: uid, CONTENTPAYS_FOUNDER_EMAIL: email },
+    async verifyToken(token) {
+      if (token === "valid-owner-session") return { uid, email, email_verified: true };
+      if (token === "valid-other-session") return { uid: "different-uid", email, email_verified: true };
+      throw new Error("Invalid token");
+    }
+  }));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/billing`;
+  const request = (path: string, bearer: string) => fetch(base + path, {
+    headers: { Authorization: `Bearer ${bearer}` }
+  });
+  try {
+    const owner = await request("/entitlements", "valid-owner-session");
+    assert.equal((await owner.json()).entitlements.isBundleSubscriber, true);
+    assert.equal((await request("/founder-stats", "valid-owner-session")).status, 200);
+    const spoofed = await request("/entitlements", "valid-other-session");
+    assert.equal((await spoofed.json()).entitlements.isBundleSubscriber, false);
+    assert.equal((await request("/founder-stats", "valid-other-session")).status, 403);
+    assert.equal((await request(`/entitlements?userId=${uid}`, "valid-other-session")).status, 403);
+    assert.equal((await request("/entitlements", "forged-owner-session")).status, 401);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });

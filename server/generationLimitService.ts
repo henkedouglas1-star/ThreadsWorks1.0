@@ -1,4 +1,5 @@
 import type { Firestore } from "firebase-admin/firestore";
+import { hasOwnerEntitlement } from "./ownerEntitlement";
 
 /**
  * Free plan monthly AI content generation limit constant.
@@ -10,7 +11,6 @@ export const FREE_MONTHLY_GENERATION_LIMIT = 150;
  * Master list of accounts with permanent application-level Pro / Premium access entitlement.
  */
 export const ENTITLED_PRO_EMAILS = new Set([
-  "henkedouglas1@gmail.com",
   "henkedouglas1@email.com",
   "douglas.henke@threadsworks.internal",
   "preview-tester@threadsworks.internal",
@@ -19,14 +19,12 @@ export const ENTITLED_PRO_EMAILS = new Set([
 ]);
 
 export const ENTITLED_PRO_USERNAMES = new Set([
-  "henkedouglas1",
   "douglas.henke",
   "preview-tester",
   "socialcrystals",
 ]);
 
 export const ENTITLED_PRO_UIDS = new Set([
-  "vtMSWyRs4YbUqwwCZsdW3Tvv2wk2",
   "Z8in1LtL13PjzcFq2PgmY9LwTYH3",
   "HjJAi8EEBBYIj96DPyshRoWroXV2",
 ]);
@@ -115,8 +113,11 @@ export function isEntitledAccount(emailOrUsername?: string | null): boolean {
 export async function isUserPro(
   serverDb: Firestore,
   userId: string,
-  email?: string
+  email?: string,
+  authenticated = false
 ): Promise<boolean> {
+  if (userId && userId === process.env.CONTENTPAYS_FOUNDER_UID?.trim() && !authenticated) return false;
+
   if (isEntitledAccount(email) || (userId && ENTITLED_PRO_UIDS.has(userId))) {
     return true;
   }
@@ -124,6 +125,8 @@ export async function isUserPro(
   if (!userId || userId === "anonymous") {
     return false;
   }
+
+  if (authenticated && await hasOwnerEntitlement(userId)) return true;
 
   try {
     // 1. Check user profile document in Firestore
@@ -190,10 +193,11 @@ export function formatGenerationsRemaining(remaining: number): string {
 export async function getGenerationUsage(
   serverDb: Firestore,
   userId: string,
-  email?: string
+  email?: string,
+  authenticated = false
 ): Promise<GenerationLimitCheckResult> {
   const currentPeriod = getCurrentMonthPeriodKey();
-  const isPro = await isUserPro(serverDb, userId, email);
+  const isPro = await isUserPro(serverDb, userId, email, authenticated);
 
   if (isPro) {
     return {
@@ -247,10 +251,11 @@ export async function getGenerationUsage(
 export async function checkAndReserveGeneration(
   serverDb: Firestore,
   userId: string,
-  email?: string
+  email?: string,
+  authenticated = false
 ): Promise<GenerationLimitCheckResult> {
   const currentPeriod = getCurrentMonthPeriodKey();
-  const isPro = await isUserPro(serverDb, userId, email);
+  const isPro = await isUserPro(serverDb, userId, email, authenticated);
 
   if (isPro) {
     return {

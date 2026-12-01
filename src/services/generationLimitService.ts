@@ -99,11 +99,18 @@ export function updateLocalGenerationUsage(used: number, remaining?: number) {
  */
 export async function fetchGenerationUsage(userId?: string): Promise<GenerationUsageState> {
   const effectiveUserId = userId || auth.currentUser?.uid || "anonymous";
-  const email = auth.currentUser?.email || "";
+  const signedInUser = auth.currentUser;
+  const email = signedInUser?.email || "";
   const isEntitled = isEntitledAccount(email);
 
   try {
-    const res = await fetch(`/api/generation-usage?userId=${encodeURIComponent(effectiveUserId)}&email=${encodeURIComponent(email)}`);
+    const token = signedInUser && signedInUser.uid === effectiveUserId
+      ? await signedInUser.getIdToken()
+      : undefined;
+    const res = await fetch(
+      `/api/generation-usage?userId=${encodeURIComponent(effectiveUserId)}&email=${encodeURIComponent(email)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
+    );
     if (res.ok) {
       const data = await res.json();
       if (data.isPro || isEntitled) {
