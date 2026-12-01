@@ -41,11 +41,16 @@ Permanent chronological log maintained across all AI and human development sessi
 4. **Structured Error Logging Gap (`KI-003`):** No global `X-Request-Id` middleware or redacted structured JSON error logger exists across Express routes.
 5. **CI Workflow Gaps (`KI-005`):** `threadsworks-validation.yml` does not run on `push` to `main`; `cloud-run-release-inspection.yml` only inspects `us-west1`.
 
-### Immediate Next Actions (Track 01 — P0 Code Fixes)
-1. Open PR for persistent memory docs (`docs/persistent-development-memory`).
-2. Create branch `fix/p0-infra-logging-worker-membership` from `main` to resolve:
-   - Global structured error logging & request-ID correlation (`server/structuredLogger.ts` + `server.ts` + `/api/health` runtime metadata)
-   - ProductWorks worker OIDC audience fallback/normalization, structured non-secret 401 diagnostics, bounded transient Cloud Tasks retries, and transactional dispatch metadata writes (`server/productworksService.ts`, `server/productworksRoutes.ts`)
-   - Unified server-authoritative entitlements in `server/postArtRouter.ts` and `server/generationLimitService.ts`
-   - CI triggers on `main` push and dual-region (`us-west1` + `us-west2`) non-secret Cloud Run inspection workflow
-   - Unit & regression tests for every fix
+### Immediate Next Actions (Executed & Queued)
+- **PR #96 (`docs/persistent-development-memory`, commit `f03b40d`)**: Opened and passed GitHub CI (`validate: pass`).
+- **PR #97 (`fix/p0-infra-logging-worker-membership`, commit `978b8a5`)**: Opened resolving `KI-002`, `KI-003`, `KI-004`, and `KI-005`:
+  - `server/structuredLogger.ts` + `server.ts` (global `X-Request-Id`, redacted structured JSON error logging, `/api/health` runtime metadata, global Express error middleware)
+  - `server/productworksService.ts` + `server/productworksRoutes.ts` (OIDC audience origin fallback & trailing-slash normalization, non-secret 401 diagnostics, bounded transient Cloud Tasks retries with stable task identity)
+  - `server/postArtRouter.ts` + `server/generationLimitService.ts` (unified server-authoritative `getUserEntitlements` parity for verified owner, Pro, and ContentPaysBundle)
+  - `.github/workflows/threadsworks-validation.yml` (`push: main` trigger) + `.github/workflows/cloud-run-release-inspection.yml` (dual-region `us-west1` + `us-west2` non-secret inspection)
+  - `tests/p0InfraWorkerMembership.test.ts` — Full validation passed locally (**400 / 400 tests**, `tsc --noEmit` 0 errors, `npm run build` + `node --check dist/server.cjs` pass).
+- **Next Recommended Merges & Live Actions**:
+  1. Merge **PR #96** (Persistent Memory) and **PR #97** (P0 Fixes) to `main`.
+  2. Review and merge **PR #93** (ProductWorks foreground recovery during dispatch outages) and **PR #95** (StoreWorks Free Digital Product Marketplace); close superseded PRs **#86**, **#89**, **#91**, and **#92**.
+  3. Trigger `Cloud Run release inspection` on `main` (via GitHub Actions) to inspect West1 vs West2 env presence and verify `firebase.json` Hosting routing (`KI-001`).
+  4. Trigger `Cloud Run release image` on `main`, roll out to Preview (`us-west2`) first, verify owner access + ProductWorks retry, then promote to Production (`us-west1`).
