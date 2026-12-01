@@ -355,16 +355,24 @@ export async function dispatchProductWorksTask(job: Pick<ProductJob, "id" | "att
       headers: { "Content-Type": "application/json" }, body: Buffer.from("{}").toString("base64"),
       oidcToken: { serviceAccountEmail: email, audience } }
   }};
-  try {
-    if (send) await send(url, body);
-    else {
-      const client = await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] }).getClient();
-      await client.request({ url, method: "POST", data: body, timeout: 10000 });
+  // Reuse the same task name across transport retries: a lost response may
+  // mean Cloud Tasks already accepted the request.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (send) await send(url, body);
+      else {
+        const client = await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] }).getClient();
+        await client.request({ url, method: "POST", data: body, timeout: 10000 });
+      }
+      return true;
+    } catch (err: any) {
+      const status = Number(err?.response?.status || 0);
+      if (status === 409) return true;
+      const transient = [408, 429, 500, 502, 503, 504].includes(status) ||
+        ["ETIMEDOUT", "ECONNRESET", "ECONNABORTED", "EAI_AGAIN"].includes(err?.code);
+      if (!transient || attempt >= 3) throw err;
+      await new Promise(resolve => setTimeout(resolve, 250 * attempt));
     }
-    return true;
-  } catch (err: any) {
-    if (err?.response?.status === 409) return true;
-    throw err;
   }
 }
 
@@ -395,8 +403,23 @@ async function dispatchJobExecution(
         dispatchErrorMessage: null,
         updatedAt: nowIso
       };
-      await jobRef.set(sanitizeForFirestoreWrite(nextJob), { merge: true }).catch(() => {});
-      return { mode: "cloud_tasks", job: nextJob };
+      // The worker may have already claimed or completed the job while dispatch
+      // was in flight. Never overwrite its lease, status or checkpoint snapshot.
+      const persistedJob = await db.runTransaction(async tx => {
+        const snap = await tx.get(jobRef);
+        if (!snap.exists) return nextJob;
+        const current = snap.data() as ProductJob;
+        if (current.attempts !== job.attempts || current.status !== "queued" || current.workerInstanceId) return current;
+        const metadata = {
+          dispatchMode: "cloud_tasks" as const,
+          dispatchedAt: nowIso,
+          dispatchErrorCode: null,
+          dispatchErrorMessage: null
+        };
+        tx.set(jobRef, sanitizeForFirestoreWrite(metadata), { merge: true });
+        return { ...current, ...metadata };
+      });
+      return { mode: "cloud_tasks", job: persistedJob };
     }
   } catch (err: any) {
     const classified = classifyProductWorksError(err);
