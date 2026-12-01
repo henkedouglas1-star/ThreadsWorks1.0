@@ -94,3 +94,18 @@ Permanent chronological log maintained across all AI and human development sessi
   - `THREADSWORKS_TEST_OFFLINE=1 npm test`: **416 / 416 PASS** (8 new tests in `tests/tasks331And332Regression.test.ts`)
   - `npm run build` + `node --check dist/server.cjs`: **PASS** (2,440 modules, 16 prerendered pages, `dist/server.cjs` 2.6 MB verified)
 - **Deployment Status:** No production deployment performed. Live Level 4/5 verification on Preview (`us-west2`) and Production (`us-west1`) required after image rollout.
+
+---
+
+## Session 4 — 2026-12-01 (Google Antigravity — Infrastructure & Release Preparation)
+
+### Summary
+- **Release Code Baseline:** `main` @ `bd92cb0a684e14757307e92d127343d9aaa83815` (`ThreadsWorks validation` push CI run `46723367007` PASS in 1m6s)
+- **Published Release Artifact (`Cloud Run release image`, Run `46745752910`):**
+  - `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed@sha256:69f9e08c55aaaedd13859fa7487cbb1edbabe43043e6e8be7a78c1922e1914c6` (tagged `:bd92cb0a684e14757307e92d127343d9aaa83815`; production traffic untouched).
+- **Live Read-Only Inspection (`Cloud Run release inspection`, Run `46747415784`, PRs #101–#102):**
+  - **West1 (`threadsworks`):** Serving stale revision `threadsworks-00290-rl4` (`sha256:48c00b1b...`, 100% traffic), runtime SA `509495617419-compute@developer.gserviceaccount.com`, timeout **`300s`** (needs `1800s`), 30 plain env vars (`secretRef=0`). **Missing critical env vars:** `CONTENTPAYS_FOUNDER_UID`, `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH`, `BRAVE_SEARCH_API_KEY`. (`CONTENTPAYS_FOUNDER_EMAIL` and `PRODUCTWORKS_TASKS_*` / `PRODUCTWORKS_WORKER_*` are SET.)
+  - **West2 (`us-west2`):** `0` Cloud Run services in `studio-6594275665-9cb0f` (`ais-dev-wqabw2zr6tsvgudvy34ugu` not found in project; lives in external GAS sandbox).
+  - **`KI-001` Routing Verified Safe:** `threadsworks.com` DNS (`216.239.32/34/36/38.21`) + live HTTP parity confirm direct Cloud Run mapping to West1 `threadsworks` (`studio-6594275665-9cb0f.web.app` returns `404` via Fastly CDN). `firebase.json` still holds stale `us-west2` rewrite (do not run `firebase deploy --only hosting` before cleanup).
+  - **Automated Preview Capability (`contentpaysus-deployer`):** Holds `run.services.create/update/get/list/getIamPolicy`, `run.revisions.get`, `iam.serviceAccounts.actAs` on `509495617419-compute@developer.gserviceaccount.com`, and Artifact Registry push. Lacks `run.services.setIamPolicy`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`. Can deploy `--no-traffic --tag=preview` candidate revisions to `threadsworks` (`us-west1`) automatically today, or update a pre-created preview service.
+- **Deployment Status:** Artifact published and infrastructure findings documented; zero production traffic modified. Ready for preview deployment decision.

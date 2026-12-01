@@ -41,31 +41,31 @@
 | 1 | Audit entire GitHub repository and establish current state | Completed and verified | Audited `main` @ `a82d319`; documented in `docs/CURRENT_STATE.md`. |
 | 2 | Identify unfinished branches, open PRs, unmerged changes, conflicts | Completed and verified | PRs #96, #97, #98, #93, #95 merged; #86, #89, #91, #92 verified & closed; only draft #87/#88 remain open. |
 | 3 | Verify all intended fixes have been merged into `main` | Partially implemented | PRs #90, #93, #94, #95, #96, #97, #98 merged; draft PR #87/#88 left open for later reconciliation. |
-| 4 | Verify latest Cloud Run release workflow published correct container image | Completed and verified | Run `46680560932` published `ea7f6f2` (`sha256:f1bc8d8ba...`); rebuild from `a82d319` when ready for rollout. |
-| 5 | Establish reliable workflow: Antigravity → GitHub → tests → Cloud Run | Completed and verified | PR #97 (`ac9c852`) enabled `push: main` validation (verified run `46714573603`); WIF image build & runbook active. |
+| 4 | Verify latest Cloud Run release workflow published correct container image | Completed and verified | Run `46745752910` published `bd92cb0` (`sha256:69f9e08c55aaaedd13859fa7487cbb1edbabe43043e6e8be7a78c1922e1914c6`); ready for preview deploy. |
+| 5 | Establish reliable workflow: Antigravity → GitHub → tests → Cloud Run | Completed and verified | PR #97 (`ac9c852`) enabled `push: main` validation (verified run `46723367007`); WIF image build & runbook active. |
 | 6 | Automate code review, validation, and merging where appropriate | Partially implemented | PR & `push: main` validation runs automatically; branch protection/auto-merge rules managed in GitHub settings. |
-| 7 | Automate preview deployments following successful validation | Not started | `cloud-run-build.yml` only publishes image on `workflow_dispatch`; no auto preview deploy yet. |
+| 7 | Automate preview deployments following successful validation | Not started | Deployer SA verified to hold `run.services.update` + `actAs` on runtime SA (missing `run.services.setIamPolicy`); preview workflow not yet added. |
 | 8 | Establish controlled production deployment workflow | Partially implemented | Image publish via WIF exists; runbook documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
 | 9 | Eliminate unnecessary manual deployment steps | Partially implemented | Automated image build exists; Cloud Run revision deploy still manual (`gcloud run deploy`). |
 | 10 | Establish reliable production rollback procedures | Completed and verified | Revision traffic rollback procedure documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
-| 11 | Verify West1 and West2 are running intended code versions | Blocked by infrastructure | PR #97 extended `cloud-run-release-inspection.yml` to inspect both West1 & West2; run via WIF. |
-| 12 | Investigate Firebase Hosting / API rewrites directing prod to wrong env | Broken | Confirmed (`KI-001`): `firebase.json` rewrites `/api/**` to `ais-dev-wqabw2zr6tsvgudvy34ugu` (`us-west2`). Verify DNS/Hosting before editing. |
+| 11 | Verify West1 and West2 are running intended code versions | Blocked by infrastructure | Inspected (run `46747415784`): West1 serves stale `threadsworks-00290-rl4` (`sha256:48c00b1b...`, pre-PR #97/#100); `us-west2` has 0 services in `studio-6594275665-9cb0f`. |
+| 12 | Investigate Firebase Hosting / API rewrites directing prod to wrong env | Broken | Verified read-only (`KI-001`): live `threadsworks.com` routes directly to West1 Cloud Run (safe; `web.app` is 404), but `firebase.json` still holds stale `us-west2` rewrite pending cleanup. |
 | 13 | Establish single source of truth for app config and deployment docs | Completed and verified | `docs/DEPLOYMENT_RUNBOOK.md` + `.env.example` reconciled. |
 | 14 | Implement permanent application error logging | Completed and verified | Merged in PR #97 (`ac9c852`): `server/structuredLogger.ts` + global Express middleware (`tests/p0InfraWorkerMembership.test.ts`). |
 | 15 | Make production errors easier to diagnose without manual log downloads | Completed and verified | Merged in PR #97 (`ac9c852`): Cloud Logging JSON severity logs + `/api/health` runtime identity. |
 | 16 | Create structured error reporting (request IDs, app, job IDs, failure reasons) | Completed and verified | Merged in PR #97 (`ac9c852`): global `X-Request-Id`, `app`, `jobId`, and `failureReason` fields. |
 | 17 | Ensure sensitive credentials and customer info never appear in logs | Completed and verified | Merged in PR #97 (`ac9c852`): deep secret/token/email redaction in `server/structuredLogger.ts`. |
-| 18 | Resolve remaining production infrastructure configuration problems | Blocked by infrastructure | Cloud Run env vars, IAM, Cloud Tasks, Scheduler, and Hosting target require GCP console/WIF action. |
+| 18 | Resolve remaining production infrastructure configuration problems | Blocked by infrastructure | Verified gaps on West1: `CONTENTPAYS_FOUNDER_UID` MISSING, timeout `300s` (need `1800s`), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` MISSING, `secretRef=0`. |
 | 19 | Document complete deployment process for future development agents | Completed and verified | Documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
 
 ### Owner Membership and Entitlement (20–31)
 | # | Task | Status | Evidence / Notes |
 | ---: | --- | --- | --- |
 | 20 | Verify merged owner membership fix from PR #94 | Completed and verified | Merged at `ea7f6f2` (`server/ownerEntitlement.ts`, `server/membershipAccessService.ts`, `server/entitlementService.ts`). |
-| 21 | Verify complimentary ContentPaysBundle access for `henkedouglas1@gmail.com` in West1 | Blocked by infrastructure | Requires live check on `threadsworks` (`us-west1`) after revision rollout. |
-| 22 | Verify complimentary ContentPaysBundle access for same account in West2 | Blocked by infrastructure | Requires live check on `ais-dev-wqabw2zr6tsvgudvy34ugu` (`us-west2`). |
-| 23 | Configure `CONTENTPAYS_FOUNDER_UID` correctly in both environments | Blocked by infrastructure | Must be set in Cloud Run Variables & Secrets on West1 and West2. |
-| 24 | Configure `CONTENTPAYS_FOUNDER_EMAIL` correctly in both environments | Blocked by infrastructure | Must be set to `henkedouglas1@gmail.com` on West1 and West2. |
+| 21 | Verify complimentary ContentPaysBundle access for `henkedouglas1@gmail.com` in West1 | Blocked by infrastructure | Blocked until `CONTENTPAYS_FOUNDER_UID` is set on West1 and `bd92cb0` image is rolled out. |
+| 22 | Verify complimentary ContentPaysBundle access for same account in West2 | Blocked by infrastructure | `us-west2` currently has 0 services in `studio-6594275665-9cb0f`; verify once preview revision/service is deployed. |
+| 23 | Configure `CONTENTPAYS_FOUNDER_UID` correctly in both environments | Blocked by infrastructure | Verified **MISSING** on West1 (run `46747415784`); must be set in West1 and preview. |
+| 24 | Configure `CONTENTPAYS_FOUNDER_EMAIL` correctly in both environments | Blocked by infrastructure | Verified **SET** on West1 (run `46747415784`); must also be set on preview service when provisioned. |
 | 25 | Verify required Firebase Auth permissions for both Cloud Run runtime SAs | Blocked by permissions | Both runtime SAs need `roles/firebaseauth.viewer` (`firebaseauth.users.get`). |
 | 26 | Ensure verified owner receives access to every registered premium app | Implemented but unverified | PR #97 unified `postArtRouter` & `generationLimitService` onto `getUserEntitlements`; live rollout verify pending. |
 | 27 | Ensure preview and production use consistent server-authoritative entitlement logic | Implemented but unverified | Shared `getUserEntitlements` + `hasOwnerEntitlement`; verify both serving revisions match `main`. |
