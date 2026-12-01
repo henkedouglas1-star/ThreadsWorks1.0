@@ -22,7 +22,7 @@
 | --- | --- | --- | --- | --- |
 | **ContentPaysUs Academy** (`/learn`, `/academy`) | `Available` | **Locally Validated** | L2 | `courseFirstSale.ts`, `courseFirst1000Followers.ts`, `tests/academyCurriculum.test.ts`, prerendered SEO pass. Needs L4/L5 live course progress & Club gate QA. |
 | **First Sale Engine** (`/workspace`) | `Available` | **Locally Validated** | L2 | `FirstSaleEnginePanel.tsx` & `tests/contentPaysUsPhase21.test.ts` pass. Needs L4/L5 live milestone progression check. |
-| **Free Digital Product Marketplace** (`/marketplace`) | Pending PR #95 | **Implemented** (PR #95) | L2 (PR #95 CI) | Implemented on open PR #95 (`feat/storeworks-free-marketplace`). Merge, then run L4/L5 browse/upload/download/mobile QA. |
+| **Free Digital Product Marketplace** (`/marketplace`) | Available (`/marketplace`) | **Locally Validated** | L2 | Merged on `main` via PR #95 (`a82d319`, `tests/freeMarketplace.test.ts` pass). Needs L4/L5 browse/upload/download/mobile QA. |
 
 ---
 
@@ -30,15 +30,15 @@
 
 | # | App | UI Label | Readiness Classification | Highest Validation | Evidence & Remaining Acceptance Gate |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | **ThreadsWorks** | `Available` | **Locally Validated** (Live, needs L5/L6 verification pass) | L2 (repo) / Live prod | 1/4/7 generation, Post Responder screenshots, PostArt, Bulk Schedule, Analytics pass L2 (400/400 on PR #97). Verify live 1/4/7 reliability, PostArt unified entitlements, Analyze My Business load, and 24h analytics. |
-| 2 | **ProductWorks** | `In Development` | **Blocked** (Infra: Cloud Tasks/Scheduler OIDC) | L2 | Studio 5-stage UI, durable worker, PDF/DOCX/MD/JSON exports pass L2 (`productworksPhase1–4` + `p0InfraWorkerMembership` tests). Blocked on live GCP Cloud Tasks/Scheduler OIDC & L4/L5 certification. Keep `In Development` until L5 passes. |
+| 1 | **ThreadsWorks** | `Available` | **Locally Validated** (Live, 2 active P1 prod bugs) | L2 (repo) / Live prod | 408/408 automated tests pass on `main` (`a82d319`). Active P1 prod bugs registered: **Task #331 (`KI-012`)** 4-part thread scheduling error & **Task #332 (`KI-013`)** 7-post HTTP 504 `DEADLINE_EXCEEDED`. |
+| 2 | **ProductWorks** | `In Development` | **Blocked** (Infra: Cloud Tasks/Scheduler OIDC) | L2 | Studio 5-stage UI, durable worker, OIDC audience normalization, transient retries (PR #97), and open-tab recovery (PR #93) pass L2. Blocked on live GCP Cloud Tasks/Scheduler OIDC & L4/L5 certification. Keep `In Development` until L5 passes. |
 | 3 | **CreatorWorks** | `Available` | **Locally Validated** | L2 | 11 AI brand/positioning/voice tools in registry (`tests/contentPaysUsEcosystem.test.ts`). Needs L4/L5 live run & Shared Intelligence write-back QA. |
 | 4 | **DemandWorks** | `In Development` | **In Development** | L2 | 7 AI research tools + Brave Search route (`tests/demandResearch.test.ts`); `live_market_scrape` gated. Requires `BRAVE_SEARCH_API_KEY` & L4/L5 QA. |
 | 5 | **OfferWorks** | `Available` | **Locally Validated** | L2 | 11 AI offer tools live in registry. Reconcile PR #88 receiver and run L4/L5 QA. |
 | 6 | **ContentWorks** | `Available` | **Locally Validated** | L2 | 10 editorial strategy tools + ThreadsWorks handoff. Needs L4/L5 QA. |
 | 7 | **FunnelWorks** | `In Development` | **In Development** | L2 | Funnel/email builders + Firestore lead capture + Launch Kit pass L2 (`tests/funnelworksValidation.test.ts`). Outbound ESP/SMTP email delivery not yet integrated. |
 | 8 | **SalesWorks** (CRMWorks) | `Available` | **Locally Validated** | L2 | Persistent Firestore CRM (`/api/ecosystem/crm/contacts`) + sales tools pass L2 (`tests/salesCommunicator.test.ts`). Needs L4/L5 QA. |
-| 9 | **StoreWorks** | `In Development` | **In Development** | L2 | Persistent listings live; Free Marketplace ready in PR #95; Stripe Connect seller payouts deferred to paid phase. |
+| 9 | **StoreWorks** | `In Development` | **In Development** | L2 | Persistent listings + Free Marketplace (`/marketplace`, merged in PR #95) pass L2; Stripe Connect seller payouts deferred to paid phase. |
 | 10 | **DeliveryWorks** | `Available` | **Locally Validated** | L2 | Persistent delivery & course items (`/api/ecosystem/delivery/items`). Reconcile PR #88 handoff and run L4/L5 QA. |
 
 ---

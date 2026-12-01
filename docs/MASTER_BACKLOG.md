@@ -1,14 +1,14 @@
 # ThreadsWorks & ContentPaysUs — Master Backlog (Reconciled)
 
 **Last Updated:** 2026-12-01  
-**Baseline Commit:** `main` @ `ea7f6f2`  
-**Total Reconciled Tasks:** 330
+**Baseline Commit:** `main` @ `a82d319` (PRs #96, #97, #98, #93, #95 consolidated)  
+**Total Reconciled Tasks:** 332
 
 ### Status Legend
 - **Completed and verified** — Verified in codebase and passing local/CI checks.
-- **Implemented but unverified** — Coded on `main` (or open ready PR), requires live production/preview/device QA.
+- **Implemented but unverified** — Coded on `main`, requires live production/preview/device QA.
 - **Partially implemented** — Core piece exists; missing specific sub-capabilities or open PR reconciliation.
-- **Broken** — Verified defect or missing P0 behavior in current `main` code (actionable in code).
+- **Broken** — Verified defect or production bug (actionable in code).
 - **Not started** — Not yet present in the repository.
 - **Blocked by infrastructure** — Requires live GCP/Cloud Run/Cloud Tasks/Scheduler/Firebase Console verification or config.
 - **Blocked by permissions** — Requires owner IAM/billing/OAuth provider credentials outside this VM.
@@ -21,15 +21,15 @@
 
 | Status | Count |
 | --- | ---: |
-| Completed and verified | 57 |
-| Implemented but unverified | 134 |
-| Partially implemented | 73 |
-| Broken | 10 |
+| Completed and verified | 68 |
+| Implemented but unverified | 150 |
+| Partially implemented | 53 |
+| Broken | 3 |
 | Not started | 24 |
-| Blocked by infrastructure | 21 |
+| Blocked by infrastructure | 23 |
 | Blocked by permissions | 2 |
 | Deferred | 9 |
-| **Total** | **330** |
+| **Total** | **332** |
 
 ---
 
@@ -38,23 +38,23 @@
 ### GitHub and Deployment System (1–19)
 | # | Task | Status | Evidence / Notes |
 | ---: | --- | --- | --- |
-| 1 | Audit entire GitHub repository and establish current state | Completed and verified | Audited `main` @ `ea7f6f2`; documented in `docs/CURRENT_STATE.md`. |
-| 2 | Identify unfinished branches, open PRs, unmerged changes, conflicts | Completed and verified | 8 open PRs (#86–#95) and 80+ remote branches cataloged in `docs/CURRENT_STATE.md`. |
-| 3 | Verify all intended fixes have been merged into `main` | Partially implemented | PR #94 & #90 merged; PR #92, #93, #95 still open; PR #87/#88 need reconciliation. |
-| 4 | Verify latest Cloud Run release workflow published correct container image | Completed and verified | Run `46680560932` published `ea7f6f2` digest `sha256:f1bc8d8ba...`. |
-| 5 | Establish reliable workflow: Antigravity → GitHub → tests → Cloud Run | Partially implemented | `threadsworks-validation.yml` missing `push: main` trigger (fixing in P0 track). |
-| 6 | Automate code review, validation, and merging where appropriate | Partially implemented | PR validation runs automatically; branch protection/auto-merge rules managed in GitHub settings. |
+| 1 | Audit entire GitHub repository and establish current state | Completed and verified | Audited `main` @ `a82d319`; documented in `docs/CURRENT_STATE.md`. |
+| 2 | Identify unfinished branches, open PRs, unmerged changes, conflicts | Completed and verified | PRs #96, #97, #98, #93, #95 merged; #86, #89, #91, #92 verified & closed; only draft #87/#88 remain open. |
+| 3 | Verify all intended fixes have been merged into `main` | Partially implemented | PRs #90, #93, #94, #95, #96, #97, #98 merged; draft PR #87/#88 left open for later reconciliation. |
+| 4 | Verify latest Cloud Run release workflow published correct container image | Completed and verified | Run `46680560932` published `ea7f6f2` (`sha256:f1bc8d8ba...`); rebuild from `a82d319` when ready for rollout. |
+| 5 | Establish reliable workflow: Antigravity → GitHub → tests → Cloud Run | Completed and verified | PR #97 (`ac9c852`) enabled `push: main` validation (verified run `46714573603`); WIF image build & runbook active. |
+| 6 | Automate code review, validation, and merging where appropriate | Partially implemented | PR & `push: main` validation runs automatically; branch protection/auto-merge rules managed in GitHub settings. |
 | 7 | Automate preview deployments following successful validation | Not started | `cloud-run-build.yml` only publishes image on `workflow_dispatch`; no auto preview deploy yet. |
 | 8 | Establish controlled production deployment workflow | Partially implemented | Image publish via WIF exists; runbook documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
 | 9 | Eliminate unnecessary manual deployment steps | Partially implemented | Automated image build exists; Cloud Run revision deploy still manual (`gcloud run deploy`). |
 | 10 | Establish reliable production rollback procedures | Completed and verified | Revision traffic rollback procedure documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
-| 11 | Verify West1 and West2 are running intended code versions | Blocked by infrastructure | Extending `cloud-run-release-inspection.yml` to inspect both West1 & West2; run via WIF. |
+| 11 | Verify West1 and West2 are running intended code versions | Blocked by infrastructure | PR #97 extended `cloud-run-release-inspection.yml` to inspect both West1 & West2; run via WIF. |
 | 12 | Investigate Firebase Hosting / API rewrites directing prod to wrong env | Broken | Confirmed (`KI-001`): `firebase.json` rewrites `/api/**` to `ais-dev-wqabw2zr6tsvgudvy34ugu` (`us-west2`). Verify DNS/Hosting before editing. |
 | 13 | Establish single source of truth for app config and deployment docs | Completed and verified | `docs/DEPLOYMENT_RUNBOOK.md` + `.env.example` reconciled. |
-| 14 | Implement permanent application error logging | Broken | No global structured error logger (`KI-003`). Fixing in P0 track (`server/structuredLogger.ts`). |
-| 15 | Make production errors easier to diagnose without manual log downloads | Broken | Structured JSON logs for Cloud Logging + `/api/health` metadata being added in P0 track. |
-| 16 | Create structured error reporting (request IDs, app, job IDs, failure reasons) | Broken | Only 2 routes had local `requestId`. Global middleware being added in P0 track. |
-| 17 | Ensure sensitive credentials and customer info never appear in logs | Partially implemented | `sanitizeDiagnosticMessage` exists in ProductWorks; adding centralized redactor across all server logs in P0 track. |
+| 14 | Implement permanent application error logging | Completed and verified | Merged in PR #97 (`ac9c852`): `server/structuredLogger.ts` + global Express middleware (`tests/p0InfraWorkerMembership.test.ts`). |
+| 15 | Make production errors easier to diagnose without manual log downloads | Completed and verified | Merged in PR #97 (`ac9c852`): Cloud Logging JSON severity logs + `/api/health` runtime identity. |
+| 16 | Create structured error reporting (request IDs, app, job IDs, failure reasons) | Completed and verified | Merged in PR #97 (`ac9c852`): global `X-Request-Id`, `app`, `jobId`, and `failureReason` fields. |
+| 17 | Ensure sensitive credentials and customer info never appear in logs | Completed and verified | Merged in PR #97 (`ac9c852`): deep secret/token/email redaction in `server/structuredLogger.ts`. |
 | 18 | Resolve remaining production infrastructure configuration problems | Blocked by infrastructure | Cloud Run env vars, IAM, Cloud Tasks, Scheduler, and Hosting target require GCP console/WIF action. |
 | 19 | Document complete deployment process for future development agents | Completed and verified | Documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
 
@@ -67,27 +67,27 @@
 | 23 | Configure `CONTENTPAYS_FOUNDER_UID` correctly in both environments | Blocked by infrastructure | Must be set in Cloud Run Variables & Secrets on West1 and West2. |
 | 24 | Configure `CONTENTPAYS_FOUNDER_EMAIL` correctly in both environments | Blocked by infrastructure | Must be set to `henkedouglas1@gmail.com` on West1 and West2. |
 | 25 | Verify required Firebase Auth permissions for both Cloud Run runtime SAs | Blocked by permissions | Both runtime SAs need `roles/firebaseauth.viewer` (`firebaseauth.users.get`). |
-| 26 | Ensure verified owner receives access to every registered premium app | Implemented but unverified | `membershipAccessService.ts` grants `contentpaysbundle` -> all apps in `CONTENT_PAYS_US_APPS`; fixing `postArtRouter` & `generationLimitService` parity in P0 track. |
+| 26 | Ensure verified owner receives access to every registered premium app | Implemented but unverified | PR #97 unified `postArtRouter` & `generationLimitService` onto `getUserEntitlements`; live rollout verify pending. |
 | 27 | Ensure preview and production use consistent server-authoritative entitlement logic | Implemented but unverified | Shared `getUserEntitlements` + `hasOwnerEntitlement`; verify both serving revisions match `main`. |
 | 28 | Ensure Stripe test mode does not incorrectly remove verified owner access | Completed and verified | `readMembershipAccess` evaluates `hasOwnerEntitlement` before `MEMBERSHIP_STRIPE_MODE` check. |
-| 29 | Resolve remaining inconsistencies between application membership systems | Broken | `KI-004`: `server/postArtRouter.ts` & `server/generationLimitService.ts` bypass `getUserEntitlements`. Fixing in P0 track. |
+| 29 | Resolve remaining inconsistencies between application membership systems | Completed and verified | PR #97 (`ac9c852`) unified `postArtRouter.ts` & `generationLimitService.ts`; PR #98 (`29cf7ca`) unified legacy Stripe handlers. |
 | 30 | Verify regular users cannot exploit owner entitlement system | Completed and verified | `hasOwnerEntitlement` requires UID match + live Admin Auth `emailVerified === true` + exact email; `firestore.rules` blocks client billing writes. |
 | 31 | Verify existing customer subscriptions, products, and billing records unchanged | Implemented but unverified | Code preserves all existing collections (`stripe_subscriptions`, `membership_subscriptions`, `productworks_*`); confirm after live deploy. |
 
 ### ProductWorks Critical Repairs (32–56)
 | # | Task | Status | Evidence / Notes |
 | ---: | --- | --- | --- |
-| 32 | Resolve background product generation worker unavailable error | Broken | Requires P0 OIDC audience fallback + transient Cloud Tasks retry (code) + live GCP queue/env config (infra). |
-| 33 | Resolve Cloud Scheduler worker sweep authentication failure | Broken | Adding trailing-slash OIDC normalization & non-secret rejection diagnostics in P0 track; verify Scheduler job config in GCP. |
-| 34 | Investigate reported OIDC audience mismatch causing 401 UNAUTHENTICATED | Broken | Root cause found (`KI-002`): preflight required explicit `PRODUCTWORKS_WORKER_OIDC_AUDIENCE`, trailing slash mismatch unhandled, and rejection reason unlogged. Fixing in P0 track. |
+| 32 | Resolve background product generation worker unavailable error | Blocked by infrastructure | Code fixes merged in PR #97 (OIDC fallback + transient retries) & PR #93 (open-tab recovery); live GCP queue/env verify pending. |
+| 33 | Resolve Cloud Scheduler worker sweep authentication failure | Blocked by infrastructure | Trailing-slash OIDC normalization & 401 diagnostics merged in PR #97; verify live Cloud Scheduler job config in GCP. |
+| 34 | Investigate reported OIDC audience mismatch causing 401 UNAUTHENTICATED | Completed and verified | Root cause fixed in PR #97 (`ac9c852`): `resolveProductWorksWorkerTarget`, trailing-slash normalization, and non-secret rejection logs. |
 | 35 | Verify Cloud Tasks configuration | Blocked by infrastructure | Queue policy & env vars (`PRODUCTWORKS_TASKS_*`) must be verified in GCP `studio-6594275665-9cb0f`. |
-| 36 | Verify all required ProductWorks worker environment variables | Blocked by infrastructure | Listed in `docs/DEPLOYMENT_RUNBOOK.md` and added to `cloud-run-release-inspection.yml`. |
+| 36 | Verify all required ProductWorks worker environment variables | Blocked by infrastructure | Listed in `docs/DEPLOYMENT_RUNBOOK.md` and audited via `cloud-run-release-inspection.yml`. |
 | 37 | Verify worker authentication and service account permissions | Blocked by permissions | Runtime SA needs `cloudtasks.tasks.create/get` + `actAs`; worker SA needs `roles/run.invoker`. |
 | 38 | Verify scheduled worker sweeps execute successfully | Blocked by infrastructure | Requires live Cloud Scheduler invocation against deployed `threadsworks` revision. |
 | 39 | Verify background generation continues after user closes application | Implemented but unverified | Durable Cloud Tasks worker + Firestore checkpoints implemented; needs live end-to-end test. |
 | 40 | Verify generation survives Cloud Run instance replacement | Implemented but unverified | Lease expiry + Cloud Scheduler sweep designed for instance replacement; needs live verification. |
 | 41 | Verify interrupted jobs resume from saved checkpoints | Implemented but unverified | Verified in unit tests (`productworksPhase1Recovery.test.ts`); needs live verification. |
-| 42 | Fix Retry Project workflow wherever it remains broken | Implemented but unverified | PR #82/#83/#84 merged; PR #93 adds foreground recovery when dispatch is down. |
+| 42 | Fix Retry Project workflow wherever it remains broken | Implemented but unverified | PR #82/#83/#84 and PR #93 (`b68b032`, open-tab checkpoint recovery) merged on `main`; needs live QA. |
 | 43 | Complete existing unfinished products without regenerating completed sections | Implemented but unverified | `retryFailedOnly: true` preserves completed section checkpoints; needs live test on unfinished product. |
 | 44 | Verify retrying a project does not charge generation allowance twice | Implemented but unverified | Single-charge transaction verified in `tests/productworksPhase2Security.test.ts`; confirm live. |
 | 45 | Verify failed generation does not consume allowance incorrectly | Implemented but unverified | Verified in `tests/productworksPhase2Security.test.ts`; confirm live. |
@@ -165,7 +165,7 @@
 | 105 | Verify per-post AI image generation | Implemented but unverified | `server/postArtRouter.ts` & `src/components/PostArt.tsx` implemented; live QA needed. |
 | 106 | Verify image generation progress, retry behavior, duplicate prevention | Implemented but unverified | SHA-256 `postId` dedup + transaction pending lock in `postArtRouter.ts`. |
 | 107 | Verify generated artwork is saved to correct album | Implemented but unverified | Saved under `users/{uid}/art/{id}/{attempt}.png` and listed via `GET /api/post-art`. |
-| 108 | Establish and enforce image generation membership allowances | Broken | `postArtRouter.ts:54` misses `membership_subscriptions` (Bundle) & `livemode`. Fixing in P0 track. |
+| 108 | Establish and enforce image generation membership allowances | Completed and verified | Merged in PR #97 (`ac9c852`): `postArtRouter.ts` delegates to `getUserEntitlements` (owner, Pro, Bundle, `livemode`). |
 | 109 | Improve workflow for generating images alongside ongoing content requests | Partially implemented | `PostArt.tsx` supports per-post requests; UX refinement pending. |
 | 110 | Complete Analyze My Business feature and resolve its load failure | Implemented but unverified | `businessDiscoveryRoutes.ts`, `businessDiscoveryService.ts`, `BusinessDiscoveryModal.tsx`, & `tests/businessDiscovery.test.ts` pass; live failure check needed. |
 
@@ -203,37 +203,37 @@
 
 ## Priority 2 — Digital Product Marketplace (133–160)
 
-*Note: Open **PR #95** (`feat/storeworks-free-marketplace`, CI passing, `MERGEABLE`) implements the core free marketplace foundation (`server/freeMarketplace.ts`, `src/components/storeworks/FreeMarketplace.tsx`, `tests/freeMarketplace.test.ts`). Items below reflect `main` status vs PR #95.*
+*Note: **PR #95** (`feat/storeworks-free-marketplace`) merged into `main` at `a82d319` (`server/freeMarketplace.ts`, `src/components/storeworks/FreeMarketplace.tsx`, `tests/freeMarketplace.test.ts`). Core free marketplace items are now implemented on `main` and pending live L4/L5 verification.*
 
 | # | Task | Status | Evidence / Notes |
 | ---: | --- | --- | --- |
 | 133 | Audit StoreWorks to determine reusable marketplace functionality | Completed and verified | Audited `server/ecosystemRoutes.ts:859-950` (`/api/ecosystem/store/listings`) & `OperationalAppModules.tsx`. |
-| 134 | Create centralized digital product marketplace inside ThreadsWorks | Partially implemented | Implemented on open PR #95 (`/marketplace`); not yet merged to `main`. |
-| 135 | Start with free digital products only | Partially implemented | Enforced in PR #95 (`FreeMarketplace.tsx`). |
-| 136 | Allow creators to create public marketplace profiles | Partially implemented | Included in PR #95; needs merge + verification. |
-| 137 | Allow creators to upload profile images and business descriptions | Partially implemented | Bio/name in PR #95; verify profile image upload support before merge. |
-| 138 | Allow creators to add social media links | Partially implemented | Included in PR #95. |
-| 139 | Allow creators to add website links | Partially implemented | Included in PR #95. |
-| 140 | Allow creators to upload digital product files | Partially implemented | PR #95 supports PDF, ZIP, TXT, MD up to 10 MiB on Firebase Storage. |
-| 141 | Allow creators to add product titles, descriptions, categories, cover images | Partially implemented | Core metadata in PR #95; verify cover image upload support. |
-| 142 | Allow creators to publish and unpublish marketplace listings | Partially implemented | Owner withdrawal implemented in PR #95. |
-| 143 | Create public product detail pages | Partially implemented | Included in PR #95. |
-| 144 | Create downloadable free product listings | Partially implemented | Unauthenticated download flow in PR #95. |
-| 145 | Create marketplace search bar | Partially implemented | Included in PR #95. |
-| 146 | Create marketplace category filters | Partially implemented | Included in PR #95. |
-| 147 | Create relevant product discovery and sorting options | Partially implemented | Basic filtering in PR #95; verify sort controls. |
-| 148 | Create public creator profile pages displaying their products | Partially implemented | Included in PR #95. |
-| 149 | Track product views and downloads | Not started | Verify/add view & download counters after PR #95 merge. |
-| 150 | Establish secure file storage and download authorization | Partially implemented | Firebase Storage path isolation in PR #95; verify storage rules. |
-| 151 | Prevent unauthorized editing of creator profiles and listings | Partially implemented | Server owner checks in PR #95; verify Firestore rules & tests. |
-| 152 | Establish basic file validation and marketplace abuse protection | Partially implemented | Extension/MIME/10 MiB size limits in PR #95; add rate limiting & abuse reporting. |
-| 153 | Allow ProductWorks users to publish completed products into marketplace | Partially implemented | StoreWorks catalog draft bridge in PR #95; direct ProductWorks publish button pending. |
-| 154 | Allow manually created products to be uploaded independently | Partially implemented | Direct upload at `/marketplace/publish` in PR #95. |
+| 134 | Create centralized digital product marketplace inside ThreadsWorks | Implemented but unverified | Merged on `main` via PR #95 (`a82d319`, `/marketplace`); live QA pending. |
+| 135 | Start with free digital products only | Implemented but unverified | Enforced in `FreeMarketplace.tsx` & `server/freeMarketplace.ts` (PR #95). |
+| 136 | Allow creators to create public marketplace profiles | Implemented but unverified | Merged in PR #95 (`PUT /api/ecosystem/marketplace/me/profile`). |
+| 137 | Allow creators to upload profile images and business descriptions | Partially implemented | Display name/website/socials merged in PR #95; profile image upload & bio field pending. |
+| 138 | Allow creators to add social media links | Implemented but unverified | Merged in PR #95 (up to 6 validated links). |
+| 139 | Allow creators to add website links | Implemented but unverified | Merged in PR #95 (`webLink` URL validation). |
+| 140 | Allow creators to upload digital product files | Implemented but unverified | Merged in PR #95: PDF, ZIP, TXT, MD up to 10 MiB on Firebase Storage. |
+| 141 | Allow creators to add product titles, descriptions, categories, cover images | Partially implemented | Title, description, category merged in PR #95; cover image upload pending. |
+| 142 | Allow creators to publish and unpublish marketplace listings | Implemented but unverified | Owner upload & delete/withdraw merged in PR #95. |
+| 143 | Create public product detail pages | Implemented but unverified | Merged in PR #95 (`/marketplace`). |
+| 144 | Create downloadable free product listings | Implemented but unverified | Unauthenticated download (`application/octet-stream`, `nosniff`) merged in PR #95. |
+| 145 | Create marketplace search bar | Implemented but unverified | Merged in PR #95 (`matchesFreebie`, unit-tested). |
+| 146 | Create marketplace category filters | Implemented but unverified | Merged in PR #95 (`freebieCategories`). |
+| 147 | Create relevant product discovery and sorting options | Partially implemented | Search + category + format filters merged in PR #95; explicit sort controls pending. |
+| 148 | Create public creator profile pages displaying their products | Implemented but unverified | Merged in PR #95 (`/marketplace/creators/:id`). |
+| 149 | Track product views and downloads | Not started | Add view & download counters on top of merged PR #95. |
+| 150 | Establish secure file storage and download authorization | Implemented but unverified | Server-streamed Firebase Storage `marketplace/` isolation merged in PR #95; verify storage rules live. |
+| 151 | Prevent unauthorized editing of creator profiles and listings | Implemented but unverified | Server SHA-256 owner ID & optimistic `lastUpdateTime` delete merged in PR #95. |
+| 152 | Establish basic file validation and marketplace abuse protection | Partially implemented | Extension/size/10 MiB limits merged in PR #95; rate limiting & abuse reporting pending. |
+| 153 | Allow ProductWorks users to publish completed products into marketplace | Partially implemented | StoreWorks catalog draft bridge merged in PR #95; direct ProductWorks publish button pending. |
+| 154 | Allow manually created products to be uploaded independently | Implemented but unverified | Direct upload at `/marketplace/publish` merged in PR #95. |
 | 155 | Connect marketplace listings to ThreadsWorks promo content generation | Not started | Wire "Promote in ThreadsWorks" action from marketplace listing. |
-| 156 | Make marketplace accessible and usable on mobile devices | Implemented but unverified | Needs mobile viewport QA once PR #95 is merged. |
+| 156 | Make marketplace accessible and usable on mobile devices | Implemented but unverified | Merged in PR #95; mobile viewport QA pending. |
 | 157 | Establish moderation and reporting system | Not started | Add report listing / admin takedown endpoint and UI. |
-| 158 | Allow founder to publish existing digital products and freebies | Blocked by infrastructure | Unblocked once PR #95 merges and deploys to live. |
-| 159 | Prepare marketplace architecture for future paid digital products | Partially implemented | Separate public catalog projection in PR #95 keeps commerce cleanly isolated. |
+| 158 | Allow founder to publish existing digital products and freebies | Blocked by infrastructure | Merged on `main`; unblocked once deployed to live. |
+| 159 | Prepare marketplace architecture for future paid digital products | Implemented but unverified | Isolated `marketplace_freebies` & `marketplace_profiles` projection merged in PR #95. |
 | 160 | Defer real marketplace payments, seller payouts, and commissions | Deferred | Intentionally deferred until free marketplace passes live validation. |
 
 ---
@@ -284,7 +284,7 @@
 | 193 | Verify ProductWorks Pro pricing and access ($9/mo) | Implemented but unverified | Configured in `billingRegistry.ts:116-131`; live Stripe verification needed. |
 | 194 | Verify $100/month ContentPaysBundle membership | Implemented but unverified | Configured in `billingRegistry.ts:101-111` & `membershipCatalog.ts:17`; live test needed. |
 | 195 | Verify individual applications can be purchased separately | Implemented but unverified | Registry defines `app-<id>` plans; ProductWorks enabled, others `coming_soon` pending price IDs. |
-| 196 | Simplify app entitlement management without duplicate Stripe products | Partially implemented | `billingRegistry.ts` centralizes plans; legacy `stripeCheckoutHandler.ts` still coexists with `/api/billing/checkout`. |
+| 196 | Simplify app entitlement management without duplicate Stripe products | Completed and verified | `billingRegistry.ts` centralizes plans; PR #98 (`29cf7ca`) delegated legacy `stripeCheckoutHandler.ts` & `stripePortalHandler.ts` to `server/billingCheckoutService.ts`. |
 | 197 | Verify Stripe checkout functionality | Implemented but unverified | Unit-tested in `universalBilling.test.ts`; live Stripe test-mode check needed. |
 | 198 | Verify successful payment activation | Implemented but unverified | `billingWebhookService.ts` + `membershipWebhookService.ts` unit-tested; live check needed. |
 | 199 | Verify subscription cancellation handling | Implemented but unverified | Tested in PR #64/#67/#68; live Stripe webhook test needed. |
@@ -444,7 +444,7 @@
 | 305 | Verify user data isolation | Implemented but unverified | Enforced across `firestore.rules` & server routes; emulator verification pending. |
 | 306 | Verify application rate limits | Implemented but unverified | Tested in `productworksPhase2Security.test.ts` & `generationLimitService.ts`; live load check pending. |
 | 307 | Verify AI cost telemetry | Implemented but unverified | `aiCostOptimizationEngine.ts` + `/api/ai-telemetry` implemented. |
-| 308 | Verify application errors do not expose sensitive information | Broken | Global redacting error logger being added in P0 track (`KI-003`). |
+| 308 | Verify application errors do not expose sensitive information | Completed and verified | Merged in PR #97 (`ac9c852`): `server/structuredLogger.ts` redacts secrets/tokens/emails and masks internal 500 errors (`tests/p0InfraWorkerMembership.test.ts`). |
 | 309 | Verify failed job recovery | Implemented but unverified | Unit-tested in `productworksPhase1Recovery.test.ts`; live recovery pending. |
 | 310 | Verify duplicate request protection | Completed and verified | Idempotency keys & transactional locks tested across ProductWorks, PostArt, BulkSchedule, Billing. |
 | 311 | Verify existing customer data survives deployments | Implemented but unverified | Stateless container + Firestore named DB preserves data; confirm on live rollout. |
@@ -464,6 +464,15 @@
 | 325 | Establish release checklist | Completed and verified | `docs/DEPLOYMENT_RUNBOOK.md` Section 4. |
 | 326 | Establish rollback checklist | Completed and verified | `docs/DEPLOYMENT_RUNBOOK.md` Section 5. |
 | 327 | Establish process for prioritizing bugs over unnecessary new features | Completed and verified | Enforced in `AGENTS.md`, `docs/MASTER_BACKLOG.md`, and `docs/KNOWN_ISSUES.md`. |
-| 328 | Complete proposed automated development and validation workflow | Partially implemented | Fixing `push: main` CI trigger & dual-region inspection in P0 track. |
+| 328 | Complete proposed automated development and validation workflow | Completed and verified | Merged in PR #97 (`ac9c852`): `push: main` validation active (run `46714573603`) + dual-region Cloud Run inspection. |
 | 329 | Establish parallel development tracks without conflicting changes | Completed and verified | Isolated feature branches per track (`docs/*`, `fix/p0-*`, `feat/*`) documented in `docs/DEPLOYMENT_RUNBOOK.md`. |
 | 330 | Maintain one authoritative development roadmap across all AI tools | Completed and verified | `docs/MASTER_BACKLOG.md` is the authoritative GitHub-hosted roadmap. |
+
+---
+
+## Newly Registered Production Bugs (Priority 1 — Registered 2026-12-01, 331–332)
+
+| # | Task | Status | Evidence / Notes |
+| ---: | --- | --- | --- |
+| 331 | Scheduling fails after pressing Schedule on a four-part thread. Error: "A draft changed or is unavailable. Refresh and preview again." | Broken | Registered as `KI-012` (Calendar & Publishing). Queued for dedicated bug-fix track (not modified during PR consolidation). |
+| 332 | Seven-post generation fails with HTTP 504, NETWORK_ERROR, DEADLINE_EXCEEDED. Timestamp: `2026-12-01T16:44:20.483Z`. | Broken | Registered as `KI-013` (ThreadsWorks Content Engine). Queued for dedicated bug-fix track (not modified during PR consolidation). |

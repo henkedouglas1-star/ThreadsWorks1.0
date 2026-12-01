@@ -46,11 +46,31 @@ Permanent chronological log maintained across all AI and human development sessi
 - Completed the full 14-file repository intelligence suite: `AGENTS.md`, `docs/PRODUCT_VISION.md`, `docs/MASTER_BACKLOG.md`, `docs/CURRENT_STATE.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `docs/COMPLETED_TASKS.md`, `docs/APPLICATION_READINESS.md` (10-stage taxonomy + 6 validation levels), `docs/DEPLOYMENT_RUNBOOK.md`, `docs/DEVELOPMENT_LOG.md`, `docs/NEXT_SESSION.md`, `docs/SECURITY.md`, and `docs/COST_MANAGEMENT.md`.
 
 ### Immediate Next Actions (Executed & Queued)
-- **PR #96 (`docs/persistent-development-memory`)**: Permanent Knowledge System + Constitution.
-- **PR #97 (`fix/p0-infra-logging-worker-membership`, commit `978b8a5`)**: Resolves `KI-002`, `KI-003`, `KI-004`, and `KI-005` — **400 / 400** tests pass (L1–L2).
-- **Next Autonomous Code Track (Track 02 — SEC-004)**: Harden/delegate legacy `/api/stripe/create-checkout-session` and `/api/stripe/create-portal-session` onto `server/billingCheckoutService.ts` (eliminating email-only Stripe customer lookup and arbitrary return URL redirects).
-- **Founder Manual GCP Actions**:
-  1. Merge **PR #96** and **PR #97** to `main`.
-  2. Review and merge **PR #93** (ProductWorks foreground recovery) and **PR #95** (StoreWorks Free Marketplace); close superseded PRs **#86**, **#89**, **#91**, and **#92**.
-  3. Trigger `Cloud Run release inspection` on `main` (GitHub Actions) to inspect West1 vs West2 env presence and verify `firebase.json` Hosting routing (`KI-001`).
-  4. Trigger `Cloud Run release image` on `main`, roll out to Preview (`us-west2`) first, verify owner access + ProductWorks retry, then promote to Production (`us-west1`).
+- Completed in Session 2 below.
+
+---
+
+## Session 2 — 2026-12-01 (Google Antigravity — PR Consolidation, Validation & Production Bug Registration)
+
+### Consolidation Summary
+- **Consolidated `main` code commit:** `a82d3194645d5d64ac64e6d971b6f669582e491f`
+- **Merged PRs (5):**
+  - **PR #96** (`e94d246`) — ContentPaysUs Permanent Constitution (`AGENTS.md`) & 14-file Permanent Knowledge System
+  - **PR #97** (`ac9c852`) — Structured redacted error logging, ProductWorks OIDC/retry hardening, unified entitlements, `push: main` CI & dual-region inspection
+  - **PR #98** (`29cf7ca`) — SEC-004 legacy Stripe checkout & portal delegation to `server/billingCheckoutService.ts`
+  - **PR #93** (`b68b032`) — ProductWorks open-tab checkpoint continuation during dispatch outages (updated against `main`, zero conflicts, CI passed)
+  - **PR #95** (`a82d319`) — StoreWorks Free Digital Product Marketplace (updated against `main`, zero conflicts, CI passed)
+- **Verified & Closed Superseded PRs (4):**
+  - **PR #86** (billing field protection superseded by stricter `firestore.rules` & `entitlementService.ts` on `main`)
+  - **PR #89** (calendar changes 100% identical to merged PR #90 on `main`)
+  - **PR #91** (dispatch retry & transactional guard superseded by `46bc874` + PR #97)
+  - **PR #92** (OIDC worker audience resolution superseded by PR #97)
+- **Remaining Open PRs (2 Draft PRs):** **PR #87** (`productworks/intelligence-recovery`) and **PR #88** (`productworks/handoff-recovery`) left open for later semantic reconciliation.
+- **New Production Bugs Registered (Not Fixed in This Session):**
+  - **Task #331 (`KI-012`):** Scheduling fails after pressing Schedule on a four-part thread (`"A draft changed or is unavailable. Refresh and preview again."`).
+  - **Task #332 (`KI-013`):** Seven-post generation fails with `HTTP 504`, `NETWORK_ERROR`, `DEADLINE_EXCEEDED` (`2026-12-01T16:44:20.483Z`).
+- **Consolidated `main` Validation Results (`a82d319`):**
+  - Local `THREADSWORKS_TEST_OFFLINE=1 npm run validate`: **PASS** (`tsc --noEmit` 0 errors, auth 23/23, voice 13/13, full suite **408 / 408 PASS**, Vite 2,440 modules + 16 prerendered pages + `dist/server.cjs` verified via `node --check`)
+  - GitHub Actions `push` CI on `main` (run `46714573603`): **PASS (59s)**
+- **Total Backlog Updated:** **332 tasks** (`docs/MASTER_BACKLOG.md`, `docs/KNOWN_ISSUES.md`, `docs/CURRENT_STATE.md`, `docs/COMPLETED_TASKS.md`, `docs/APPLICATION_READINESS.md`, `docs/SECURITY.md`, `docs/NEXT_SESSION.md`).
+- **Deployment Status:** No production deployment performed (per assignment rule). Next step: fix Tasks #331 & #332 or run `Cloud Run release inspection` / `Cloud Run release image` when ready.
