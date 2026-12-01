@@ -6,7 +6,7 @@ import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../conte
 import React, { useState, useRef, useEffect } from "react";
 import { UserProfile, ContentPillar, CreationMode, ContentActionType, CreationContext } from "../types";
 import { auth, db, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
-import { collection, addDoc, doc, setDoc, deleteDoc, onSnapshot, getDoc } from "firebase/firestore";
+import { collection, addDoc, doc, setDoc, deleteDoc, onSnapshot, getDoc, getDocsFromServer, query, where } from "firebase/firestore";
 import { 
   Sparkles, Copy, Check, Save, RefreshCw, Flame, ArrowRight, 
   AlertTriangle, ShieldCheck, Zap, Handshake, DollarSign, 
@@ -37,7 +37,9 @@ import {
   invalidateThreadsConnectionCache,
   initiateThreadsOAuthFlow 
 } from "../utils/threadsApi";
-import { canCreatePost, recordPostCreation, isProUser, CANONICAL_LIMIT_REACHED_MESSAGE } from "../utils/contentLimit";
+import { planDailyGapAssignments } from "../lib/calendarGapPlanner";
+import { verifyGapDrafts } from "../lib/verifyGapDrafts";
+import { FREE_DAILY_SCHEDULE_LIMIT, canCreatePost, recordPostCreation, isProUser, CANONICAL_LIMIT_REACHED_MESSAGE } from "../utils/contentLimit";
 import { useGenerationUsage } from "../services/generationLimitService";
 import { ClassifiedError, classifyGenerationError, createClassifiedError } from "../utils/errorClassifier";
 import { getRecentLibraryPostsForMemory } from "../utils/contentMemoryHelper";
@@ -1316,6 +1318,10 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const [regeneratingCardIds, setRegeneratingCardIds] = useState<{ [id: string]: boolean }>({});
   const [publishModalPost, setPublishModalPost] = useState<GeneratedPost | null>(null);
   const [scheduleModalPost, setScheduleModalPost] = useState<GeneratedPost | null>(null);
+  const [fillAfterGeneration,setFillAfterGeneration] = useState(false);
+  const [gapGenerationNotice,setGapGenerationNotice] = useState("");
+  const [gapPreview,setGapPreview] = useState<{owner:string;day:string;count:string;times:string[]}|null>(null);
+  const [gapPreviewBusy,setGapPreviewBusy] = useState(false);
   const [isAddAllModalOpen, setIsAddAllModalOpen] = useState(false);
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
 
@@ -1671,7 +1677,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const handleSaveToLibrary = async (
     post: GeneratedPost,
     targetStage: CanonicalStage = "Draft",
-    targetPlannedDate?: string | null
+    targetPlannedDate?: string | null,
+    createOnce = false
   ) => {
     const parts = (post.threadParts || [post.singlePost || ""]).map(sanitizeText);
     const resolvedPillarTitle =
@@ -1707,7 +1714,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           plannedDate: targetStage === "Planned" ? resolvedPlannedDate : null,
           sourceApp: "create-content",
         },
-        profile
+        profile,
+        {createOnce}
       );
 
       // Persist canonical record ID back onto the card so subsequent edits/scheduling never duplicate
@@ -1742,6 +1750,17 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       return;
     }
     isGeneratingRef.current = true;
+    const fillRequested = fillAfterGeneration;
+    const approvedPreview = gapPreview;
+    if (fillRequested && (!approvedPreview || approvedPreview.owner !== auth.currentUser?.uid || approvedPreview.day !== formatLocalDateKey(new Date()) || approvedPreview.count !== normalizedPostsToCreate)) {
+      isGeneratingRef.current = false;
+      setGapGenerationNotice("Preview today’s slots before generating.");
+      return;
+    }
+    setGapPreview(null);
+    const fillOwner = auth.currentUser?.uid;
+    const fillDay = new Date();
+    setGapGenerationNotice("");
 
     let isPro = false;
     let effectiveUserId = "anonymous";
@@ -2099,6 +2118,39 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         });
       }
       console.log(`[ThreadsWorks Pipeline] ${clientRequestId} • State update completed with ${parsedPosts.length} drafts.`);
+
+      if (fillRequested) {
+        try {
+          if (!fillOwner || auth.currentUser?.uid !== fillOwner) throw new Error("Account changed.");
+          const ids:string[]=[];
+          for (const [index,post] of parsedPosts.entries()) {
+            if (auth.currentUser?.uid !== fillOwner) throw new Error("Account changed.");
+            const bytes = new TextEncoder().encode(JSON.stringify([fillOwner,clientRequestId,index]));
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+            const saved = await handleSaveToLibrary({...post,savedRecordId:`gapdraft_${hash}`},"Draft",null,true);
+            if (!saved) throw new Error("Draft saving could not be confirmed.");
+            if (saved.stage === "Draft") ids.push(saved.id);
+            else if (saved.stage !== "Scheduled" && saved.stage !== "Published") throw new Error("Existing draft changed. Review Calendar.");
+          }
+          const revisions = ids.length ? await verifyGapDrafts(fillOwner,ids) : [];
+          const snapshot = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",fillOwner),where("status","==","Scheduled")));
+          const times = snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
+          const plan = planDailyGapAssignments(fillDay,ids,times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
+          if (plan.slots.some((slot,index)=>slot.scheduledFor!==approvedPreview?.times[index])) throw new Error("Calendar gaps changed. Generated posts were saved as drafts; review Calendar before scheduling.");
+          if (plan.slots.length) {
+            const slots=plan.slots.map(slot=>({...revisions.find(r=>r.id===slot.id)!,scheduledFor:slot.scheduledFor}));
+            const token=await auth.currentUser?.getIdToken();
+            if (!token || auth.currentUser?.uid!==fillOwner) throw new Error("Account changed.");
+            const response=await fetch("/api/posts/bulk-schedule",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({slots,fillGaps:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});
+            const result=await response.json();
+            if (!response.ok || !Array.isArray(result.scheduled) || result.scheduled.length!==slots.length || slots.some(s=>!result.scheduled.some((r:any)=>r.id===s.id&&r.scheduledFor===s.scheduledFor))) throw new Error("Scheduling outcome not confirmed. Refresh Calendar before retrying.");
+            if (auth.currentUser?.uid!==fillOwner) throw new Error("Account changed.");
+          }
+          setGapGenerationNotice(`${plan.slots.length} scheduled; ${plan.overflowIds.length} saved as drafts. Refresh Calendar to view the latest schedule.`);
+        } catch (error) {
+          setGapGenerationNotice(error instanceof Error?error.message:"Scheduling could not be confirmed. Review Calendar and drafts.");
+        }
+      }
 
       // Secondary non-critical operation: Pillar history tracking (safely isolated)
       try {
@@ -2995,6 +3047,28 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           </div>
         </div>
 
+        <label className="flex items-center gap-2 text-xs text-text-secondary">
+          <input type="checkbox" checked={fillAfterGeneration} disabled={isGeneratingRef.current} onChange={e=>{setFillAfterGeneration(e.target.checked);setGapPreview(null);}}/>
+          Fill today's available Calendar gaps after generation (overflow saved as drafts)
+        </label>
+        {fillAfterGeneration && <div className="space-y-2 text-xs">
+          <button type="button" disabled={gapPreviewBusy || isGeneratingRef.current} onClick={async()=>{
+            setGapPreviewBusy(true);setGapPreview(null);setGapGenerationNotice("");
+            try {
+              const owner=auth.currentUser?.uid;
+              if(!owner) throw new Error("Sign in first.");
+              const day=new Date();
+              const count=normalizedPostsToCreate;
+              const snapshot=await getDocsFromServer(query(collection(db,"posts"),where("userId","==",owner),where("status","==","Scheduled")));
+              if(auth.currentUser?.uid!==owner) throw new Error("Account changed.");
+              const times=snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
+              const plan=planDailyGapAssignments(day,Array.from({length:Number(count)},(_,i)=>String(i)),times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
+              setGapPreview({owner,day:formatLocalDateKey(day),count,times:plan.slots.map(s=>s.scheduledFor)});
+            }catch(e){setGapGenerationNotice(e instanceof Error?e.message:"Preview failed.");}finally{setGapPreviewBusy(false);}
+          }} className="rounded-lg border border-border-primary px-3 py-2">{gapPreviewBusy?"Checking…":"Preview available slots"}</button>
+          {gapPreview && gapPreview.count===normalizedPostsToCreate && <p>{gapPreview.times.map(t=>new Date(t).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})).join(", ") || "No open slots"} · {Number(gapPreview.count)-gapPreview.times.length} overflow drafts</p>}
+        </div>}
+        {gapGenerationNotice && <p role="status" className="text-xs text-text-secondary">{gapGenerationNotice}</p>}
         {/* Free Plan Allowance & Upgrade Display inside Card */}
         {!isPro && !dailyLimitReached && !isLimitReached && (
           <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-bg-app border border-border-primary text-[11px]">
@@ -3638,6 +3712,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           isOpen={isAddAllModalOpen}
           onClose={() => setIsAddAllModalOpen(false)}
           posts={activeCategoryPosts}
+          onSaveDraft={post => handleSaveToLibrary(post, "Draft")}
+          isPro={isPro}
           category={activeCategory}
           onNavigateToTab={onNavigateToTab}
           onSuccess={handleSuccessAddAll}
