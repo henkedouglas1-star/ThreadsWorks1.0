@@ -1,5 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { hasOwnerEntitlement } from "./ownerEntitlement";
+import { getUserEntitlements } from "./entitlementService";
 
 /**
  * Free plan monthly AI content generation limit constant.
@@ -126,7 +127,22 @@ export async function isUserPro(
     return false;
   }
 
-  if (authenticated && await hasOwnerEntitlement(userId)) return true;
+  if (authenticated) {
+    if (await hasOwnerEntitlement(userId)) return true;
+    try {
+      const entitlements = await getUserEntitlements(serverDb, userId);
+      if (
+        entitlements.isOwner ||
+        entitlements.isBundleSubscriber ||
+        entitlements.isProSubscriber ||
+        entitlements.accessibleAppIds.includes("threadsworks")
+      ) {
+        return true;
+      }
+    } catch {
+      // Fall through to existing legacy checks without granting unverified access
+    }
+  }
 
   try {
     // 1. Check user profile document in Firestore
