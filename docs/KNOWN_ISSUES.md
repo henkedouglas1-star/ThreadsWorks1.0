@@ -9,16 +9,21 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 
 ## Active P0 — Production & Infrastructure Blockers
 
-### KI-001: Firebase Hosting `/api/**` Rewrite Points to Preview Service (`us-west2`)
+### KI-001: Stale Firebase Hosting `/api/**` Rewrite in `firebase.json` (Live Production Traffic Confirmed Safe)
 - **Location:** `firebase.json` lines 52–59
-- **Symptom:** `hosting.rewrites` routes `/api/**` to `serviceId: "ais-dev-wqabw2zr6tsvgudvy34ugu"` in `us-west2` instead of production `threadsworks` in `us-west1`.
-- **Impact:** If `threadsworks.com` serves through Firebase Hosting rather than direct Cloud Run domain mapping, production API calls are routed to the `us-west2` preview container.
-- **Status:** Open — requires live DNS/Firebase Hosting verification before modifying `firebase.json`.
+- **Verified Live Routing (2026-12-01):** Direct DNS (`216.239.32/34/36/38.21`, `2001:4860:4802:32/34/36/38::15`) and HTTP origin parity (`server: Google Frontend`, `x-powered-by: Express`, identical ETag/Last-Modified as `https://threadsworks-w6rbim5tsa-uw.a.run.app/`) confirm `threadsworks.com` routes **directly to Cloud Run `threadsworks` (`us-west1`)**, NOT through Firebase Hosting (`studio-6594275665-9cb0f.web.app` returns `404` via Fastly CDN).
+- **Residual Risk:** `firebase.json` still rewrites `/api/**` to nonexistent/GAS-sandbox service `ais-dev-wqabw2zr6tsvgudvy34ugu` in `us-west2`. Do not run `firebase deploy --only hosting` until `firebase.json` is updated to target `threadsworks` (`us-west1`) or stripped of unused hosting rewrites.
+- **Status:** Live traffic verified safe; `firebase.json` cleanup deferred to dedicated PR per no-change constraint.
 
-### KI-006: Live Cloud Run Owner & ProductWorks Runtime Configuration Unverified
+### KI-006: Live Cloud Run Runtime Gaps Verified via Inspection Run `46747415784`
 - **Location:** GCP Project `studio-6594275665-9cb0f` (`us-west1` and `us-west2`)
-- **Symptom:** Active serving revisions, `CONTENTPAYS_FOUNDER_UID`/`CONTENTPAYS_FOUNDER_EMAIL`, `roles/firebaseauth.viewer`, Cloud Tasks queue/IAM, Cloud Scheduler sweep OIDC flags, and deployed `firestore.indexes.json` cannot be verified from this VM without live GCP credentials.
-- **Status:** Blocked by infrastructure/permissions. Run `Cloud Run release inspection` (`workflow_dispatch` on `main`, now checking both West1 & West2 after PR #97) and roll out a fresh image built from consolidated `main`.
+- **Verified Findings (2026-12-01):**
+  1. **West1 (`threadsworks`) is stale:** Serving `threadsworks-00290-rl4` (`sha256:48c00b1b...`, pre-PR #97/#100) vs published release digest `sha256:69f9e08c...` (`bd92cb0`).
+  2. **West1 missing env vars:** `CONTENTPAYS_FOUNDER_UID` is **MISSING** (blocking owner Bundle access), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` is **MISSING**, `BRAVE_SEARCH_API_KEY` is **MISSING**. All 30 env vars are plain values (`secretRef=0`).
+  3. **West1 timeout too low for ProductWorks:** Currently `300s` (requires `1800s`).
+  4. **West2 preview absent in GCP project:** `us-west2` has `0` Cloud Run services (`ais-dev-wqabw2zr6tsvgudvy34ugu` does not exist in `studio-6594275665-9cb0f`).
+  5. **IAM audit gaps:** `contentpaysus-deployer` lacks `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`, and `run.services.setIamPolicy`, so Cloud Tasks queue policy, Cloud Scheduler OIDC flags, and runtime SA roles (`roles/firebaseauth.viewer`, `roles/datastore.user`, `cloudtasks.tasks.create/get`, `roles/run.invoker`) must be confirmed in GCP Console by the founder.
+- **Status:** Blocked on founder GCP Console actions / approval for preview & production rollout.
 
 ---
 
