@@ -1,0 +1,509 @@
+name: Cloud Run preview deploy
+on:
+  workflow_dispatch:
+    inputs:
+      image_digest:
+        description: "Immutable Artifact Registry image digest (@sha256:...)"
+        required: true
+        type: string
+      source_commit:
+        description: "40-char git commit SHA on main corresponding to image_digest"
+        required: true
+        type: string
+      preview_tag:
+        description: "Cloud Run zero-traffic revision tag (default: preview)"
+        required: false
+        default: "preview"
+        type: string
+      configure_founder_uid_if_authorized:
+        description: "Attempt authorized Firebase Auth lookup to set CONTENTPAYS_FOUNDER_UID without printing it"
+        required: false
+        default: true
+        type: boolean
+  workflow_call:
+    inputs:
+      image_digest:
+        required: true
+        type: string
+      source_commit:
+        required: true
+        type: string
+      preview_tag:
+        required: false
+        default: "preview"
+        type: string
+      configure_founder_uid_if_authorized:
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: cloud-run-threadsworks-us-west1
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GCP_PROJECT: studio-6594275665-9cb0f
+      GCP_REGION: us-west1
+      CLOUD_RUN_SERVICE: threadsworks
+      ARTIFACT_REPO_IMAGE: us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed
+      PRODUCTION_URL: https://threadsworks.com
+      IMAGE_DIGEST: ${{ inputs.image_digest }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      PREVIEW_TAG: ${{ inputs.preview_tag }}
+      CONFIGURE_FOUNDER_UID: ${{ inputs.configure_founder_uid_if_authorized }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate inputs and verify source commit CI provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          image_digest = os.environ["IMAGE_DIGEST"].strip()
+          source_commit = os.environ["SOURCE_COMMIT"].strip()
+          preview_tag = os.environ["PREVIEW_TAG"].strip()
+          expected_repo = os.environ["ARTIFACT_REPO_IMAGE"]
+          gh_repo = os.environ["GITHUB_REPOSITORY"]
+
+          digest_re = re.compile(rf"^{re.escape(expected_repo)}@sha256:[a-f0-9]{{64}}$")
+          if not digest_re.match(image_digest):
+              sys.exit(f"Invalid image_digest format. Expected {expected_repo}@sha256:<64-hex>.")
+
+          if not re.match(r"^[a-f0-9]{40}$", source_commit):
+              sys.exit("Invalid source_commit. Expected 40-char lowercase hex git SHA.")
+
+          if not re.match(r"^[a-z][a-z0-9-]{0,30}$", preview_tag) or preview_tag in {"prod", "production", "live", "latest"}:
+              sys.exit(f"Invalid preview_tag '{preview_tag}'. Use lowercase alphanumeric/hyphen tag (e.g. 'preview').")
+
+          # 1. Verify source_commit is an ancestor of refs/heads/main
+          cmp_raw = subprocess.check_output(
+              ["gh", "api", f"repos/{gh_repo}/compare/{source_commit}...main"],
+              text=True,
+          )
+          cmp_data = json.loads(cmp_raw)
+          status = cmp_data.get("status")
+          if status not in {"identical", "ahead"}:
+              sys.exit(f"source_commit {source_commit} is not on main (compare status={status}).")
+          print(f"Verified source_commit {source_commit} is on main (status={status}).")
+
+          # 2. Verify ThreadsWorks validation workflow succeeded on source_commit
+          runs_raw = subprocess.check_output(
+              ["gh", "api", f"repos/{gh_repo}/actions/workflows/threadsworks-validation.yml/runs?head_sha={source_commit}&status=completed&per_page=20"],
+              text=True,
+          )
+          runs = json.loads(runs_raw).get("workflow_runs", [])
+          passing = [r for r in runs if r.get("conclusion") == "success"]
+          if not passing:
+              sys.exit(f"No passing ThreadsWorks validation CI run found for source_commit {source_commit}.")
+          print(f"Verified passing CI run #{passing[0]['id']} ({passing[0]['event']}) for {source_commit}.")
+          PY
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Verify Artifact Registry immutable digest provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          desc_json=$(gcloud artifacts docker images describe "$IMAGE_DIGEST" --format=json)
+          tags_json=$(gcloud artifacts docker tags list "$ARTIFACT_REPO_IMAGE" --format=json)
+          DESC_JSON="$desc_json" TAGS_JSON="$tags_json" python3 - <<'PY'
+          import json, os, sys
+
+          image_digest = os.environ["IMAGE_DIGEST"].strip()
+          source_commit = os.environ["SOURCE_COMMIT"].strip()
+          expected_sha = image_digest.split("@", 1)[1]
+
+          desc = json.loads(os.environ["DESC_JSON"])
+          summary = desc.get("image_summary", {})
+          actual_digest = summary.get("digest", "")
+          if actual_digest != expected_sha:
+              sys.exit(f"Artifact Registry digest mismatch: got {actual_digest}, expected {expected_sha}")
+
+          tags = json.loads(os.environ["TAGS_JSON"])
+          matched_tag = None
+          for t in tags:
+              name = str(t.get("tag", ""))
+              version = str(t.get("version", ""))
+              if name.endswith(f"/tags/{source_commit}") or name == source_commit:
+                  matched_tag = (name, version)
+                  break
+
+          if not matched_tag:
+              sys.exit(f"No Artifact Registry tag found for source_commit {source_commit}. Publish via Cloud Run release image first.")
+          if not matched_tag[1].endswith(expected_sha):
+              sys.exit(f"Artifact Registry tag {source_commit} points to {matched_tag[1]}, not {expected_sha}.")
+
+          print(f"Provenance verified: tag {source_commit} -> {expected_sha}")
+          PY
+
+      - name: Capture production baseline and rollback target
+        id: baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          svc_json=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+          printf '%s' "$svc_json" > /tmp/service_before.json
+
+          python3 - <<'PY'
+          import json, os, sys
+
+          with open("/tmp/service_before.json", "r", encoding="utf-8") as f:
+              svc = json.load(f)
+
+          traffic = svc.get("status", {}).get("traffic", [])
+          prod_entries = [t for t in traffic if int(t.get("percent", 0)) > 0]
+          if len(prod_entries) != 1 or int(prod_entries[0].get("percent", 0)) != 100:
+              sys.exit(f"Refusing deploy: expected single 100% production revision, found {traffic}")
+
+          prod_rev = prod_entries[0].get("revisionName")
+          if not prod_rev:
+              sys.exit("Unable to determine current 100% production revisionName.")
+
+          tmpl = svc["spec"]["template"]["spec"]
+          meta_ann = svc["spec"]["template"].get("metadata", {}).get("annotations", {})
+          svc_ann = svc.get("metadata", {}).get("annotations", {})
+          container = tmpl["containers"][0]
+          env_names = sorted({e.get("name") for e in container.get("env", []) if e.get("name")})
+
+          out = {
+              "prod_revision": prod_rev,
+              "prod_image": container.get("image", ""),
+              "prod_timeout": str(tmpl.get("timeoutSeconds", "")),
+              "prod_sa": tmpl.get("serviceAccountName", ""),
+              "prod_url": svc.get("status", {}).get("url", ""),
+              "prod_concurrency": str(tmpl.get("containerConcurrency", "")),
+              "prod_min_scale": str(meta_ann.get("autoscaling.knative.dev/minScale", "0")),
+              "prod_max_scale": str(meta_ann.get("autoscaling.knative.dev/maxScale", "")),
+              "prod_ingress": str(svc_ann.get("run.googleapis.com/ingress", "all")),
+              "prod_cpu": str(container.get("resources", {}).get("limits", {}).get("cpu", "")),
+              "prod_memory": str(container.get("resources", {}).get("limits", {}).get("memory", "")),
+              "founder_uid_set": "true" if "CONTENTPAYS_FOUNDER_UID" in env_names else "false",
+              "founder_email_set": "true" if "CONTENTPAYS_FOUNDER_EMAIL" in env_names else "false",
+              "env_count": str(len(env_names)),
+          }
+          with open("/tmp/env_names_before.json", "w", encoding="utf-8") as ef:
+              json.dump(env_names, ef)
+
+          gh_out = os.environ["GITHUB_OUTPUT"]
+          with open(gh_out, "a", encoding="utf-8") as f:
+              for k, v in out.items():
+                  f.write(f"{k}={v}\n")
+
+          print(f"Captured production rollback target: {prod_rev} (100% traffic, timeout={out['prod_timeout']}s, minScale={out['prod_min_scale']}, envCount={out['env_count']})")
+          PY
+
+      - name: Check Firebase Auth authorized domains and owner UID access (read-only, zero secret logging)
+        id: firebase_auth
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f /tmp/founder_uid.txt
+          touch /tmp/founder_uid.txt
+          chmod 600 /tmp/founder_uid.txt
+
+          TOKEN=$(gcloud auth print-access-token)
+          echo "::add-mask::$TOKEN"
+
+          EXPECTED_PREVIEW_HOST="${PREVIEW_TAG}---$(echo "${{ steps.baseline.outputs.prod_url }}" | sed -E 's#^https?://##')"
+          FOUNDER_UID_ALREADY_SET="${{ steps.baseline.outputs.founder_uid_set }}"
+
+          ACCESS_TOKEN="$TOKEN" \
+          EXPECTED_PREVIEW_HOST="$EXPECTED_PREVIEW_HOST" \
+          FOUNDER_UID_ALREADY_SET="$FOUNDER_UID_ALREADY_SET" \
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+
+          token = os.environ["ACCESS_TOKEN"]
+          project = os.environ["GCP_PROJECT"]
+          preview_host = os.environ["EXPECTED_PREVIEW_HOST"]
+          already_set = os.environ["FOUNDER_UID_ALREADY_SET"] == "true"
+          configure_uid = os.environ.get("CONFIGURE_FOUNDER_UID", "true").lower() == "true"
+          gh_out = os.environ["GITHUB_OUTPUT"]
+
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "X-Goog-User-Project": project,
+              "Content-Type": "application/json",
+          }
+
+          # 1. Inspect Firebase Auth Authorized Domains (read-only)
+          auth_domains_status = "UNKNOWN"
+          preview_domain_authorized = "unknown"
+          try:
+              req = urllib.request.Request(
+                  f"https://identitytoolkit.googleapis.com/admin/v2/projects/{project}/config",
+                  headers=headers,
+                  method="GET",
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  cfg = json.loads(resp.read().decode("utf-8"))
+                  domains = cfg.get("authorizedDomains", [])
+                  auth_domains_status = f"READ_OK ({len(domains)} authorized domains)"
+                  preview_domain_authorized = "true" if preview_host in domains else "false"
+          except urllib.error.HTTPError as e:
+              auth_domains_status = f"PERMISSION_DENIED_OR_HTTP_{e.code}"
+          except Exception as e:
+              auth_domains_status = f"ERROR_{type(e).__name__}"
+
+          # 2. Check authorized Firebase Auth lookup for founder UID (never print UID)
+          founder_uid_status = "ALREADY_CONFIGURED" if already_set else "SKIPPED"
+          founder_uid_ready = "false"
+          if not already_set and configure_uid:
+              payload = json.dumps({"email": ["henkedouglas1@gmail.com"]}).encode("utf-8")
+              req = urllib.request.Request(
+                  f"https://identitytoolkit.googleapis.com/v1/projects/{project}/accounts:lookup",
+                  data=payload,
+                  headers=headers,
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                      users = data.get("users", [])
+                      if len(users) == 1:
+                          u = users[0]
+                          uid = str(u.get("localId") or "").strip()
+                          email = str(u.get("email") or "").strip().lower()
+                          verified = bool(u.get("emailVerified"))
+                          disabled = bool(u.get("disabled"))
+                          if uid and email == "henkedouglas1@gmail.com" and verified and not disabled:
+                              print(f"::add-mask::{uid}")
+                              with open("/tmp/founder_uid.txt", "w", encoding="utf-8") as uf:
+                                  uf.write(uid)
+                              founder_uid_status = "AUTHORIZED_AND_VERIFIED"
+                              founder_uid_ready = "true"
+                          else:
+                              founder_uid_status = f"FOUND_BUT_NOT_ELIGIBLE (verified={verified}, disabled={disabled})"
+                      else:
+                          founder_uid_status = f"LOOKUP_RETURNED_{len(users)}_USERS"
+              except urllib.error.HTTPError as e:
+                  founder_uid_status = f"UNAUTHORIZED_HTTP_{e.code}"
+              except Exception as e:
+                  founder_uid_status = f"LOOKUP_ERROR_{type(e).__name__}"
+
+          with open(gh_out, "a", encoding="utf-8") as f:
+              f.write(f"auth_domains_status={auth_domains_status}\n")
+              f.write(f"preview_domain_authorized={preview_domain_authorized}\n")
+              f.write(f"founder_uid_status={founder_uid_status}\n")
+              f.write(f"founder_uid_ready={founder_uid_ready}\n")
+              f.write(f"expected_preview_host={preview_host}\n")
+
+          print(f"Firebase Auth config check: {auth_domains_status} (preview host authorized={preview_domain_authorized})")
+          print(f"Founder UID lookup status: {founder_uid_status}")
+          PY
+
+      - name: Deploy zero-traffic tagged preview revision (timeout=1800s, background workers disabled)
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f /tmp/founder_uid.txt' EXIT
+
+          ENV_UPDATES="THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1,THREADSWORKS_COMMIT_SHA=${SOURCE_COMMIT}"
+          if [ "${{ steps.firebase_auth.outputs.founder_uid_ready }}" = "true" ] && [ -s /tmp/founder_uid.txt ]; then
+            FOUNDER_UID_VAL=$(cat /tmp/founder_uid.txt)
+            echo "::add-mask::$FOUNDER_UID_VAL"
+            ENV_UPDATES="${ENV_UPDATES},CONTENTPAYS_FOUNDER_UID=${FOUNDER_UID_VAL}"
+            echo "Including verified CONTENTPAYS_FOUNDER_UID in revision update (masked)."
+          fi
+
+          # Preserve all existing env vars, secrets, runtime SA, resources, networking, and IAM policy.
+          # Do NOT set PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH until Cloud Tasks/Scheduler/IAM are verified.
+          gcloud run services update "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT" \
+            --region="$GCP_REGION" \
+            --image="$IMAGE_DIGEST" \
+            --timeout=1800 \
+            --no-traffic \
+            --tag="$PREVIEW_TAG" \
+            --update-env-vars="$ENV_UPDATES" \
+            --quiet
+
+          rm -f /tmp/founder_uid.txt
+
+      - name: Verify traffic isolation, preview revision config, and preserved settings
+        id: verify_config
+        shell: bash
+        run: |
+          set -euo pipefail
+          svc_after=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+          printf '%s' "$svc_after" > /tmp/service_after.json
+
+          PREVIEW_REV=$(python3 - <<'PY'
+          import json, os, sys
+
+          with open("/tmp/service_after.json", "r", encoding="utf-8") as f:
+              svc = json.load(f)
+
+          tag = os.environ["PREVIEW_TAG"]
+          prod_rev = os.environ["PROD_REVISION"]
+          traffic = svc.get("status", {}).get("traffic", [])
+
+          prod_pct = sum(int(t.get("percent", 0)) for t in traffic if t.get("revisionName") == prod_rev)
+          if prod_pct != 100:
+              sys.exit(f"CRITICAL: Production revision {prod_rev} traffic changed to {prod_pct}%! Traffic={traffic}")
+
+          tagged = [t for t in traffic if t.get("tag") == tag]
+          if len(tagged) != 1:
+              sys.exit(f"Expected exactly 1 traffic entry for tag '{tag}', found {tagged}")
+
+          preview_entry = tagged[0]
+          if int(preview_entry.get("percent", 0)) != 0:
+              sys.exit(f"CRITICAL: Preview revision received non-zero traffic: {preview_entry}")
+
+          preview_rev = preview_entry.get("revisionName", "")
+          preview_url = preview_entry.get("url", "")
+          if not preview_rev or not preview_url.startswith("https://"):
+              sys.exit(f"Missing preview revision or URL: {preview_entry}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"preview_revision={preview_rev}\n")
+              out.write(f"preview_url={preview_url}\n")
+          print(preview_rev)
+          PY
+          )
+
+          rev_json=$(gcloud run revisions describe "$PREVIEW_REV" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+          printf '%s' "$rev_json" > /tmp/preview_revision.json
+
+          PREVIEW_REV="$PREVIEW_REV" PROD_SA="${{ steps.baseline.outputs.prod_sa }}" python3 - <<'PY'
+          import json, os, sys
+
+          with open("/tmp/preview_revision.json", "r", encoding="utf-8") as f:
+              rev = json.load(f)
+          with open("/tmp/env_names_before.json", "r", encoding="utf-8") as f:
+              env_before = set(json.load(f))
+
+          spec = rev["spec"]
+          container = spec["containers"][0]
+          actual_image = container.get("image", "")
+          expected_image = os.environ["IMAGE_DIGEST"]
+          timeout_s = int(spec.get("timeoutSeconds", 0))
+          sa = spec.get("serviceAccountName", "")
+          env_names = sorted({e.get("name") for e in container.get("env", []) if e.get("name")})
+          env_set = set(env_names)
+
+          ready_cond = [c for c in rev.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+          is_ready = bool(ready_cond and ready_cond[0].get("status") == "True")
+          if not is_ready:
+              sys.exit(f"Preview revision is not Ready: {ready_cond}")
+          if actual_image != expected_image:
+              sys.exit(f"Image mismatch on preview revision: got {actual_image}, expected {expected_image}")
+          if timeout_s != 1800:
+              sys.exit(f"Timeout mismatch on preview revision: got {timeout_s}, expected 1800")
+          if sa != os.environ["PROD_SA"]:
+              sys.exit(f"Runtime SA drifted: got {sa}, expected {os.environ['PROD_SA']}")
+
+          missing_prior = sorted(env_before - env_set)
+          if missing_prior:
+              sys.exit(f"Prior env vars lost on preview revision: {missing_prior}")
+          if "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" not in env_set:
+              sys.exit("THREADSWORKS_DISABLE_BACKGROUND_WORKERS missing on preview revision!")
+          if "THREADSWORKS_COMMIT_SHA" not in env_set:
+              sys.exit("THREADSWORKS_COMMIT_SHA missing on preview revision!")
+
+          pw_vars = [
+              "PRODUCTWORKS_TASKS_PROJECT",
+              "PRODUCTWORKS_TASKS_REGION",
+              "PRODUCTWORKS_TASKS_QUEUE",
+              "PRODUCTWORKS_WORKER_BASE_URL",
+              "PRODUCTWORKS_WORKER_OIDC_AUDIENCE",
+              "PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL",
+          ]
+          pw_present = [v for v in pw_vars if v in env_set]
+          founder_uid_present = "CONTENTPAYS_FOUNDER_UID" in env_set
+          founder_email_present = "CONTENTPAYS_FOUNDER_EMAIL" in env_set
+          durable_req_present = "PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH" in env_set
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"preview_env_count={len(env_names)}\n")
+              out.write(f"founder_uid_present={'SET' if founder_uid_present else 'MISSING'}\n")
+              out.write(f"founder_email_present={'SET' if founder_email_present else 'MISSING'}\n")
+              out.write(f"productworks_vars_present={len(pw_present)}/{len(pw_vars)}\n")
+              out.write(f"durable_dispatch_required={'SET' if durable_req_present else 'UNSET'}\n")
+
+          print(f"Verified preview revision {os.environ['PREVIEW_REV']}: Ready=True, image matches digest, timeout=1800s, SA preserved, {len(env_names)} env vars preserved.")
+          PY
+        env:
+          PROD_REVISION: ${{ steps.baseline.outputs.prod_revision }}
+
+      - name: Run non-destructive preview smoke verification (Phase 4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify-preview-release.mjs \
+            --preview-url "${{ steps.verify_config.outputs.preview_url }}" \
+            --production-url "$PRODUCTION_URL" \
+            --expected-revision "${{ steps.verify_config.outputs.preview_revision }}" \
+            --expected-commit "$SOURCE_COMMIT" \
+            --production-revision "${{ steps.baseline.outputs.prod_revision }}"
+
+      - name: Check Cloud Logging startup worker guard (read-only, best-effort)
+        id: logs_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          REV="${{ steps.verify_config.outputs.preview_revision }}"
+          if log_out=$(gcloud logging read \
+            "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"$CLOUD_RUN_SERVICE\" AND resource.labels.revision_name=\"$REV\"" \
+            --project="$GCP_PROJECT" --limit=20 --format="value(severity,textPayload,jsonPayload.event)" 2>&1); then
+            if printf '%s' "$log_out" | grep -q "Background workers disabled"; then
+              echo "status=CONFIRMED_WORKERS_DISABLED_IN_LOGS" >> "$GITHUB_OUTPUT"
+              echo "Confirmed startup worker-disable log line in Cloud Logging."
+            else
+              echo "status=LOGS_READABLE_STARTUP_LINE_PENDING" >> "$GITHUB_OUTPUT"
+              echo "Cloud Logging readable; startup line not yet indexed in first 20 entries."
+            fi
+          else
+            echo "status=PERMISSION_DENIED_OR_UNAVAILABLE" >> "$GITHUB_OUTPUT"
+            echo "Cloud Logging read unavailable for deployer SA (non-fatal): $(printf '%s' "$log_out" | tr '\n' ' ' | cut -c1-180)"
+          fi
+
+      - name: Publish release preparation summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<EOF | tee -a "$GITHUB_STEP_SUMMARY"
+
+          ## Cloud Run Preview Deployment Summary
+          - **Service / Region:** \`$CLOUD_RUN_SERVICE\` (\`$GCP_REGION\`)
+          - **Preview URL:** ${{ steps.verify_config.outputs.preview_url }}
+          - **Preview Revision:** \`${{ steps.verify_config.outputs.preview_revision }}\` (**0% production traffic**, tag: \`$PREVIEW_TAG\`)
+          - **Production Rollback Target (Unchanged, 100% traffic):** \`${{ steps.baseline.outputs.prod_revision }}\`
+          - **Immutable Image Digest:** \`$IMAGE_DIGEST\`
+          - **Source Commit:** \`$SOURCE_COMMIT\`
+          - **Request Timeout:** \`1800s\` (previous production: \`${{ steps.baseline.outputs.prod_timeout }}s\`)
+          - **Runtime Service Account (Preserved):** \`${{ steps.baseline.outputs.prod_sa }}\`
+          - **Background Workers Guard:** \`THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1\` (startup + periodic loops disabled on preview)
+          - **Cloud Logging Startup Check:** \`${{ steps.logs_check.outputs.status }}\`
+          - **Owner Entitlement Env Vars:** \`CONTENTPAYS_FOUNDER_EMAIL=${{ steps.verify_config.outputs.founder_email_present }}\`, \`CONTENTPAYS_FOUNDER_UID=${{ steps.verify_config.outputs.founder_uid_present }}\` (lookup: \`${{ steps.firebase_auth.outputs.founder_uid_status }}\`)
+          - **Firebase Auth Authorized Domains Check:** \`${{ steps.firebase_auth.outputs.auth_domains_status }}\` (preview host authorized: \`${{ steps.firebase_auth.outputs.preview_domain_authorized }}\`)
+          - **ProductWorks Worker Env Vars:** \`${{ steps.verify_config.outputs.productworks_vars_present }}\` core vars present; \`PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=${{ steps.verify_config.outputs.durable_dispatch_required }}\` (intentionally not forced true until Tasks/Scheduler/IAM are verified)
+          - **Preview Safety Notice:** Preview shares West1 Firestore & live Stripe credentials; do NOT execute real Stripe payments or destructive production mutations on the preview URL.
+          EOF
