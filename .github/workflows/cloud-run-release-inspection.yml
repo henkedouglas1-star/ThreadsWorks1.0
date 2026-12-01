@@ -19,14 +19,23 @@ jobs:
           workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
           service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
       - uses: google-github-actions/setup-gcloud@v3
-      - name: Inspect production (us-west1) and preview (us-west2) without exposing environment values
+      - name: Read-only infrastructure inspection (West1, West2, Tasks/Scheduler, Domain Mappings, IAM) without exposing secret values
         shell: bash
         run: |
           set -euo pipefail
+          PROJECT="studio-6594275665-9cb0f"
+          DEPLOYER_SA="contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com"
           REQUIRED_VARS=(
+            APP_URL
+            GEMINI_API_KEY
+            THREADS_APP_ID
+            THREADS_APP_SECRET
             CONTENTPAYS_FOUNDER_UID
             CONTENTPAYS_FOUNDER_EMAIL
+            STRIPE_SECRET_KEY
+            STRIPE_WEBHOOK_SECRET
             MEMBERSHIP_STRIPE_MODE
+            MEMBERSHIP_CHECKOUT_ENABLED
             PRODUCTWORKS_TASKS_PROJECT
             PRODUCTWORKS_TASKS_REGION
             PRODUCTWORKS_TASKS_QUEUE
@@ -34,21 +43,57 @@ jobs:
             PRODUCTWORKS_WORKER_OIDC_AUDIENCE
             PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL
             PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH
+            PRODUCTWORKS_ALLOW_INLINE_FALLBACK
+            PRODUCTWORKS_WORKER_SECRET
+            CRON_SECRET_KEY
+            BRAVE_SEARCH_API_KEY
           )
+
+          emit() {
+            printf '%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          emit "## Cloud Run Read-Only Infrastructure Inspection"
+          emit "- **Project:** \`$PROJECT\`"
+          emit "- **Inspecting Identity:** \`$DEPLOYER_SA\`"
+          emit "- **Inspected Commit:** \`$GITHUB_SHA\`"
+          emit ""
+
+          # 1. List services in us-west1 and us-west2 (read-only)
+          emit "### Cloud Run Service Inventory"
+          for region in us-west1 us-west2; do
+            if list_json=$(gcloud run services list --project="$PROJECT" --region="$region" --format=json 2>&1); then
+              printf '%s' "$list_json" | REGION="$region" python3 -c '
+          import json, os, sys
+          items = json.load(sys.stdin)
+          names = [x.get("metadata", {}).get("name") for x in items]
+          print(f"- **{os.environ[\"REGION\"]} services:** {names}")
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              emit "- **$region services:** ACCESS_DENIED_OR_ERROR ($(printf '%s' "$list_json" | tr '\n' ' ' | cut -c1-200))"
+            fi
+          done
+          emit ""
+
+          RUNTIME_SAS=()
 
           inspect_service() {
             local svc="$1"
             local region="$2"
             local optional="$3"
-            echo "### Cloud Run: \`$svc\` (\`$region\`)" >> "$GITHUB_STEP_SUMMARY"
-            if ! raw=$(gcloud run services describe "$svc" --region="$region" --format=json 2>/dev/null); then
+            emit "### Cloud Run: \`$svc\` (\`$region\`)"
+            if ! raw=$(gcloud run services describe "$svc" --project="$PROJECT" --region="$region" --format=json 2>&1); then
               if [ "$optional" = "true" ]; then
-                echo "- Service not found or inaccessible in \`$region\` (skipped)." >> "$GITHUB_STEP_SUMMARY"
-                echo "" >> "$GITHUB_STEP_SUMMARY"
+                emit "- Service not found or inaccessible in \`$region\`: $(printf '%s' "$raw" | tr '\n' ' ' | cut -c1-220)"
+                emit ""
                 return 0
               fi
               echo "Failed to describe required service $svc in $region" >&2
               return 1
+            fi
+            sa_name=$(printf '%s' "$raw" | python3 -c 'import json,sys; print(json.load(sys.stdin)["spec"]["template"]["spec"].get("serviceAccountName",""))')
+            if [ -n "$sa_name" ]; then
+              RUNTIME_SAS+=("${region}:${svc}:${sa_name}")
             fi
             printf '%s' "$raw" | REQUIRED_CSV="$(IFS=,; echo "${REQUIRED_VARS[*]}")" python3 -c '
           import json, os, sys
@@ -58,19 +103,169 @@ jobs:
           required = [v for v in os.environ.get("REQUIRED_CSV", "").split(",") if v]
           print("- **Service URL:**", s.get("status", {}).get("url"))
           print("- **Ready revision:**", s.get("status", {}).get("latestReadyRevisionName"))
+          print("- **Created revision:**", s.get("status", {}).get("latestCreatedRevisionName"))
           print("- **Service account:**", t.get("serviceAccountName"))
           print("- **Timeout (s):**", t.get("timeoutSeconds"))
           print("- **Traffic:**", [{k: x.get(k) for k in ("revisionName", "percent", "latestRevision", "tag")} for x in s.get("status", {}).get("traffic", [])])
           for x in c:
-              env_names = {e.get("name") for e in x.get("env", []) if e.get("name")}
+              env_list = x.get("env", [])
+              env_names = sorted({e.get("name") for e in env_list if e.get("name")})
+              secret_env_names = sorted({e.get("name") for e in env_list if e.get("name") and e.get("valueFrom")})
+              plain_env_names = sorted({e.get("name") for e in env_list if e.get("name") and not e.get("valueFrom")})
               print("- **Image:**", x.get("image"))
               print("- **Ports:**", [p.get("containerPort") for p in x.get("ports", [])])
-              print("- **Environment variable count:**", len(env_names))
+              print("- **Environment variable count:**", len(env_names), f"(plain={len(plain_env_names)}, secretRef={len(secret_env_names)})")
+              print("- **Configured env var names (no values):**", json.dumps(env_names))
               presence = {name: ("SET" if name in env_names else "MISSING") for name in required}
               print("- **Critical env presence (names only):**", json.dumps(presence))
-          ' >> "$GITHUB_STEP_SUMMARY"
-            echo "" >> "$GITHUB_STEP_SUMMARY"
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+            emit ""
           }
 
           inspect_service "threadsworks" "us-west1" "false"
           inspect_service "ais-dev-wqabw2zr6tsvgudvy34ugu" "us-west2" "true"
+
+          # 2. Custom Domain Mappings (read-only evidence for KI-001)
+          emit "### Cloud Run Domain Mappings (KI-001 Read-Only Check)"
+          for region in us-west1 us-west2; do
+            if dm_json=$(gcloud beta run domain-mappings list --project="$PROJECT" --region="$region" --format=json 2>&1); then
+              printf '%s' "$dm_json" | REGION="$region" python3 -c '
+          import json, os, sys
+          items = json.load(sys.stdin)
+          summary = []
+          for d in items:
+              summary.append({
+                  "domain": d.get("metadata", {}).get("name"),
+                  "routeName": d.get("spec", {}).get("routeName"),
+                  "conditions": [{k: c.get(k) for k in ("type", "status", "reason")} for c in d.get("status", {}).get("conditions", [])],
+              })
+          print(f"- **{os.environ[\"REGION\"]} domain mappings:**", json.dumps(summary))
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              emit "- **$region domain mappings:** UNAVAILABLE ($(printf '%s' "$dm_json" | tr '\n' ' ' | cut -c1-200))"
+            fi
+          done
+          emit ""
+
+          # 3. Cloud Tasks & Cloud Scheduler (read-only worker config check)
+          emit "### ProductWorks Worker Delivery (Cloud Tasks & Cloud Scheduler)"
+          for region in us-west1 us-west2; do
+            if q_json=$(gcloud tasks queues list --project="$PROJECT" --location="$region" --format=json 2>&1); then
+              printf '%s' "$q_json" | REGION="$region" python3 -c '
+          import json, os, sys
+          items = json.load(sys.stdin)
+          out = [{
+              "name": q.get("name"),
+              "state": q.get("state"),
+              "retryConfig": q.get("retryConfig"),
+              "rateLimits": q.get("rateLimits"),
+          } for q in items]
+          print(f"- **{os.environ[\"REGION\"]} Cloud Tasks queues:**", json.dumps(out))
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              emit "- **$region Cloud Tasks queues:** UNAVAILABLE ($(printf '%s' "$q_json" | tr '\n' ' ' | cut -c1-200))"
+            fi
+          done
+
+          for region in us-west1 us-west2; do
+            if s_json=$(gcloud scheduler jobs list --project="$PROJECT" --location="$region" --format=json 2>&1); then
+              printf '%s' "$s_json" | REGION="$region" python3 -c '
+          import json, os, sys
+          from urllib.parse import urlparse
+          items = json.load(sys.stdin)
+          out = []
+          for j in items:
+              ht = j.get("httpTarget", {})
+              parsed = urlparse(ht.get("uri", ""))
+              oidc = ht.get("oidcToken", {})
+              out.append({
+                  "name": j.get("name"),
+                  "state": j.get("state"),
+                  "schedule": j.get("schedule"),
+                  "attemptDeadline": j.get("attemptDeadline"),
+                  "httpMethod": ht.get("httpMethod"),
+                  "targetHostPath": f"{parsed.scheme}://{parsed.netloc}{parsed.path}" if parsed.netloc else "",
+                  "oidcServiceAccount": oidc.get("serviceAccountEmail"),
+                  "oidcAudience": oidc.get("audience"),
+              })
+          print(f"- **{os.environ[\"REGION\"]} Cloud Scheduler jobs:**", json.dumps(out))
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              emit "- **$region Cloud Scheduler jobs:** UNAVAILABLE ($(printf '%s' "$s_json" | tr '\n' ' ' | cut -c1-200))"
+            fi
+          done
+          emit ""
+
+          # 4. Read-only IAM & Automated Preview Deployment Capability Check
+          emit "### IAM & Automated Preview Deployment Capability Check"
+          TOKEN=$(gcloud auth print-access-token)
+          perm_res=$(curl -sS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            "https://cloudresourcemanager.googleapis.com/v1/projects/$PROJECT:testIamPermissions" \
+            -d '{"permissions":[
+              "run.services.get",
+              "run.services.list",
+              "run.services.update",
+              "run.services.create",
+              "run.services.setIamPolicy",
+              "run.services.getIamPolicy",
+              "run.revisions.get",
+              "iam.serviceAccounts.actAs",
+              "artifactregistry.repositories.uploadArtifacts",
+              "cloudtasks.queues.list",
+              "cloudscheduler.jobs.list",
+              "resourcemanager.projects.getIamPolicy"
+            ]}' 2>&1 || true)
+          printf '%s' "$perm_res" | python3 -c '
+          import json, sys
+          try:
+              data = json.load(sys.stdin)
+              print("- **Deployer project testIamPermissions:**", json.dumps(data.get("permissions", data)))
+          except Exception as e:
+              print("- **Deployer project testIamPermissions:** PARSE_ERROR")
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+
+          for entry in "${RUNTIME_SAS[@]}"; do
+            IFS=':' read -r rgn svc sa <<< "$entry"
+            if [[ "$sa" == *@* ]]; then
+              sa_perm=$(curl -sS -X POST \
+                -H "Authorization: Bearer $TOKEN" \
+                -H "Content-Type: application/json" \
+                "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$sa:testIamPermissions" \
+                -d '{"permissions":["iam.serviceAccounts.actAs","iam.serviceAccounts.getIamPolicy"]}' 2>&1 || true)
+              printf '%s' "$sa_perm" | RGN="$rgn" SVC="$svc" SA="$sa" python3 -c '
+          import json, os, sys
+          try:
+              data = json.load(sys.stdin)
+              print(f"- **Deployer actAs check on {os.environ[\"SVC\"]} ({os.environ[\"RGN\"]}) runtime SA `{os.environ[\"SA\"]}`:**", json.dumps(data.get("permissions", data)))
+          except Exception:
+              print(f"- **Deployer actAs check on {os.environ[\"SVC\"]} ({os.environ[\"RGN\"]}):** PARSE_ERROR")
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          if iam_json=$(gcloud projects get-iam-policy "$PROJECT" --format=json 2>&1); then
+            printf '%s' "$iam_json" | DEPLOYER="$DEPLOYER_SA" RUNTIME_LIST="$(IFS=,; echo "${RUNTIME_SAS[*]}")" python3 -c '
+          import json, os, sys
+          policy = json.load(sys.stdin)
+          bindings = policy.get("bindings", [])
+          targets = {os.environ["DEPLOYER"]}
+          for item in os.environ.get("RUNTIME_LIST", "").split(","):
+              parts = item.split(":")
+              if len(parts) >= 3 and parts[2]:
+                  targets.add(parts[2])
+          roles_by_sa = {sa: [] for sa in sorted(targets)}
+          for b in bindings:
+              role = b.get("role")
+              for m in b.get("members", []):
+                  for sa in targets:
+                      if m == f"serviceAccount:{sa}":
+                          roles_by_sa[sa].append(role)
+          for sa, roles in roles_by_sa.items():
+              print(f"- **Project IAM roles for `{sa}`:**", json.dumps(sorted(set(roles))))
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            emit "- **Project IAM policy inspection:** UNAVAILABLE (deployer lacks \`resourcemanager.projects.getIamPolicy\`)"
+          fi
+          emit ""
