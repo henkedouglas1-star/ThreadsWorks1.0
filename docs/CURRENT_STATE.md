@@ -1,11 +1,11 @@
 # ThreadsWorks & ContentPaysUs — Current State
 
-**Last Updated:** 2026-12-01 (End of Session 4 — Infrastructure & Release Preparation)  
-**Verified Release Code Commit:** `main` @ `bd92cb0a684e14757307e92d127343d9aaa83815` (PRs #93, #95, #96, #97, #98, #99, #100)  
+**Last Updated:** 2026-12-01 (End of Session 5 — Automated Preview Deployment & Release Pipeline)  
+**Verified Release Code Commit:** `main` @ `bd92cb0a684e14757307e92d127343d9aaa83815` (app/container image) | Current `main` HEAD includes CI/release workflows (`PR #103`, `PR #104`, `PR #105`)  
 **Google Cloud Project:** `studio-6594275665-9cb0f`  
 **Firestore Named Database:** `ai-studio-threadsworks-b76f7533-a28e-409a-9ce3-3b12bcbfbf3d`  
-**Production Target:** `threadsworks.com` — Cloud Run service `threadsworks` (`us-west1`, `https://threadsworks-w6rbim5tsa-uw.a.run.app`)  
-**Preview Target:** No `us-west2` Cloud Run service currently exists in `studio-6594275665-9cb0f` (`ais-dev-wqabw2zr6tsvgudvy34ugu` is an external Google AI Studio sandbox service); preview can run via `--no-traffic --tag=preview` on `threadsworks` (`us-west1`) or a newly provisioned preview service.
+**Production Target (Unchanged, 100% traffic):** `threadsworks.com` — Cloud Run `threadsworks` (`us-west1`), revision **`threadsworks-00290-rl4`** (rollback target)  
+**Active Preview Target (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** — revision **`threadsworks-00292-rud`** (tag `preview`, `timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`)
 
 ---
 
@@ -16,43 +16,39 @@
 | TypeScript (`npm run lint`) | **PASS** | `tsc --noEmit` — 0 errors |
 | Auth Regression Lock (`npm run test:auth`) | **PASS** | **23 / 23** tests passed |
 | Voice-to-Text Regression (`npm run test:voice`) | **PASS** | **13 / 13** tests passed |
-| Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **416 / 416** tests passed, 0 failed |
+| Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **420 / 420** tests passed, 0 failed (includes `tests/previewReleaseVerification.test.ts`) |
 | Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite 2,440 modules; 16 static SEO pages + `dist/server.cjs` (2.6 MB) verified |
 | GitHub Actions `push` CI on `bd92cb0` (run `46723367007`) | **PASS** | `ThreadsWorks validation` passed in `1m6s` |
-| Published Release Image (`cloud-run-build.yml`, run `46745752910`) | **PUBLISHED (READY FOR PREVIEW)** | Commit `bd92cb0a684e14757307e92d127343d9aaa83815` → `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed@sha256:69f9e08c55aaaedd13859fa7487cbb1edbabe43043e6e8be7a78c1922e1914c6` (production traffic unchanged) |
-| Live Read-Only Infrastructure Inspection (run `46747415784`) | **VERIFIED** | Inspected West1, West2, env var names (no values), and `contentpaysus-deployer` IAM capabilities |
+| Published Release Image (`cloud-run-build.yml`, run `46745752910`) | **PUBLISHED** | OCI Index: `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed@sha256:69f9e08c55aaaedd13859fa7487cbb1edbabe43043e6e8be7a78c1922e1914c6` (`linux/amd64` child manifest: `sha256:45b5fcb7444cbe875687398d4c8a44a078ec62fb124ba8804715962df28d246c`) |
+| Automated Zero-Traffic Preview Deploy (`cloud-run-preview-deploy.yml`, run `46761282870`) | **PASS (16/16 SMOKE)** | Deployed `threadsworks-00292-rud` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (0% prod traffic; `threadsworks-00290-rl4` unchanged at 100%) |
+| Production Promotion Workflow (`cloud-run-production-promote.yml`) | **READY (NOT EXECUTED)** | Requires explicit founder approval (`environment: production` + `PROMOTE_TO_PRODUCTION` / `ROLLBACK_PRODUCTION`); zero container rebuild |
 
 ---
 
-## 2. Live Infrastructure Findings (Verified 2026-12-01, Run `46747415784`)
+## 2. Live Infrastructure & Preview Verification State (2026-12-01, Run `46761282870`)
 
-### West1 (`threadsworks`, `us-west1`) — Live Production State
-- **Ready / Serving Revision:** `threadsworks-00290-rl4` (`100%` traffic, `latestRevision: True`, `tag: None`)
-- **Currently Serving Digest:** `sha256:48c00b1bdf4a9eb255e019ee4a2f6c41fd22da23937bbf6d9c4cbbfa07067ad7` (**STALE vs `bd92cb0` `sha256:69f9e08c...`**; live `/api/health` still returns pre-PR #97 payload `{"status":"ok","timestamp":...}` and `last-modified: Tue, 01 Dec 2026 08:17:03 GMT`)
-- **Runtime Service Account:** `509495617419-compute@developer.gserviceaccount.com`
-- **Container Port:** `3000` | **Request Timeout:** **`300s`** (needs `1800s` for ProductWorks durable worker tasks)
-- **Env Var Count:** `30` (`plain=30`, `secretRef=0`)
-- **Missing Critical Env Var Names:** `CONTENTPAYS_FOUNDER_UID` (**blocks complimentary owner Bundle access**; `CONTENTPAYS_FOUNDER_EMAIL` is SET), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` (recommended `true` once worker is certified), `BRAVE_SEARCH_API_KEY` (DemandWorks), `CRON_SECRET_KEY` (optional fallback; `PRODUCTWORKS_WORKER_SECRET` is SET). (`PRODUCTWORKS_ALLOW_INLINE_FALLBACK` is intentionally unset.)
+### Active Preview Revision (`threadsworks-00292-rud`, `us-west1`)
+- **Preview URL:** `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (`tag: preview`, **`0%` production traffic**, `Ready=True`)
+- **Resolved Image Digest (Cryptographically Verified Child of `sha256:69f9e08c...`):** `sha256:45b5fcb7444cbe875687398d4c8a44a078ec62fb124ba8804715962df28d246c`
+- **Runtime Identity (`/api/health`):** `200 OK`, `service: "threadsworks"`, `revision: "threadsworks-00292-rud"`, `commitSha: "bd92cb0a684e14757307e92d127343d9aaa83815"`, `region: "us-west1"`, `X-Request-Id` present
+- **Request Timeout:** **`1800s`** | **Runtime SA (Preserved):** `509495617419-compute@developer.gserviceaccount.com`
+- **Env Vars Preserved:** `32` (`30` prior West1 vars preserved verbatim + `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1` + `THREADSWORKS_COMMIT_SHA=bd92cb0a684e14757307e92d127343d9aaa83815`)
+- **Phase 2 Preview Safety Guard:** `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1` disables both startup and periodic (`30s`/`60s`) background sweeps so preview cannot independently publish scheduled posts or claim ProductWorks jobs. Preview still shares West1 Firestore & live Stripe credentials — **do NOT submit real Stripe payments or destructive mutations on the preview URL.**
+- **Phase 4 Smoke Suite (`scripts/verify-preview-release.mjs`):** **16 / 16 PASS** — `/api/health`, `/`, `/pricing`, `/marketplace`, `/about`, `/api/billing/entitlements` (401), `/api/billing/config` (200, 5 plans), malformed-JSON structured error (400 + `requestId`, zero stack trace), `/api/posts/bulk-schedule` (401), `/api/generate-posts-jobs` (400 before AI/quota), `/api/generate-posts-jobs/latest` (401), `/api/productworks/status` (401), `/api/productworks/worker/sweep` (401), `/api/ecosystem/marketplace/listings` (200, live Firestore read OK), `/api/ecosystem/marketplace/me/profile` (401), and `https://threadsworks.com/api/health` unchanged.
+- **Not Yet Verified (Requires Authenticated Founder Browser Session):** Owner Bundle UI/entitlements (pending `CONTENTPAYS_FOUNDER_UID`), live 1/4-part scheduling (#331), live 1/4/7-post Gemini generation (#332), and ProductWorks live job execution/sweep.
 
-### West2 (`us-west2`) — Preview State
-- **Services in `studio-6594275665-9cb0f` (`us-west2`):** `[]` (none).
-- **`ais-dev-wqabw2zr6tsvgudvy34ugu`:** `Cannot find service` in `studio-6594275665-9cb0f` (lives in external Google AI Studio sandbox).
+### Live Production Revision (`threadsworks-00290-rl4`, `us-west1` — Unchanged Rollback Target)
+- **Serving Revision:** `threadsworks-00290-rl4` (**`100%` traffic**, `sha256:48c00b1b...`, `timeout=300s`, legacy pre-PR #97 `/api/health`)
+- **Missing Env Vars (Production & Preview):** `CONTENTPAYS_FOUNDER_UID` (**blocks verified owner Bundle access**; `CONTENTPAYS_FOUNDER_EMAIL` is SET), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` (keep unset until Tasks/Scheduler/IAM verified), `BRAVE_SEARCH_API_KEY` (DemandWorks).
 
-### Hosting Routing (`KI-001`) — Verified Read-Only
-- `threadsworks.com` DNS resolves to Google Cloud Run Custom Domain Mapping IPs (`216.239.32/34/36/38.21` and `2001:4860:4802:32/34/36/38::15`) and returns byte-for-byte identical headers/ETag/Last-Modified (`server: Google Frontend`, `x-powered-by: Express`, `etag: W/"988e-1a230adc018"`) as `https://threadsworks-w6rbim5tsa-uw.a.run.app/`.
-- `https://studio-6594275665-9cb0f.web.app/` returns `HTTP 404` via Fastly CDN (`x-served-by: cache-...`, `vary: x-fh-requested-host`).
-- **Verdict:** Live production traffic is **NOT** misrouted to `us-west2`; it hits West1 `threadsworks` directly. `firebase.json` still contains a stale `/api/**` rewrite to `ais-dev-wqabw2zr6tsvgudvy34ugu` (`us-west2`) — do not run `firebase deploy --only hosting` until `firebase.json` is cleaned up.
-
-### Automated Preview Deployment Capability & IAM Blockers
-- **Deployer Identity:** `contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com`
-- **Verified GRANTED permissions:** `run.services.get`, `run.services.list`, `run.services.create`, `run.services.update`, `run.services.getIamPolicy`, `run.revisions.get`, `iam.serviceAccounts.actAs` on `509495617419-compute@developer.gserviceaccount.com`, and Artifact Registry push.
-- **Verified MISSING / BLOCKED permissions:** `run.services.setIamPolicy` (cannot set `--allow-unauthenticated` on a newly created preview service), `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy` (cannot audit runtime SA roles such as `roles/firebaseauth.viewer` or Cloud Tasks/Scheduler jobs from CI).
-- **Capability:** GitHub Actions **CAN** automatically deploy a `--no-traffic --tag=preview` candidate revision to existing `threadsworks` (`us-west1`, 0% production traffic) or update an existing pre-created preview service once the founder creates it and grants public invoker IAM.
+### IAM & Hosting Summary
+- **Hosting Routing (`KI-001`):** `threadsworks.com` maps directly to West1 Cloud Run (`web.app` returns `404`); `firebase.json` stale `us-west2` rewrite remains untouched — do not run `firebase deploy --only hosting`.
+- **Deployer SA (`contentpaysus-deployer`):** Automated `testIamPermissions` confirmed `granted=[]` for `firebaseauth.users.get` and `firebaseauth.configs.get` (cannot read founder UID or Firebase Auth authorized domains from CI), and `gcloud logging read` returned `PERMISSION_DENIED`. Also lacks `run.services.setIamPolicy`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`.
 
 ---
 
 ## 3. Pull Request Status
 
-- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100** (Tasks #331 & #332), **#101**, **#102** (read-only inspection enhancement)
+- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100** (Tasks #331 & #332), **#101**, **#102**, **#103**, **#104**, **#105**
 - **Closed as Superseded:** PRs **#86**, **#89**, **#91**, **#92**
 - **Remaining Open Draft PRs:** **#87** (`productworks/intelligence-recovery`) and **#88** (`productworks/handoff-recovery`)

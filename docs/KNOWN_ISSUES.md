@@ -15,15 +15,14 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 - **Residual Risk:** `firebase.json` still rewrites `/api/**` to nonexistent/GAS-sandbox service `ais-dev-wqabw2zr6tsvgudvy34ugu` in `us-west2`. Do not run `firebase deploy --only hosting` until `firebase.json` is updated to target `threadsworks` (`us-west1`) or stripped of unused hosting rewrites.
 - **Status:** Live traffic verified safe; `firebase.json` cleanup deferred to dedicated PR per no-change constraint.
 
-### KI-006: Live Cloud Run Runtime Gaps Verified via Inspection Run `46747415784`
-- **Location:** GCP Project `studio-6594275665-9cb0f` (`us-west1` and `us-west2`)
-- **Verified Findings (2026-12-01):**
-  1. **West1 (`threadsworks`) is stale:** Serving `threadsworks-00290-rl4` (`sha256:48c00b1b...`, pre-PR #97/#100) vs published release digest `sha256:69f9e08c...` (`bd92cb0`).
-  2. **West1 missing env vars:** `CONTENTPAYS_FOUNDER_UID` is **MISSING** (blocking owner Bundle access), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` is **MISSING**, `BRAVE_SEARCH_API_KEY` is **MISSING**. All 30 env vars are plain values (`secretRef=0`).
-  3. **West1 timeout too low for ProductWorks:** Currently `300s` (requires `1800s`).
-  4. **West2 preview absent in GCP project:** `us-west2` has `0` Cloud Run services (`ais-dev-wqabw2zr6tsvgudvy34ugu` does not exist in `studio-6594275665-9cb0f`).
-  5. **IAM audit gaps:** `contentpaysus-deployer` lacks `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`, and `run.services.setIamPolicy`, so Cloud Tasks queue policy, Cloud Scheduler OIDC flags, and runtime SA roles (`roles/firebaseauth.viewer`, `roles/datastore.user`, `cloudtasks.tasks.create/get`, `roles/run.invoker`) must be confirmed in GCP Console by the founder.
-- **Status:** Blocked on founder GCP Console actions / approval for preview & production rollout.
+### KI-006: Remaining Live Cloud Run Runtime & IAM Gaps (Preview Revision `threadsworks-00292-rud` Deployed)
+- **Location:** GCP Project `studio-6594275665-9cb0f` (`us-west1`)
+- **Verified Findings (2026-12-01, Inspection Run `46747415784` & Preview Deploy Run `46761282870`):**
+  1. **Preview deployed (0% prod traffic) while production remains on rollback baseline:** `threadsworks-00292-rud` (`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, `timeout=1800s`, `sha256:69f9e08c...` → `linux/amd64` `sha256:45b5fcb7...`) passed 16/16 non-destructive smoke checks; live production remains unchanged on `threadsworks-00290-rl4` (`100%` traffic, `timeout=300s`) awaiting founder authenticated preview QA & production promotion approval.
+  2. **Missing env vars:** `CONTENTPAYS_FOUNDER_UID` is **MISSING** (confirmed via `testIamPermissions` that `contentpaysus-deployer` lacks `firebaseauth.users.get`, so founder must set it once), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` is intentionally unset until Tasks/Scheduler/IAM are verified, `BRAVE_SEARCH_API_KEY` is **MISSING**. All prior 30 env vars are plain values (`secretRef=0`).
+  3. **Firebase Auth preview domain:** `contentpaysus-deployer` lacks `firebaseauth.configs.get`, so founder must confirm `preview---threadsworks-w6rbim5tsa-uw.a.run.app` is listed under Firebase Console → Authentication → Settings → Authorized domains for Google Sign-In (email/password sign-in works without it).
+  4. **IAM audit gaps:** `contentpaysus-deployer` lacks `firebaseauth.users.get`, `firebaseauth.configs.get`, `logging.logEntries.list`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`, and `run.services.setIamPolicy`, so Cloud Tasks queue policy, Cloud Scheduler OIDC flags, and runtime SA roles (`roles/firebaseauth.viewer`, `roles/datastore.user`, `cloudtasks.tasks.create/get`, `roles/run.invoker`) must be confirmed in GCP Console by the founder.
+- **Status:** Preview live & smoke-verified (16/16); remaining items require founder GCP/Firebase Console actions and authenticated preview sign-off before production promotion.
 
 ---
 

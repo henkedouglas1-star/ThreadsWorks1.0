@@ -109,3 +109,22 @@ Permanent chronological log maintained across all AI and human development sessi
   - **`KI-001` Routing Verified Safe:** `threadsworks.com` DNS (`216.239.32/34/36/38.21`) + live HTTP parity confirm direct Cloud Run mapping to West1 `threadsworks` (`studio-6594275665-9cb0f.web.app` returns `404` via Fastly CDN). `firebase.json` still holds stale `us-west2` rewrite (do not run `firebase deploy --only hosting` before cleanup).
   - **Automated Preview Capability (`contentpaysus-deployer`):** Holds `run.services.create/update/get/list/getIamPolicy`, `run.revisions.get`, `iam.serviceAccounts.actAs` on `509495617419-compute@developer.gserviceaccount.com`, and Artifact Registry push. Lacks `run.services.setIamPolicy`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`. Can deploy `--no-traffic --tag=preview` candidate revisions to `threadsworks` (`us-west1`) automatically today, or update a pre-created preview service.
 - **Deployment Status:** Artifact published and infrastructure findings documented; zero production traffic modified. Ready for preview deployment decision.
+
+---
+
+## Session 5 — 2026-12-01 (Google Antigravity — Automated Preview Deployment & Release Pipeline)
+
+### Summary
+- **Founder Decision Executed:** Option A — zero-production-traffic tagged preview revision on existing West1 `threadsworks` Cloud Run service.
+- **Pipeline Delivered & Merged (`PR #104` `66c6215`, `PR #105` `ac082c4`):**
+  - `.github/workflows/cloud-run-preview-deploy.yml` (reusable `workflow_dispatch` + `workflow_call`): WIF auth, `main` ancestor + passing CI check, Artifact Registry tag-to-digest & OCI index→`linux/amd64` child manifest verification, automatic rollback target capture, authoritative Firebase Auth `testIamPermissions` check, `--no-traffic --tag=preview --timeout=1800`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `THREADSWORKS_COMMIT_SHA`, post-deploy traffic isolation assertion, and 16-check smoke suite.
+  - `scripts/verify-preview-release.mjs` + `tests/previewReleaseVerification.test.ts` (**420 / 420** offline tests + lint + build PASS).
+  - `.github/workflows/cloud-run-production-promote.yml` (manual approval only; **not executed**): `environment: production` + typed `PROMOTE_TO_PRODUCTION` / `ROLLBACK_PRODUCTION`, zero container rebuild, automatic removal of preview-only `THREADSWORKS_DISABLE_BACKGROUND_WORKERS` on health-checked `prod-candidate` before shifting 100% traffic, live `https://threadsworks.com/api/health` verification, and 1-command rollback.
+- **Live Preview Deployment Executed (`Cloud Run preview deploy`, Run `46761282870` — PASS in 35s):**
+  - **Preview URL:** `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (`tag: preview`, **`0%` production traffic**)
+  - **Preview Revision:** `threadsworks-00292-rud` (`Ready=True`, `timeout=1800s`, 32 env vars preserved, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`)
+  - **Production Rollback Target (Unchanged, 100% traffic):** `threadsworks-00290-rl4`
+  - **Image Digest:** OCI Index `sha256:69f9e08c55aaaedd13859fa7487cbb1edbabe43043e6e8be7a78c1922e1914c6` → cryptographically verified `linux/amd64` child `sha256:45b5fcb7444cbe875687398d4c8a44a078ec62fb124ba8804715962df28d246c` (`source_commit=bd92cb0a684e14757307e92d127343d9aaa83815`)
+  - **Phase 3 Owner UID Check:** Authoritative `testIamPermissions` confirmed `contentpaysus-deployer` lacks `firebaseauth.users.get` and `firebaseauth.configs.get` (`granted=[]`); `CONTENTPAYS_FOUNDER_UID` was not guessed and requires a single founder Console update.
+  - **Phase 4 Smoke Verification:** **16 / 16 PASS** (health & runtime identity, frontend routes, auth guards, billing catalog, structured error redaction, scheduling route auth, generation job validation, ProductWorks status & worker auth, StoreWorks marketplace live Firestore read, and unchanged production `/api/health`).
+- **Deployment Status:** Preview live and smoke-verified (L4 unauthenticated/read-only PASS); production traffic untouched (100% on `threadsworks-00290-rl4`). Ready for founder `CONTENTPAYS_FOUNDER_UID` + authenticated preview QA → founder-approved production promotion.
