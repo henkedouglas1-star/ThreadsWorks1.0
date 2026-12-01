@@ -162,6 +162,8 @@ export interface PostAnalyticsRecord {
     quotes: number;
   };
   metricsAvailable?: boolean;
+  /** Per-field provider availability; missing fields must not be treated as zero. */
+  metricFieldAvailability?: Partial<Record<"views" | "likes" | "replies" | "reposts" | "quotes", boolean>>;
   observationAgeHours?: number;
   maturationStatus?: "maturing" | "mature";
   isHistoricalImport?: boolean;
@@ -192,6 +194,7 @@ export interface AnalyticsSyncSummary {
   hasInsightsPermission: boolean;
   error?: string | null;
   syncDurationMs?: number;
+  historicalIndexSync?: { status: "success" | "partial" | "failed" | "unavailable"; synced: number; failed: number; lastAttemptAt: string };
 }
 
 /**

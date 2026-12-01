@@ -1,18 +1,24 @@
 import crypto from "node:crypto";
 import express from "express";
+import { OAuth2Client } from "google-auth-library";
 import type { Auth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import {
   cancelProductGenerationJob,
   claimProductGenerationJob,
   createDraftProject,
+  createManualKnowledgeUnit,
+  createProductCampaignDrafts,
   createProductExport,
   deleteProject,
+  deleteSavedKnowledgeUnit,
+  discoverProductOpportunities,
   executeProductGenerationJob,
   generateDownloadForExportRecord,
   generateProductStrategy,
   getExportRecord,
   getProduct,
+  getProductCampaignContext,
   getProductJob,
   getProductWorksContextSummary,
   getProductWorksEntitlementStatus,
@@ -30,6 +36,7 @@ import {
   ProductWorksAccessError,
   ProductWorksConflictError,
   ProductWorksEntitlementError,
+  ProductWorksInfrastructureError,
   ProductWorksNotFoundError,
   ProductWorksRateLimitError,
   ProductWorksValidationError,
@@ -47,7 +54,12 @@ import {
   updateProject,
   type ProductWorksAiProvider
 } from "./productworksService";
-import type { ExportFormat, HandoffTargetApp, RevisionCommand } from "../src/types/productworks";
+import type {
+  ExportFormat,
+  HandoffTargetApp,
+  ProductCampaignObjective,
+  RevisionCommand
+} from "../src/types/productworks";
 
 interface AuthedCaller {
   uid: string;
@@ -74,6 +86,16 @@ function handleRouteError(res: express.Response, err: any, fallbackMessage: stri
     return res.status(err.statusCode).json({
       error: err.message,
       retryAfterSeconds: err.retryAfterSeconds
+    });
+  }
+  if (err instanceof ProductWorksInfrastructureError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
+      recoverable: err.recoverable,
+      ...(err.jobId ? { jobId: err.jobId } : {}),
+      ...(err.projectId ? { projectId: err.projectId } : {}),
+      ...(err.productId ? { productId: err.productId } : {})
     });
   }
   if (
@@ -207,9 +229,51 @@ export function createProductWorksRouter(
     }
   });
 
+  // POST /api/productworks/discover — Discover 2-4 structured digital product opportunities (does NOT charge generation allowance)
+  router.post("/discover", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const discovery = await discoverProductOpportunities(db, {
+        ownerId: caller.uid,
+        businessId: typeof body.businessId === "string" ? body.businessId : undefined,
+        focusTopic: typeof body.focusTopic === "string" ? body.focusTopic : undefined,
+        expertiseNotes: typeof body.expertiseNotes === "string" ? body.expertiseNotes : undefined,
+        useSharedIntelligence: body.useSharedIntelligence !== false,
+        selectedKnowledgeIds: Array.isArray(body.selectedKnowledgeIds) ? body.selectedKnowledgeIds : undefined,
+        aiProvider: options?.aiProvider
+      });
+      return res.json({ success: true, discovery });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not discover product opportunities.");
+    }
+  });
+
   router.get("/knowledge", async (req, res) => {
-    try { return res.json({ success: true, knowledge: await listSavedKnowledge(db, (req as any).caller.uid) }); }
-    catch (err) { return handleRouteError(res, err, "Could not load knowledge."); }
+    try {
+      const businessId = typeof req.query.businessId === "string" && req.query.businessId.trim()
+        ? req.query.businessId.trim()
+        : undefined;
+      return res.json({ success: true, knowledge: await listSavedKnowledge(db, (req as any).caller.uid, businessId) });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not load knowledge.");
+    }
+  });
+  router.post("/knowledge", async (req, res) => {
+    try {
+      const unit = await createManualKnowledgeUnit(db, (req as any).caller.uid, req.body || {});
+      return res.status(201).json({ success: true, unit });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not save creator knowledge entry.");
+    }
+  });
+  router.delete("/knowledge/:id", async (req, res) => {
+    try {
+      await deleteSavedKnowledgeUnit(db, (req as any).caller.uid, req.params.id);
+      return res.json({ success: true });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not remove knowledge entry.");
+    }
   });
   router.post("/products/:id/knowledge", async (req, res) => {
     try { return res.json({ success: true, knowledge: await saveProductKnowledge(db, (req as any).caller.uid, req.params.id) }); }
@@ -563,19 +627,116 @@ export function createProductWorksRouter(
     }
   });
 
+  // GET /api/productworks/products/:id/campaign-context — Grounded product campaign context
+  router.get("/products/:id/campaign-context", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const context = await getProductCampaignContext(db, caller.uid, req.params.id);
+      return res.json({ success: true, context });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not load product campaign context.");
+    }
+  });
+
+  // POST /api/productworks/products/:id/campaigns — Generate 1, 4, or 7 grounded ThreadsWorks draft posts
+  router.post("/products/:id/campaigns", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const result = await createProductCampaignDrafts(
+        db,
+        caller.uid,
+        req.params.id,
+        {
+          count: Number(body.count) as 1 | 4 | 7,
+          objective: typeof body.objective === "string" ? (body.objective as ProductCampaignObjective) : undefined,
+          angleNote: typeof body.angleNote === "string" ? body.angleNote : undefined,
+          idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined
+        },
+        options?.aiProvider
+      );
+      return res.status(result.createdCount > 0 ? 201 : 200).json(result);
+    } catch (err) {
+      return handleRouteError(res, err, "Could not create product campaign drafts.");
+    }
+  });
+
   // POST /api/productworks/products/:id/handoff
   router.post("/products/:id/handoff", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
     try {
       const targetApp = String(req.body?.targetApp || "").trim().toLowerCase() as HandoffTargetApp;
       const result = await handoffProductToEcosystem(db, caller.uid, req.params.id, targetApp);
-      return res.status(201).json(result);
+      return res.status(result.reusedExisting ? 200 : 201).json(result);
     } catch (err) {
       return handleRouteError(res, err, "Could not hand off product to target application.");
     }
   });
 
   return router;
+}
+
+/**
+ * Reusable Google OIDC ID-token verifier for Cloud Tasks / Cloud Scheduler worker requests.
+ * Enforces:
+ * - Explicit authorized service account email (`PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL` or `AUTHORIZED_SERVICE_ACCOUNT_EMAIL`)
+ * - Strict audience allowlist (`PRODUCTWORKS_WORKER_OIDC_AUDIENCE` and/or HTTPS `PRODUCTWORKS_WORKER_BASE_URL`)
+ * - Verified Google OIDC email claim (`email_verified === true`) matching the configured service account
+ */
+export function createGoogleOidcVerifier(options?: {
+  env?: NodeJS.ProcessEnv;
+  oidcClient?: Pick<OAuth2Client, "verifyIdToken">;
+}) {
+  const client = options?.oidcClient || new OAuth2Client();
+
+  return async (token: string, req: express.Request): Promise<boolean> => {
+    const env = options?.env ?? process.env;
+    const authorizedSa = (
+      env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL ||
+      env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL ||
+      ""
+    ).trim();
+    if (!authorizedSa) return false;
+
+    const rawAudiences = (env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "")
+      .split(",")
+      .map((a) => a.trim())
+      .filter(Boolean);
+    const allowedAudiences = new Set<string>(rawAudiences);
+
+    const baseUrlRaw = (env.PRODUCTWORKS_WORKER_BASE_URL || "").trim();
+    if (baseUrlRaw) {
+      try {
+        const parsedBase = new URL(baseUrlRaw);
+        if (parsedBase.protocol === "https:" && !parsedBase.username && !parsedBase.password) {
+          const origin = parsedBase.origin;
+          const pathOnly = String(req.originalUrl || "").split("?")[0];
+          allowedAudiences.add(origin);
+          if (pathOnly.startsWith("/api/productworks/worker/")) {
+            allowedAudiences.add(`${origin}${pathOnly}`);
+          }
+        }
+      } catch {
+        // Ignore malformed PRODUCTWORKS_WORKER_BASE_URL; rely on explicit OIDC audience
+      }
+    }
+
+    const audienceList = Array.from(allowedAudiences);
+    if (audienceList.length === 0) return false;
+
+    try {
+      const ticket = await client.verifyIdToken({
+        idToken: token,
+        audience: audienceList.length === 1 ? audienceList[0] : audienceList
+      });
+      const payload = ticket.getPayload();
+      if (!payload?.email || payload.email_verified !== true) return false;
+      return payload.email.toLowerCase() === authorizedSa.toLowerCase();
+    } catch (err: any) {
+      console.warn("[PRODUCTWORKS_WORKER_AUTH] OIDC verification rejected:", err?.message || "invalid_token");
+      return false;
+    }
+  };
 }
 
 /**
@@ -590,15 +751,17 @@ export function createProductWorksWorkerRouter(
     aiProvider?: ProductWorksAiProvider;
     verifyOidcToken?: (token: string, req: express.Request) => Promise<boolean>;
     runInline?: boolean;
+    env?: NodeJS.ProcessEnv;
   }
 ) {
   const router = express.Router();
   router.use(express.json({ limit: "64kb" }));
 
   router.use(async (req, res, next) => {
+    const env = options?.env ?? process.env;
     const configuredSecret = (
-      process.env.PRODUCTWORKS_WORKER_SECRET ||
-      process.env.CRON_SECRET_KEY ||
+      env.PRODUCTWORKS_WORKER_SECRET ||
+      env.CRON_SECRET_KEY ||
       ""
     ).trim();
 

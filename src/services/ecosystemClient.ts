@@ -1,35 +1,62 @@
 import { auth } from "../firebase";
 import { reportToHtml } from "../utils/responsePresentation";
 
-async function getBearerHeaders(): Promise<Record<string, string>> {
+async function getBearerHeaders(forceRefresh = false): Promise<Record<string, string>> {
   const user = auth?.currentUser;
   if (!user) {
     throw new Error("Please sign in to use ContentPaysUs workspace tools.");
   }
-  const token = await user.getIdToken();
+  const token = await user.getIdToken(forceRefresh);
   return {
     "Content-Type": "application/json",
     Authorization: `Bearer ${token}`
   };
 }
 
+function formatProxySafeError(status: number): string {
+  if (status === 401) return "Your session expired. Please sign in again.";
+  if (status === 403) return "You do not have permission to perform this action.";
+  if (status === 404) return "The requested record was not found.";
+  if (status === 429) return "Too many requests. Please wait a moment and try again.";
+  if (status === 502 || status === 503 || status === 504) {
+    return `The service is temporarily unavailable (${status}). Please try again in a moment.`;
+  }
+  if (status >= 500) return `The server encountered an error (${status}). Please try again.`;
+  return `Request failed (${status}).`;
+}
+
 export async function ecosystemFetch<T = any>(
   path: string,
   options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<T> {
-  const headers = await getBearerHeaders();
-  const res = await fetch(path, {
+  const serializedBody = options.body !== undefined ? JSON.stringify(options.body) : undefined;
+  let headers = await getBearerHeaders(false);
+  let res = await fetch(path, {
     method: options.method || "GET",
     headers,
     signal: options.signal,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+    body: serializedBody
   });
+
+  if (res.status === 401) {
+    headers = await getBearerHeaders(true);
+    res = await fetch(path, {
+      method: options.method || "GET",
+      headers,
+      signal: options.signal,
+      body: serializedBody
+    });
+  }
 
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const message =
+      data && typeof data.error === "string" && data.error.trim()
+        ? data.error.trim()
+        : formatProxySafeError(res.status);
+    throw new Error(message);
   }
-  if (data === null) throw new Error("The server returned an invalid response. Please retry.");
+  if (data === null) throw new Error("The server returned an unreadable response. Please retry.");
   return data as T;
 }
 

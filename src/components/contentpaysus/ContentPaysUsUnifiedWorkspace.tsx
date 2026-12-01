@@ -139,6 +139,7 @@ export function ContentPaysUsUnifiedWorkspace({
   const [discoveryModalMode, setDiscoveryModalMode] = useState<"input" | "progress" | "review">("input");
   const [isFirstTimeDiscoveryPrompt, setIsFirstTimeDiscoveryPrompt] = useState(false);
   const promptedOnboardingUidRef = useRef<string | null>(null);
+  const [focusedHandoff, setFocusedHandoff] = useState<{ appId: string; recordId: string } | null>(null);
 
   const activeUidRef = useRef<string | null>(user?.uid || null);
   activeUidRef.current = user?.uid || null;
@@ -184,6 +185,7 @@ export function ContentPaysUsUnifiedWorkspace({
     setActiveEcosystemAppId(null);
     setDraftCache({});
     setIncomingTransfer(null);
+    setFocusedHandoff(null);
     setActiveSubTab("applications");
 
     if (!requestUid) {
@@ -428,14 +430,34 @@ export function ContentPaysUsUnifiedWorkspace({
     ? getToolsForApp(activeEcosystemAppId).some((t) => !(t.mode === "operational" && t.outputSchema.length === 0))
     : false;
 
+  const handleOpenEcosystemHandoff = (
+    targetApp: "threadsworks" | "offerworks" | "funnelworks" | "storeworks" | "deliveryworks",
+    recordId: string
+  ) => {
+    if (targetApp === "threadsworks") {
+      onNavigateToTab("calendar");
+      return;
+    }
+    setFocusedHandoff({ appId: targetApp, recordId });
+    handleLaunchApp(targetApp);
+  };
+
   const renderOperationalModule = (appId: string) => {
     switch (appId) {
       case "salesworks":
         return <SalesWorksCrmModule onTransferToApp={handleTransferToApp} />;
       case "storeworks":
-        return <StoreWorksModule />;
+        return (
+          <StoreWorksModule
+            focusedRecordId={focusedHandoff?.appId === "storeworks" ? focusedHandoff.recordId : null}
+          />
+        );
       case "deliveryworks":
-        return <DeliveryWorksModule />;
+        return (
+          <DeliveryWorksModule
+            focusedRecordId={focusedHandoff?.appId === "deliveryworks" ? focusedHandoff.recordId : null}
+          />
+        );
       case "communityworks":
         return <CommunityWorksModule currentUid={user?.uid} />;
       case "meetingworks":
@@ -649,6 +671,7 @@ export function ContentPaysUsUnifiedWorkspace({
                 <ProductWorksStudio
                   onNavigateToThreadsWorksLibrary={() => onNavigateToTab("calendar")}
                   onOpenOriginalStudio={onOpenProductWorksStudio}
+                  onOpenEcosystemHandoff={handleOpenEcosystemHandoff}
                 />
               )}
 
@@ -671,6 +694,12 @@ export function ContentPaysUsUnifiedWorkspace({
                       : null
                   }
                   onConsumeTransfer={() => setIncomingTransfer(null)}
+                  focusedAssetId={
+                    focusedHandoff && focusedHandoff.appId === activeAppObj.id
+                      ? focusedHandoff.recordId
+                      : null
+                  }
+                  onConsumeFocusedAsset={() => setFocusedHandoff(null)}
                   onTransferToApp={handleTransferToApp}
                   onSendBriefToThreadsWorks={handleSendBriefToThreadsWorks}
                   onProfileSynced={onRefreshProfile}

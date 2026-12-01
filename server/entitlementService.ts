@@ -29,27 +29,54 @@ export interface UserEntitlements {
   mode: "live" | "test" | "free";
 }
 
-function inferPlanIdFromLegacySubscription(data: Record<string, any>, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (typeof data.planId === "string" && data.planId.trim() && data.planId !== "unknown") {
-    return data.planId.trim();
+const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
+
+function isValidKnownPlanId(
+  planId: string,
+  extraPlans: readonly CommercePlanDefinition[] = []
+): boolean {
+  const registry = getBillingRegistry();
+  if (registry.some(p => p.id === planId)) return true;
+  if (extraPlans.some(p => p.id === planId)) return true;
+  return false;
+}
+
+function inferPlanIdFromLegacySubscription(
+  data: Record<string, any>,
+  env: NodeJS.ProcessEnv = process.env,
+  extraPlans: readonly CommercePlanDefinition[] = []
+): string | null {
+  if (typeof data.planId === "string" && data.planId.trim()) {
+    const candidate = data.planId.trim();
+    if (candidate === "unknown") return null;
+    return isValidKnownPlanId(candidate, extraPlans) ? candidate : null;
   }
   const priceId = typeof data.priceId === "string" ? data.priceId.trim() : "";
   if (priceId) {
-    if (priceId === env.STRIPE_APP_PRODUCTWORKS_PRICE_ID?.trim()) return "app-productworks";
-    if (priceId === env.STRIPE_CLUB_PRICE_ID?.trim()) return "contentpaysclub";
-    if (priceId === env.STRIPE_BUNDLE_PRICE_ID?.trim()) return "contentpaysbundle";
+    if (env.STRIPE_APP_PRODUCTWORKS_PRICE_ID?.trim() && priceId === env.STRIPE_APP_PRODUCTWORKS_PRICE_ID.trim()) {
+      return "app-productworks";
+    }
+    if (env.STRIPE_CLUB_PRICE_ID?.trim() && priceId === env.STRIPE_CLUB_PRICE_ID.trim()) {
+      return "contentpaysclub";
+    }
+    if (env.STRIPE_BUNDLE_PRICE_ID?.trim() && priceId === env.STRIPE_BUNDLE_PRICE_ID.trim()) {
+      return "contentpaysbundle";
+    }
     if (
-      priceId === env.STRIPE_MONTHLY_PRICE_ID?.trim() ||
-      priceId === env.STRIPE_YEARLY_PRICE_ID?.trim() ||
-      priceId === env.STRIPE_THREADSWORKS_PRICE_ID?.trim()
+      (env.STRIPE_MONTHLY_PRICE_ID?.trim() && priceId === env.STRIPE_MONTHLY_PRICE_ID.trim()) ||
+      (env.STRIPE_YEARLY_PRICE_ID?.trim() && priceId === env.STRIPE_YEARLY_PRICE_ID.trim()) ||
+      (env.STRIPE_THREADSWORKS_PRICE_ID?.trim() && priceId === env.STRIPE_THREADSWORKS_PRICE_ID.trim())
     ) {
       return "threadsworks-pro";
     }
+    // Unrecognized priceId must not escalate to an arbitrary app entitlement
+    return null;
   }
   // Legacy ThreadsWorks Pro webhook docs didn't always stamp planId
   if (data.status === "active" || data.status === "trialing") {
     if (data.appId === "productworks") return "app-productworks";
-    if (data.billingInterval === "year" || data.billingInterval === "month" || data.priceId) {
+    if (data.appId === "threadsworks") return "threadsworks-pro";
+    if (!data.appId && (data.billingInterval === "year" || data.billingInterval === "month")) {
       return "threadsworks-pro";
     }
   }
@@ -71,6 +98,25 @@ function isSafeHttpsUrl(value: unknown): value is string {
   } catch {
     return false;
   }
+}
+
+function subscriptionMatchesStripeMode(
+  data: Record<string, any>,
+  resolvedMode: "live" | "test",
+  explicitMode?: string
+): boolean {
+  const isLive = resolvedMode === "live";
+  if (typeof data.livemode === "boolean") {
+    return data.livemode === isLive;
+  }
+  if (typeof data.mode === "string" && data.mode.trim()) {
+    return data.mode.trim().toLowerCase() === resolvedMode;
+  }
+  // Fail closed when Stripe mode is explicitly enforced or live mode is active and record lacks mode metadata
+  if (explicitMode === "live" || explicitMode === "test" || isLive) {
+    return false;
+  }
+  return true;
 }
 
 export async function getUserEntitlements(
@@ -95,9 +141,8 @@ export async function getUserEntitlements(
 
   const env = options?.env ?? process.env;
   const extraPlans = options?.extraPlans ?? [];
-  const explicitMode = env.MEMBERSHIP_STRIPE_MODE;
+  const explicitMode = (env.MEMBERSHIP_STRIPE_MODE || "").trim().toLowerCase() || undefined;
   const resolvedMode = resolveStripeMode(env);
-  const isLive = resolvedMode === "live";
 
   // Query active stripe subscriptions for the user
   let activePlanIds: string[] = [];
@@ -111,13 +156,14 @@ export async function getUserEntitlements(
     const planIdsSet = new Set<string>();
     subSnapshot.docs.forEach(doc => {
       const data = doc.data();
-      const modeMatches =
-        typeof data.livemode === "boolean"
-          ? data.livemode === isLive && (explicitMode === "live" || explicitMode === "test" || !explicitMode)
-          : !explicitMode || explicitMode === resolvedMode;
-      if (!modeMatches) return;
-      const inferredPlanId = inferPlanIdFromLegacySubscription(data, env);
-      if (inferredPlanId) {
+      if (!data || data.userId !== userId) return;
+      if (data.active !== true) return;
+      const status = typeof data.status === "string" ? data.status.trim().toLowerCase() : "active";
+      if (!ACTIVE_SUBSCRIPTION_STATUSES.has(status)) return;
+      if (!subscriptionMatchesStripeMode(data, resolvedMode, explicitMode)) return;
+
+      const inferredPlanId = inferPlanIdFromLegacySubscription(data, env, extraPlans);
+      if (inferredPlanId && isValidKnownPlanId(inferredPlanId, extraPlans)) {
         planIdsSet.add(inferredPlanId);
       }
     });
@@ -129,8 +175,10 @@ export async function getUserEntitlements(
 
   // Existing Club and Bundle subscribers use a separate server-owned ledger.
   try {
-    const membership = await readMembershipAccess(db, userId);
-    activePlanIds = Array.from(new Set([...activePlanIds, ...membership.planIds])).sort();
+    const membership = await readMembershipAccess(db, userId, undefined, env);
+    activePlanIds = Array.from(
+      new Set([...activePlanIds, ...membership.planIds.filter(id => isValidKnownPlanId(id, extraPlans))])
+    ).sort();
   } catch {
     // A failed membership lookup must not grant access.
   }

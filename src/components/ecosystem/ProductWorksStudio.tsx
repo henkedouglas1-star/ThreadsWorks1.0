@@ -14,20 +14,28 @@ import {
   getFormatDefinition,
   type BrandThemePresetId,
   type GuidedWorkflowStage,
+  type HandoffTargetApp,
   type ProductBlueprint,
+  type ProductCreationMode,
+  type ProductDiscoveryResult,
   type ProductDocument,
   type ProductGuidedPreferences,
   type ProductJob,
+  type ProductOpportunityRecommendation,
   type ProductProject,
   type ProductStrategy,
   type ProductWorksContextSummary,
   type ProductWorksEntitlementStatus,
+  type RequestedProductFormat,
   type SavedKnowledgeUnit
 } from "../../types/productworks";
 import {
   archiveProductProject,
   cancelProductJob,
   createAndDownloadProductExport,
+  createManualKnowledgeEntry,
+  deleteKnowledgeEntry,
+  discoverProductOpportunitiesRequest,
   fetchProductDocument,
   fetchProductJob,
   fetchProductWorksContext,
@@ -56,17 +64,29 @@ import { BlueprintStageView } from "./productworks/BlueprintStageView";
 import { CreateProgressStageView } from "./productworks/CreateProgressStageView";
 import { FinishStageView } from "./productworks/FinishStageView";
 import { MyProductsView } from "./productworks/MyProductsView";
+import {
+  clearProductFetchFailure,
+  createInitialPollingState,
+  MAX_CONSECUTIVE_POLL_FAILURES,
+  POLL_INTERVAL_MS,
+  recordPollFailure,
+  recordPollSuccess,
+  recordProductFetchFailure,
+  TERMINAL_JOB_STATES,
+  type JobPollingState
+} from "./productworks/pollingState";
+import { ProductWorksClientError } from "../../services/productworksClient";
 
 interface ProductWorksStudioProps {
   onNavigateToThreadsWorksLibrary?: () => void;
   onOpenOriginalStudio?: () => void;
+  onOpenEcosystemHandoff?: (targetApp: HandoffTargetApp, recordId: string) => void;
 }
 
 type StudioView = "create" | "products" | "knowledge" | "editor" | "launch_kit";
 
 const ACTIVE_JOB_STORAGE_KEY = "productworks_active_job_id";
 const ACTIVE_DRAFT_STORAGE_KEY = "productworks_active_draft_id";
-const TERMINAL_JOB_STATES = new Set(["ready_for_review", "partially_completed", "failed", "cancelled"]);
 
 function safeSessionGet(key: string): string | null {
   try {
@@ -94,7 +114,8 @@ function safeSessionRemove(key: string): void {
 
 export function ProductWorksStudio({
   onNavigateToThreadsWorksLibrary,
-  onOpenOriginalStudio
+  onOpenOriginalStudio,
+  onOpenEcosystemHandoff
 }: ProductWorksStudioProps) {
   const [view, setView] = useState<StudioView>("create");
   const [entitlement, setEntitlement] = useState<ProductWorksEntitlementStatus | null>(null);
@@ -109,8 +130,17 @@ export function ProductWorksStudio({
   const [knowledge, setKnowledge] = useState<SavedKnowledgeUnit[]>([]);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [knowledgeError, setKnowledgeError] = useState("");
+  const [newKnowledgeContent, setNewKnowledgeContent] = useState("");
+  const [newKnowledgeType, setNewKnowledgeType] = useState<SavedKnowledgeUnit["type"]>("framework");
+  const [newKnowledgeApproveImmediately, setNewKnowledgeApproveImmediately] = useState(true);
 
   // Guided 5-Stage Creation Session State
+  const [creationMode, setCreationMode] = useState<ProductCreationMode>("guided");
+  const [quickFormat, setQuickFormat] = useState<RequestedProductFormat>("ai_decide");
+  const [sourceProductId, setSourceProductId] = useState<string | null>(null);
+  const [discoveringOpportunities, setDiscoveringOpportunities] = useState(false);
+  const [discoveryResult, setDiscoveryResult] = useState<ProductDiscoveryResult | null>(null);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [workflowStage, setWorkflowStage] = useState<GuidedWorkflowStage>("idea");
   const [projectId, setProjectId] = useState<string | null>(null);
   const [idea, setIdea] = useState("");
@@ -135,6 +165,9 @@ export function ProductWorksStudio({
 
   // Durable Job & Recovery State
   const [activeJob, setActiveJob] = useState<(ProductJob & { stale?: boolean }) | null>(null);
+  const [trackedJobId, setTrackedJobId] = useState<string | null>(() => safeSessionGet(ACTIVE_JOB_STORAGE_KEY));
+  const [pollingState, setPollingState] = useState<JobPollingState>(createInitialPollingState);
+  const [checkingJobStatus, setCheckingJobStatus] = useState(false);
   const [retryingJob, setRetryingJob] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [retryingProductId, setRetryingProductId] = useState<string | null>(null);
@@ -142,11 +175,14 @@ export function ProductWorksStudio({
 
   // Commerce & Notifications
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [workspaceLoadError, setWorkspaceLoadError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const checkoutLock = useRef(false);
   const retryLock = useRef(false);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const draftProjects = useMemo(
@@ -159,6 +195,8 @@ export function ProductWorksStudio({
 
   const hydrateDraftIntoSession = useCallback((draft: ProductProject) => {
     setProjectId(draft.id);
+    setCreationMode(draft.mode || "guided");
+    setSourceProductId(draft.sourceProductId || null);
     setIdea(draft.idea || "");
     setSourceNotes(draft.sourceNotes || "");
     setUseSharedIntelligence(draft.useSharedIntelligence !== false);
@@ -190,6 +228,10 @@ export function ProductWorksStudio({
       draftSaveTimerRef.current = null;
     }
     setProjectId(null);
+    setCreationMode("guided");
+    setQuickFormat("ai_decide");
+    setSourceProductId(null);
+    setDiscoveryError(null);
     setIdea("");
     setSourceNotes("");
     setUseSharedIntelligence(true);
@@ -199,6 +241,8 @@ export function ProductWorksStudio({
     setPreferences({ lengthPreference: "standard" });
     setThemePreset("minimal_editorial");
     setActiveJob(null);
+    setTrackedJobId(null);
+    setPollingState(createInitialPollingState());
     setActiveProduct(null);
     setWorkflowStage("idea");
     setShowNewConfirm(false);
@@ -232,54 +276,158 @@ export function ProductWorksStudio({
     }
   }, []);
 
+  const applyCompletedJobTransition = useCallback(async (job: ProductJob & { stale?: boolean }) => {
+    setActiveJob(job);
+    if (!TERMINAL_JOB_STATES.has(job.status)) {
+      return;
+    }
+
+    const [prodRes, projRes, statusRes] = await Promise.all([
+      fetchProductWorksProducts().catch(() => null),
+      fetchProductWorksProjects().catch(() => null),
+      fetchProductWorksStatus().catch(() => null)
+    ]);
+    if (!mountedRef.current) return;
+    if (prodRes?.products) setProducts(prodRes.products);
+    if (projRes?.projects) setProjects(projRes.projects);
+    if (statusRes?.entitlement) setEntitlement(statusRes.entitlement);
+
+    if (job.status === "ready_for_review" && job.productId) {
+      try {
+        const full = await fetchProductDocument(job.productId);
+        if (!mountedRef.current) return;
+        setActiveProduct(full.product);
+        setPollingState((prev) => clearProductFetchFailure(prev));
+        setTrackedJobId(null);
+        safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+        setWorkflowStage("finish");
+      } catch (err) {
+        if (!mountedRef.current) return;
+        // Keep activeJob & storage pointer intact so the user can retry retrieving the finished product without regenerating
+        const msg = err instanceof Error ? err.message : "Could not load your completed product.";
+        setPollingState((prev) => recordProductFetchFailure(prev, msg));
+        setWorkflowStage("create");
+      }
+      return;
+    }
+
+    if (job.status === "cancelled") {
+      setTrackedJobId(null);
+      safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+    } else {
+      // Failed or partially_completed: clear active job pointer from session only if terminal & user already sees recovery state
+      safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async () => {
     setLoadingWorkspace(true);
+    setWorkspaceLoadError(null);
     try {
-      const [statusRes, prodRes, projRes, ctxRes, knowledgeRes] = await Promise.all([
-        fetchProductWorksStatus().catch(() => null),
-        fetchProductWorksProducts().catch(() => ({ success: true, products: [] as ProductDocument[] })),
-        fetchProductWorksProjects().catch(() => ({ success: true, projects: [] as ProductProject[] })),
-        fetchProductWorksContext().catch(() => null),
-        fetchSavedKnowledge().catch(() => null)
+      const [statusResult, prodResult, projResult, ctxResult, knowledgeResult] = await Promise.allSettled([
+        fetchProductWorksStatus(),
+        fetchProductWorksProducts(),
+        fetchProductWorksProjects(),
+        fetchProductWorksContext(),
+        fetchSavedKnowledge()
       ]);
 
-      if (statusRes?.entitlement) setEntitlement(statusRes.entitlement);
-      if (prodRes?.products) setProducts(prodRes.products);
-      if (projRes?.projects) setProjects(projRes.projects);
-      if (ctxRes?.context) {
-        setContextSummary(ctxRes.context);
-        setSelectedKnowledgeIds(ctxRes.context.approvedKnowledge.map((k) => k.id));
-      }
-      if (knowledgeRes?.knowledge) setKnowledge(knowledgeRes.knowledge);
+      if (!mountedRef.current) return;
 
-      // 1. Reconnect to any active durable generation job
-      const persistedJobId = safeSessionGet(ACTIVE_JOB_STORAGE_KEY) || statusRes?.entitlement?.activeJobId || null;
+      const criticalErrors: string[] = [];
+      let statusEntitlement: ProductWorksEntitlementStatus | null = null;
+      let loadedProjects: ProductProject[] = [];
+
+      if (statusResult.status === "fulfilled" && statusResult.value?.entitlement) {
+        statusEntitlement = statusResult.value.entitlement;
+        setEntitlement(statusEntitlement);
+      } else if (statusResult.status === "rejected") {
+        criticalErrors.push(
+          statusResult.reason instanceof Error
+            ? statusResult.reason.message
+            : "Could not verify ProductWorks access."
+        );
+      }
+
+      if (prodResult.status === "fulfilled" && prodResult.value?.products) {
+        setProducts(prodResult.value.products);
+      } else if (prodResult.status === "rejected") {
+        criticalErrors.push(
+          prodResult.reason instanceof Error
+            ? prodResult.reason.message
+            : "Could not load saved products."
+        );
+      }
+
+      if (projResult.status === "fulfilled" && projResult.value?.projects) {
+        loadedProjects = projResult.value.projects;
+        setProjects(loadedProjects);
+      } else if (projResult.status === "rejected") {
+        criticalErrors.push(
+          projResult.reason instanceof Error
+            ? projResult.reason.message
+            : "Could not load saved drafts."
+        );
+      }
+
+      if (ctxResult.status === "fulfilled" && ctxResult.value?.context) {
+        setContextSummary(ctxResult.value.context);
+        setSelectedKnowledgeIds(ctxResult.value.context.approvedKnowledge.map((k) => k.id));
+      }
+      if (knowledgeResult.status === "fulfilled" && knowledgeResult.value?.knowledge) {
+        setKnowledge(knowledgeResult.value.knowledge);
+      }
+
+      if (criticalErrors.length > 0) {
+        setWorkspaceLoadError(criticalErrors[0]);
+      }
+
+      // 1. Reconnect to any active durable generation job (survives disconnect/reopen)
+      const persistedJobId = safeSessionGet(ACTIVE_JOB_STORAGE_KEY) || statusEntitlement?.activeJobId || null;
       if (persistedJobId) {
+        setTrackedJobId(persistedJobId);
         try {
           const jobRes = await fetchProductJob(persistedJobId);
+          if (!mountedRef.current) return;
+          setPollingState(createInitialPollingState());
           setActiveJob(jobRes.job);
           setProjectId(jobRes.job.projectId);
           if (jobRes.job.status === "ready_for_review" && jobRes.job.productId) {
-            safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
-            const full = await fetchProductDocument(jobRes.job.productId).catch(() => null);
-            if (full?.product) {
-              setActiveProduct(full.product);
-              setWorkflowStage("finish");
-              return;
-            }
+            await applyCompletedJobTransition(jobRes.job);
+            return;
           } else if (jobRes.job.status !== "cancelled") {
+            safeSessionSet(ACTIVE_JOB_STORAGE_KEY, jobRes.job.id);
+            setWorkflowStage("create");
+            return;
+          } else {
+            setTrackedJobId(null);
+            safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+          }
+        } catch (err) {
+          if (!mountedRef.current) return;
+          const status = err instanceof ProductWorksClientError ? err.status : undefined;
+          if (status === 404) {
+            setTrackedJobId(null);
+            safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+          } else {
+            // Preserve active job pointer on transient error so user can check status without starting a duplicate job
+            const msg = err instanceof Error ? err.message : "Could not load generation progress.";
+            setPollingState({
+              consecutiveFailures: MAX_CONSECUTIVE_POLL_FAILURES,
+              paused: true,
+              pollError: `Could not reconnect to your active generation run (${msg}). Your progress is safely saved—click "Check Status Again" to refresh without starting a new job.`,
+              productFetchError: null
+            });
             setWorkflowStage("create");
             return;
           }
-        } catch {
-          safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
         }
       }
 
       // 2. Otherwise restore active draft project pointer from Firestore (no private content in browser storage)
       const persistedDraftId = safeSessionGet(ACTIVE_DRAFT_STORAGE_KEY);
-      if (persistedDraftId && projRes?.projects) {
-        const foundDraft = projRes.projects.find(
+      if (persistedDraftId && loadedProjects.length > 0) {
+        const foundDraft = loadedProjects.find(
           (p) => p.id === persistedDraftId && p.status === "draft" && !p.activeProductId
         );
         if (foundDraft) {
@@ -289,63 +437,132 @@ export function ProductWorksStudio({
         }
       }
     } finally {
-      setLoadingWorkspace(false);
-      setLoadingContext(false);
+      if (mountedRef.current) {
+        setLoadingWorkspace(false);
+        setLoadingContext(false);
+      }
     }
-  }, [hydrateDraftIntoSession]);
+  }, [applyCompletedJobTransition, hydrateDraftIntoSession]);
 
   useEffect(() => {
+    mountedRef.current = true;
     void loadWorkspaceData();
     return () => {
+      mountedRef.current = false;
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
     };
   }, [loadWorkspaceData]);
 
-  // Real polling for durable async job states
+  // Single guarded status check (used by both bounded auto-poller and manual "Check Status Again")
+  const runJobStatusCheck = useCallback(
+    async (jobIdToCheck: string, options?: { manual?: boolean }) => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      if (options?.manual) {
+        setCheckingJobStatus(true);
+        setErrorMessage(null);
+      }
+      try {
+        const res = await fetchProductJob(jobIdToCheck);
+        if (!mountedRef.current) return;
+        setPollingState((prev) => recordPollSuccess(prev));
+        setActiveJob(res.job);
+        setProjectId(res.job.projectId);
+        if (TERMINAL_JOB_STATES.has(res.job.status)) {
+          await applyCompletedJobTransition(res.job);
+        } else {
+          safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
+        const status = err instanceof ProductWorksClientError ? err.status : undefined;
+        const msg = err instanceof Error ? err.message : "Unable to check generation status.";
+        if (status === 404) {
+          setTrackedJobId(null);
+          safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
+          setPollingState({
+            consecutiveFailures: MAX_CONSECUTIVE_POLL_FAILURES,
+            paused: true,
+            pollError: "This generation run could not be found on the server.",
+            productFetchError: null
+          });
+        } else if (options?.manual) {
+          setPollingState((prev) => ({
+            ...prev,
+            consecutiveFailures: Math.max(prev.consecutiveFailures + 1, MAX_CONSECUTIVE_POLL_FAILURES),
+            paused: true,
+            pollError: `Could not refresh generation status (${msg}). Your progress is safely saved—try "Check Status Again" in a moment.`
+          }));
+        } else {
+          setPollingState((prev) => recordPollFailure(prev, msg, MAX_CONSECUTIVE_POLL_FAILURES));
+        }
+      } finally {
+        pollInFlightRef.current = false;
+        if (mountedRef.current && options?.manual) {
+          setCheckingJobStatus(false);
+        }
+      }
+    },
+    [applyCompletedJobTransition]
+  );
+
+  // Bounded, non-overlapping polling for durable async job states
   useEffect(() => {
-    if (!activeJob || TERMINAL_JOB_STATES.has(activeJob.status)) {
+    const jobId = activeJob?.id;
+    const isRunning = Boolean(activeJob && !TERMINAL_JOB_STATES.has(activeJob.status));
+
+    if (!jobId || !isRunning || pollingState.paused) {
       if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
+        clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
       return;
     }
 
-    pollTimerRef.current = setInterval(async () => {
-      try {
-        const res = await fetchProductJob(activeJob.id);
-        setActiveJob(res.job);
-        if (TERMINAL_JOB_STATES.has(res.job.status)) {
-          safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
-          const [prodRes, projRes, statusRes] = await Promise.all([
-            fetchProductWorksProducts().catch(() => null),
-            fetchProductWorksProjects().catch(() => null),
-            fetchProductWorksStatus().catch(() => null)
-          ]);
-          if (prodRes?.products) setProducts(prodRes.products);
-          if (projRes?.projects) setProjects(projRes.projects);
-          if (statusRes?.entitlement) setEntitlement(statusRes.entitlement);
-
-          if (res.job.status === "ready_for_review" && res.job.productId) {
-            const full = await fetchProductDocument(res.job.productId).catch(() => null);
-            if (full?.product) {
-              setActiveProduct(full.product);
-              setWorkflowStage("finish");
-            }
-          }
+    let cancelled = false;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      pollTimerRef.current = setTimeout(async () => {
+        if (cancelled) return;
+        await runJobStatusCheck(jobId, { manual: false });
+        if (!cancelled) {
+          scheduleNext();
         }
-      } catch {
-        // Keep polling on transient network blips
-      }
-    }, 2200);
+      }, POLL_INTERVAL_MS);
+    };
+
+    scheduleNext();
 
     return () => {
+      cancelled = true;
       if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
+        clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
       }
     };
-  }, [activeJob?.id, activeJob?.status]);
+  }, [activeJob?.id, activeJob?.status, pollingState.paused, runJobStatusCheck]);
+
+  // Automatically check status once when the browser reconnects or tab becomes visible again
+  useEffect(() => {
+    const targetJobId = activeJob?.id || trackedJobId;
+    const shouldReconnect =
+      Boolean(targetJobId) &&
+      (!activeJob || !TERMINAL_JOB_STATES.has(activeJob.status));
+    if (!shouldReconnect || !targetJobId) return;
+
+    const handleReconnect = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void runJobStatusCheck(targetJobId, { manual: false });
+    };
+
+    window.addEventListener("online", handleReconnect);
+    document.addEventListener("visibilitychange", handleReconnect);
+    return () => {
+      window.removeEventListener("online", handleReconnect);
+      document.removeEventListener("visibilitychange", handleReconnect);
+    };
+  }, [activeJob?.id, activeJob?.status, trackedJobId, runJobStatusCheck]);
 
   // Debounced Firestore draft auto-save for Strategy & Blueprint edits
   const scheduleDraftSave = useCallback(
@@ -379,6 +596,8 @@ export function ProductWorksStudio({
             desiredOutcome: nextBlueprint?.promisedOutcome || nextStrategy?.desiredTransformation || undefined,
             tone: nextBlueprint?.tone || nextStrategy?.recommendedTone || undefined,
             format: nextBlueprint?.format || nextStrategy?.recommendedFormat || "ai_decide",
+            mode: creationMode,
+            sourceProductId,
             useSharedIntelligence,
             themePreset,
             workflowStage: nextStage,
@@ -406,11 +625,13 @@ export function ProductWorksStudio({
     },
     [
       blueprint,
+      creationMode,
       idea,
       preferences,
       projectId,
       selectedKnowledgeIds,
       sourceNotes,
+      sourceProductId,
       strategy,
       themePreset,
       useSharedIntelligence,
@@ -566,7 +787,8 @@ export function ProductWorksStudio({
         desiredOutcome: blueprint.promisedOutcome || strategy?.desiredTransformation || undefined,
         tone: blueprint.tone || strategy?.recommendedTone || undefined,
         format: blueprint.format,
-        mode: "guided",
+        mode: creationMode,
+        sourceProductId: sourceProductId || undefined,
         guidedAnswers: strategy
           ? {
               readerStartingPoint: strategy.readerStartingPoint,
@@ -585,6 +807,8 @@ export function ProductWorksStudio({
 
       setProjectId(res.project.id);
       setActiveJob(res.job);
+      setTrackedJobId(res.job.id);
+      setPollingState(createInitialPollingState());
       setActiveProduct(res.product);
       setWorkflowStage("create");
       safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
@@ -608,7 +832,201 @@ export function ProductWorksStudio({
     }
   };
 
-  // Recovery / Retry / Cancel Job
+  // Quick Create Mode: Starts the exact same durable backend generation engine directly
+  const handleQuickCreate = async (chosenFormat: RequestedProductFormat) => {
+    setErrorMessage(null);
+    if (idea.trim().length < 10) {
+      setErrorMessage("Please describe your product idea in at least 10 characters.");
+      return;
+    }
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    setStartingGeneration(true);
+    try {
+      const idempotencyKey = `pw3q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const res = await startProductGeneration({
+        projectId: projectId || undefined,
+        idea: idea.trim(),
+        sourceNotes: sourceNotes.trim() || undefined,
+        format: chosenFormat,
+        mode: "quick",
+        useSharedIntelligence,
+        themePreset,
+        selectedKnowledgeIds,
+        preferences,
+        idempotencyKey
+      });
+
+      setProjectId(res.project.id);
+      setActiveJob(res.job);
+      setTrackedJobId(res.job.id);
+      setPollingState(createInitialPollingState());
+      setActiveProduct(res.product);
+      setWorkflowStage("create");
+      safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
+      safeSessionRemove(ACTIVE_DRAFT_STORAGE_KEY);
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === res.project.id);
+        return exists
+          ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+          : [res.project, ...prev];
+      });
+      setProducts((prev) => {
+        const exists = prev.some((p) => p.id === res.product.id);
+        return exists
+          ? prev.map((p) => (p.id === res.product.id ? res.product : p))
+          : [res.product, ...prev];
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not start quick product creation.");
+    } finally {
+      setStartingGeneration(false);
+    }
+  };
+
+  // Discover Product Mode: Uncover 2-4 structured opportunities without consuming a generation credit
+  const handleDiscoverOpportunities = async (focusTopic: string) => {
+    setDiscoveryError(null);
+    setErrorMessage(null);
+    setDiscoveringOpportunities(true);
+    try {
+      const res = await discoverProductOpportunitiesRequest({
+        focusTopic: focusTopic || undefined,
+        expertiseNotes: sourceNotes.trim() || undefined,
+        useSharedIntelligence,
+        selectedKnowledgeIds
+      });
+      setDiscoveryResult(res.discovery);
+    } catch (err) {
+      setDiscoveryError(err instanceof Error ? err.message : "Could not discover product opportunities.");
+    } finally {
+      setDiscoveringOpportunities(false);
+    }
+  };
+
+  // Promote a discovered opportunity into the canonical Guided Strategy -> Blueprint -> Create workflow
+  const handleUseDiscoveredOpportunity = async (opportunity: ProductOpportunityRecommendation) => {
+    const composedIdea = `${opportunity.title}: Help readers solve ${opportunity.audienceProblem} so they achieve ${opportunity.desiredOutcome}.`;
+    const composedNotes = [
+      sourceNotes.trim(),
+      `Discovered Product Opportunity (${getFormatDefinition(opportunity.recommendedFormat).label}):`,
+      `Positioning: ${opportunity.positioning}`,
+      `Differentiation: ${opportunity.differentiation}`,
+      `Useful Knowledge: ${opportunity.usefulKnowledgeSummary}`,
+      opportunity.suggestedOutline.length > 0
+        ? `Suggested Outline:\n${opportunity.suggestedOutline.map((s, i) => `${i + 1}. ${s}`).join("\n")}`
+        : ""
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    setCreationMode("discover");
+    setIdea(composedIdea);
+    setSourceNotes(composedNotes);
+    setErrorMessage(null);
+    setBuildingStrategy(true);
+    try {
+      const res = await generateProductStrategyRequest({
+        projectId: projectId || undefined,
+        idea: composedIdea,
+        sourceNotes: composedNotes,
+        useSharedIntelligence,
+        selectedKnowledgeIds
+      });
+      setProjectId(res.project.id);
+      safeSessionSet(ACTIVE_DRAFT_STORAGE_KEY, res.project.id);
+      setStrategy({
+        ...res.strategy,
+        recommendedFormat: opportunity.recommendedFormat
+      });
+      setBlueprint(null);
+      setWorkflowStage("strategy");
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === res.project.id);
+        return exists
+          ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+          : [res.project, ...prev];
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not build strategy for this opportunity.");
+    } finally {
+      setBuildingStrategy(false);
+    }
+  };
+
+  // Improve Existing Product Mode: Seed an upgraded edition strategy from an existing saved product
+  const handleImproveExistingProduct = async (product: ProductDocument, improvementGoal: string) => {
+    const outlineSummary = product.sections
+      .map((s, i) => `${i + 1}. ${s.title}${s.summary ? ` — ${s.summary}` : ""}`)
+      .join("\n");
+    const upgradeIdea = `Create an improved edition of "${product.title}" (${getFormatDefinition(product.format).label})${
+      improvementGoal ? ` focused on: ${improvementGoal}` : " with stronger actionable examples, clearer structure, and higher commercial readiness"
+    }.`;
+    const upgradeNotes = [
+      `Source Product: ${product.title}`,
+      product.subtitle ? `Subtitle: ${product.subtitle}` : "",
+      product.targetAudience ? `Audience: ${product.targetAudience}` : "",
+      product.promisedOutcome ? `Promised Outcome: ${product.promisedOutcome}` : "",
+      outlineSummary ? `Existing Outline:\n${outlineSummary}` : "",
+      sourceNotes.trim()
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    setCreationMode("improve");
+    setSourceProductId(product.id);
+    setIdea(upgradeIdea);
+    setSourceNotes(upgradeNotes);
+    setErrorMessage(null);
+    setBuildingStrategy(true);
+    try {
+      const res = await generateProductStrategyRequest({
+        idea: upgradeIdea,
+        sourceNotes: upgradeNotes,
+        useSharedIntelligence,
+        selectedKnowledgeIds
+      });
+      setProjectId(res.project.id);
+      safeSessionSet(ACTIVE_DRAFT_STORAGE_KEY, res.project.id);
+      setStrategy(res.strategy);
+      setBlueprint(null);
+      setWorkflowStage("strategy");
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === res.project.id);
+        return exists
+          ? prev.map((p) => (p.id === res.project.id ? res.project : p))
+          : [res.project, ...prev];
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not build upgrade strategy.");
+    } finally {
+      setBuildingStrategy(false);
+    }
+  };
+
+  // Manual Creator Knowledge Entry
+  const handleAddManualKnowledge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newKnowledgeContent.trim().length < 8 || knowledgeBusy) return;
+    await runKnowledgeAction(async () => {
+      await createManualKnowledgeEntry({
+        content: newKnowledgeContent.trim(),
+        type: newKnowledgeType,
+        approvalStatus: newKnowledgeApproveImmediately ? "approved" : "pending"
+      });
+      setNewKnowledgeContent("");
+    });
+  };
+
+  // Recovery / Check Status / Retry / Cancel Job
+  const handleCheckJobStatus = async () => {
+    const targetJobId = activeJob?.id || trackedJobId;
+    if (!targetJobId) return;
+    await runJobStatusCheck(targetJobId, { manual: true });
+  };
+
   const handleRetryJob = async () => {
     if (!activeJob || retryingJob) return;
     setRetryingJob(true);
@@ -616,6 +1034,8 @@ export function ProductWorksStudio({
     try {
       const res = await retryProductJob(activeJob.id);
       setActiveJob(res.job);
+      setTrackedJobId(res.job.id);
+      setPollingState(createInitialPollingState());
       safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Could not resume product creation.");
@@ -631,6 +1051,8 @@ export function ProductWorksStudio({
     try {
       const res = await cancelProductJob(activeJob.id);
       setActiveJob(res.job);
+      setTrackedJobId(null);
+      setPollingState(createInitialPollingState());
       safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Could not cancel job.");
@@ -648,12 +1070,15 @@ export function ProductWorksStudio({
       const res = await retryProductById(product.id);
       setActiveJob(res.job);
       setActiveProduct(res.product);
+      setPollingState(createInitialPollingState());
       setProducts((prev) => prev.map((p) => (p.id === res.product.id ? res.product : p)));
       if (res.alreadyComplete) {
+        setTrackedJobId(null);
         safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
         setWorkflowStage("finish");
         setView("create");
       } else {
+        setTrackedJobId(res.job.id);
         safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
         setWorkflowStage("create");
         setView("create");
@@ -673,12 +1098,24 @@ export function ProductWorksStudio({
       try {
         const res = await fetchProductJob(product.latestJobId);
         setActiveJob(res.job);
+        setTrackedJobId(res.job.id);
+        setPollingState(createInitialPollingState());
         safeSessionSet(ACTIVE_JOB_STORAGE_KEY, res.job.id);
         setWorkflowStage("create");
         setView("create");
         return;
-      } catch {
-        // Fallback to retry/open
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not check current job status.";
+        setTrackedJobId(product.latestJobId);
+        setPollingState({
+          consecutiveFailures: MAX_CONSECUTIVE_POLL_FAILURES,
+          paused: true,
+          pollError: `Could not load progress for this product (${msg}). Click "Check Status Again" to retry without starting a duplicate run.`,
+          productFetchError: null
+        });
+        setWorkflowStage("create");
+        setView("create");
+        return;
       }
     }
     await handleRetryProduct(product);
@@ -701,9 +1138,14 @@ export function ProductWorksStudio({
     try {
       const res = await fetchProductDocument(activeJob.productId);
       setActiveProduct(res.product);
+      setPollingState((prev) => clearProductFetchFailure(prev));
+      setTrackedJobId(null);
+      safeSessionRemove(ACTIVE_JOB_STORAGE_KEY);
       setWorkflowStage("finish");
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Could not load your completed product.");
+      const msg = err instanceof Error ? err.message : "Could not load your completed product.";
+      setPollingState((prev) => recordProductFetchFailure(prev, msg));
+      setErrorMessage(msg);
     }
   };
 
@@ -912,6 +1354,38 @@ export function ProductWorksStudio({
         />
       )}
 
+      {/* Actionable Workspace Load Error Alert */}
+      {workspaceLoadError && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100 text-sm"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span>
+              Could not load all ProductWorks workspace data ({workspaceLoadError}).
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={loadingWorkspace}
+              onClick={() => void loadWorkspaceData()}
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              {loadingWorkspace ? "Retrying…" : "Retry Loading"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceLoadError(null)}
+              className="text-xs font-semibold underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Global Error Alert */}
       {errorMessage && (
         <div
@@ -1006,10 +1480,14 @@ export function ProductWorksStudio({
           <div className="max-w-3xl mx-auto">
             {workflowStage === "idea" && (
               <IdeaStageView
+                mode={creationMode}
+                onModeChange={setCreationMode}
                 idea={idea}
                 onIdeaChange={setIdea}
                 sourceNotes={sourceNotes}
                 onSourceNotesChange={setSourceNotes}
+                quickFormat={quickFormat}
+                onQuickFormatChange={setQuickFormat}
                 useSharedIntelligence={useSharedIntelligence}
                 onUseSharedIntelligenceChange={setUseSharedIntelligence}
                 selectedKnowledgeIds={selectedKnowledgeIds}
@@ -1021,7 +1499,17 @@ export function ProductWorksStudio({
                 contextSummary={contextSummary}
                 loadingContext={loadingContext}
                 busy={buildingStrategy}
+                creatingQuick={startingGeneration}
+                discovering={discoveringOpportunities}
+                discoveryResult={discoveryResult}
+                discoveryError={discoveryError}
+                existingProducts={products}
                 onBuildStrategy={() => void handleBuildStrategy()}
+                onQuickCreate={(fmt) => void handleQuickCreate(fmt)}
+                onDiscoverOpportunities={(topic) => void handleDiscoverOpportunities(topic)}
+                onUseDiscoveredOpportunity={(opp) => void handleUseDiscoveredOpportunity(opp)}
+                onOpenExistingProduct={(id) => void handleOpenProduct(id)}
+                onImproveExistingProduct={(prod, goal) => void handleImproveExistingProduct(prod, goal)}
               />
             )}
 
@@ -1094,8 +1582,13 @@ export function ProductWorksStudio({
                 productTitle={blueprint?.title || strategy?.title || activeProduct?.title}
                 retrying={retryingJob}
                 cancelling={cancellingJob}
+                checkingStatus={checkingJobStatus}
+                pollPaused={pollingState.paused}
+                pollError={pollingState.pollError}
+                productFetchError={pollingState.productFetchError}
                 onRetryJob={() => void handleRetryJob()}
                 onCancelJob={() => void handleCancelJob()}
+                onCheckStatus={() => void handleCheckJobStatus()}
                 onOpenFinish={() => void handleOpenFinishFromJob()}
                 onReturnToBlueprint={() => {
                   setWorkflowStage(blueprint ? "blueprint" : "idea");
@@ -1118,6 +1611,7 @@ export function ProductWorksStudio({
                 }
                 syncingBrain={syncingBrain}
                 onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
+                onOpenEcosystemHandoff={onOpenEcosystemHandoff}
               />
             )}
           </div>
@@ -1165,9 +1659,68 @@ export function ProductWorksStudio({
               Knowledge Library
             </h2>
             <p className="text-sm text-slate-600 dark:text-zinc-400">
-              Approve reusable knowledge extracted from your products. Only approved items are available to help shape future products.
+              Add your own frameworks, examples, or lessons, or approve knowledge extracted from your products. Only approved items are used in future products.
             </p>
           </div>
+
+          {/* Add Creator Knowledge Entry */}
+          <form
+            onSubmit={handleAddManualKnowledge}
+            className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-4 space-y-3"
+          >
+            <label
+              htmlFor="pw3-new-knowledge"
+              className="block text-sm font-semibold text-slate-900 dark:text-white"
+            >
+              Add creator knowledge to your library
+            </label>
+            <textarea
+              id="pw3-new-knowledge"
+              rows={2}
+              minLength={8}
+              maxLength={4000}
+              value={newKnowledgeContent}
+              onChange={(e) => setNewKnowledgeContent(e.target.value)}
+              placeholder="Write a repeatable framework, principle, client example, or audience lesson you want ProductWorks to remember."
+              className="w-full min-h-[76px] px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm text-slate-950 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  aria-label="Knowledge type"
+                  value={newKnowledgeType}
+                  onChange={(e) => setNewKnowledgeType(e.target.value as SavedKnowledgeUnit["type"])}
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs sm:text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="framework">Framework</option>
+                  <option value="concept">Concept / Principle</option>
+                  <option value="step">Step / Process</option>
+                  <option value="example">Example</option>
+                  <option value="story">Story / Case Note</option>
+                  <option value="warning">Pitfall / Warning</option>
+                  <option value="fact">Fact / Proof</option>
+                  <option value="metric">Metric</option>
+                  <option value="quote">Quote</option>
+                </select>
+                <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 dark:text-zinc-300 cursor-pointer min-h-[40px]">
+                  <input
+                    type="checkbox"
+                    checked={newKnowledgeApproveImmediately}
+                    onChange={(e) => setNewKnowledgeApproveImmediately(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Approve for product reuse immediately</span>
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={knowledgeBusy || newKnowledgeContent.trim().length < 8}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+              >
+                Save Knowledge Item
+              </button>
+            </div>
+          </form>
 
           {knowledgeError && (
             <p role="alert" className="text-sm text-rose-700 dark:text-rose-300 font-medium">
@@ -1187,7 +1740,7 @@ export function ProductWorksStudio({
                 No saved knowledge yet
               </p>
               <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
-                Open My Products and choose “Save to Knowledge Library” from any completed product to build your reusable expertise library.
+                Add a framework above or open My Products and choose “Save to Knowledge Library” from any completed product.
               </p>
               <button
                 type="button"
@@ -1198,55 +1751,71 @@ export function ProductWorksStudio({
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115]">
-              {knowledge.map((unit) => {
-                const isApproved = unit.approvalStatus === "approved";
-                return (
-                  <div
-                    key={unit.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <p className="text-sm sm:text-base text-slate-900 dark:text-zinc-100 leading-relaxed">
-                        {unit.content}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span
-                          className={`inline-flex items-center gap-1 font-semibold ${
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
+                {knowledge.filter((u) => u.approvalStatus === "approved").length} approved for reuse ·{" "}
+                {knowledge.filter((u) => u.approvalStatus !== "approved").length} pending review
+              </p>
+              <div className="divide-y divide-slate-200 dark:divide-zinc-800 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115]">
+                {knowledge.map((unit) => {
+                  const isApproved = unit.approvalStatus === "approved";
+                  return (
+                    <div
+                      key={unit.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm sm:text-base text-slate-900 dark:text-zinc-100 leading-relaxed">
+                          {unit.content}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold ${
+                              isApproved
+                                ? "text-emerald-700 dark:text-emerald-400"
+                                : "text-amber-700 dark:text-amber-400"
+                            }`}
+                          >
+                            {isApproved && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                            <span>{isApproved ? "Approved for reuse" : "Pending review"}</span>
+                          </span>
+                          <span>·</span>
+                          <span>{unit.type}</span>
+                          <span>·</span>
+                          <span>{unit.provenance.replace(/_/g, " ")}</span>
+                          <span>·</span>
+                          <span>{unit.confidence} confidence</span>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-start shrink-0">
+                        <button
+                          type="button"
+                          disabled={knowledgeBusy}
+                          onClick={() =>
+                            void runKnowledgeAction(() => updateKnowledgeApproval(unit.id, !isApproved))
+                          }
+                          className={`min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
                             isApproved
-                              ? "text-emerald-700 dark:text-emerald-400"
-                              : "text-amber-700 dark:text-amber-400"
+                              ? "border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
+                              : "bg-indigo-600 hover:bg-indigo-700 text-white"
                           }`}
                         >
-                          {isApproved && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                          <span>{isApproved ? "Approved for reuse" : "Pending review"}</span>
-                        </span>
-                        <span>·</span>
-                        <span>{unit.type}</span>
-                        <span>·</span>
-                        <span>{unit.provenance.replace(/_/g, " ")}</span>
-                        <span>·</span>
-                        <span>{unit.confidence} confidence</span>
-                      </p>
+                          {isApproved ? "Revoke approval" : "Approve for reuse"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={knowledgeBusy}
+                          onClick={() => void runKnowledgeAction(() => deleteKnowledgeEntry(unit.id))}
+                          className="min-h-[40px] px-2.5 rounded-lg text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={knowledgeBusy}
-                      onClick={() =>
-                        void runKnowledgeAction(() => updateKnowledgeApproval(unit.id, !isApproved))
-                      }
-                      className={`self-start min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold shrink-0 cursor-pointer transition-colors ${
-                        isApproved
-                          ? "border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900"
-                          : "bg-indigo-600 hover:bg-indigo-700 text-white"
-                      }`}
-                    >
-                      {isApproved ? "Revoke approval" : "Approve for reuse"}
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -1265,6 +1834,7 @@ export function ProductWorksStudio({
           }}
           onBackToList={() => setView("products")}
           onNavigateToThreadsWorksLibrary={onNavigateToThreadsWorksLibrary}
+          onOpenEcosystemHandoff={onOpenEcosystemHandoff}
         />
       )}
 

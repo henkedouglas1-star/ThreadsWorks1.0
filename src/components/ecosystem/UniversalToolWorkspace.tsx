@@ -59,6 +59,8 @@ interface UniversalToolWorkspaceProps {
   ) => void;
   incomingTransfer?: ToolTransferPayload | null;
   onConsumeTransfer?: () => void;
+  focusedAssetId?: string | null;
+  onConsumeFocusedAsset?: () => void;
   onTransferToApp: (payload: ToolTransferPayload) => void;
   onSendBriefToThreadsWorks?: (title: string, body: string) => Promise<void>;
   onProfileSynced?: () => void;
@@ -71,6 +73,8 @@ export function UniversalToolWorkspace({
   onUpdateDraftCache,
   incomingTransfer,
   onConsumeTransfer,
+  focusedAssetId,
+  onConsumeFocusedAsset,
   onTransferToApp,
   onSendBriefToThreadsWorks,
   onProfileSynced
@@ -172,6 +176,29 @@ export function UniversalToolWorkspace({
   useEffect(() => {
     loadSavedAssets();
   }, [appId]);
+
+  useEffect(() => {
+    if (!focusedAssetId || savedAssets.length === 0) return;
+    const match = savedAssets.find((a) => a.id === focusedAssetId);
+    if (match) {
+      setSelectedToolId(match.toolId);
+      setInputs(match.inputs || {});
+      setSections(match.sections || {});
+      setAssetTitle(match.title);
+      setProvenance(match.provenance || "user_provided_fact");
+      setEditingAssetId(match.id);
+      setShowHistory(false);
+      setEditingOutput(true);
+      setStatusMsg(`Loaded handed-off draft "${match.title}" for editing.`);
+      onUpdateDraftCache(appId, {
+        toolId: match.toolId,
+        inputs: match.inputs || {},
+        sections: match.sections || {},
+        title: match.title
+      });
+      onConsumeFocusedAsset?.();
+    }
+  }, [focusedAssetId, savedAssets, appId]);
 
   const updateInput = (key: string, value: string) => {
     const next = { ...inputs, [key]: value };

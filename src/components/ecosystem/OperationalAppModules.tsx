@@ -262,12 +262,14 @@ export function SalesWorksCrmModule({
 // =========================================================================
 // 2. STOREWORKS LISTINGS & DISCOUNTS (Stripe Connect Honestly Gated)
 // =========================================================================
-export function StoreWorksModule() {
+export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string | null } = {}) {
   const [listings, setListings] = useState<any[]>([]);
   const [stripeConnectConfigured, setStripeConnectConfigured] = useState(false);
   const [statusNote, setStatusNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priceDollars, setPriceDollars] = useState("29");
@@ -276,42 +278,82 @@ export function StoreWorksModule() {
   const [isBundle, setIsBundle] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const beginEditListing = (item: any) => {
+    setEditingId(item.id);
+    setTitle(item.title || "");
+    setDescription(item.description || "");
+    setPriceDollars(String(Math.round((Number(item.priceCents) || 0) / 100)));
+    setDiscountCode(item.discountCode || "");
+    setDiscountPercent(String(Number(item.discountPercent) || 0));
+    setIsBundle(Boolean(item.isBundle));
+    setStatusMessage(
+      item.sourceProductId
+        ? `Editing StoreWorks draft handed off from ProductWorks (${item.status || "draft"}).`
+        : `Editing "${item.title}".`
+    );
+  };
+
   useEffect(() => {
     ecosystemFetch<{ listings: any[]; stripeConnectConfigured: boolean; marketplaceStatusNote: string }>(
       "/api/ecosystem/store/listings"
     )
       .then((d) => {
-        setListings(d.listings || []);
+        const list = d.listings || [];
+        setListings(list);
         setStripeConnectConfigured(Boolean(d.stripeConnectConfigured));
         setStatusNote(d.marketplaceStatusNote || "");
+        if (focusedRecordId) {
+          const match = list.find((l) => l.id === focusedRecordId);
+          if (match) beginEditListing(match);
+        }
       })
       .catch((e) => setError(e?.message || "Failed to load StoreWorks catalog."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [focusedRecordId]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
     setError(null);
+    setStatusMessage(null);
     try {
-      const data = await ecosystemFetch<{ listing: any }>("/api/ecosystem/store/listings", {
-        method: "POST",
-        body: {
-          title: title.trim(),
-          description: description.trim(),
-          priceCents: Math.round((Number(priceDollars) || 0) * 100),
-          discountCode: discountCode.trim(),
-          discountPercent: Number(discountPercent) || 0,
-          isBundle,
-          status: "published"
-        }
-      });
-      setListings((prev) => [data.listing, ...prev]);
+      if (editingId) {
+        const data = await ecosystemFetch<{ listing: any }>(`/api/ecosystem/store/listings/${editingId}`, {
+          method: "PUT",
+          body: {
+            title: title.trim(),
+            description: description.trim(),
+            priceCents: Math.round((Number(priceDollars) || 0) * 100),
+            discountCode: discountCode.trim(),
+            discountPercent: Number(discountPercent) || 0,
+            isBundle
+          }
+        });
+        setListings((prev) => prev.map((l) => (l.id === editingId ? data.listing : l)));
+        setEditingId(null);
+        setStatusMessage("Updated StoreWorks listing draft.");
+      } else {
+        const data = await ecosystemFetch<{ listing: any }>("/api/ecosystem/store/listings", {
+          method: "POST",
+          body: {
+            title: title.trim(),
+            description: description.trim(),
+            priceCents: Math.round((Number(priceDollars) || 0) * 100),
+            discountCode: discountCode.trim(),
+            discountPercent: Number(discountPercent) || 0,
+            isBundle,
+            status: "draft"
+          }
+        });
+        setListings((prev) => [data.listing, ...prev]);
+        setStatusMessage("Saved StoreWorks listing draft.");
+      }
       setTitle("");
       setDescription("");
       setDiscountCode("");
       setDiscountPercent("0");
+      setIsBundle(false);
     } catch (err: any) {
       setError(err?.message || "Failed to save listing.");
     } finally {
@@ -323,6 +365,11 @@ export function StoreWorksModule() {
     try {
       await ecosystemFetch(`/api/ecosystem/store/listings/${id}`, { method: "DELETE" });
       setListings((prev) => prev.filter((l) => l.id !== id));
+      if (editingId === id) {
+        setEditingId(null);
+        setTitle("");
+        setDescription("");
+      }
     } catch (err: any) {
       setError(err?.message || "Failed to remove listing.");
     }
@@ -356,9 +403,10 @@ export function StoreWorksModule() {
         </div>
       )}
 
+      {statusMessage && <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{statusMessage}</div>}
       {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}
 
-      <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
+      <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
         <input className={INPUT_CLS} placeholder="Product / Offer title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
         <input className={INPUT_CLS} type="number" min="0" step="1" placeholder="Price ($ USD)" value={priceDollars} onChange={(e) => setPriceDollars(e.target.value)} />
         <div className="flex gap-2">
@@ -371,10 +419,28 @@ export function StoreWorksModule() {
             <input type="checkbox" checked={isBundle} onChange={(e) => setIsBundle(e.target.checked)} />
             Bundle offer
           </label>
-          <button type="submit" disabled={saving} className={BTN_PRIMARY}>
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            Save Listing
-          </button>
+          <div className="flex items-center gap-2">
+            {editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setTitle("");
+                  setDescription("");
+                  setDiscountCode("");
+                  setDiscountPercent("0");
+                  setIsBundle(false);
+                }}
+                className={BTN_SECONDARY}
+              >
+                Cancel
+              </button>
+            )}
+            <button type="submit" disabled={saving} className={BTN_PRIMARY}>
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              {editingId ? "Update Draft" : "Save Listing"}
+            </button>
+          </div>
         </div>
       </form>
 
@@ -387,20 +453,36 @@ export function StoreWorksModule() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {listings.map((item) => (
-            <div key={item.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col justify-between gap-3">
+            <div
+              key={item.id}
+              className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                editingId === item.id || focusedRecordId === item.id
+                  ? "border-indigo-500 dark:border-indigo-400 bg-indigo-50/40 dark:bg-indigo-950/20"
+                  : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11]"
+              }`}
+            >
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-bold text-slate-950 dark:text-white">{item.title}</span>
-                  <span className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400">{formatCents(item.priceCents)}</span>
+                  <span className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">{formatCents(item.priceCents)}</span>
                 </div>
                 {item.description && <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1">{item.description}</p>}
                 <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+                  <span>{(item.status || "draft").toUpperCase()}</span>
+                  {item.sourceProductId && <span>PRODUCTWORKS DRAFT</span>}
                   {item.isBundle && <span>BUNDLE</span>}
                   {item.discountCode && <span>CODE: {item.discountCode} ({item.discountPercent}% off)</span>}
                   <span>CHECKOUT: {stripeConnectConfigured ? "LIVE" : "AWAITING STRIPE CONNECT"}</span>
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => beginEditListing(item)}
+                  className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  Edit Draft
+                </button>
                 <button type="button" onClick={() => remove(item.id)} className="text-xs text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer">
                   <Trash2 className="h-3.5 w-3.5" /> Remove
                 </button>
@@ -416,34 +498,78 @@ export function StoreWorksModule() {
 // =========================================================================
 // 3. DELIVERYWORKS DIGITAL PORTAL & COURSE HOSTING
 // =========================================================================
-export function DeliveryWorksModule() {
+export function DeliveryWorksModule({ focusedRecordId }: { focusedRecordId?: string | null } = {}) {
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [deliveryType, setDeliveryType] = useState<"digital_download" | "course">("digital_download");
   const [welcomeNote, setWelcomeNote] = useState("");
   const [accessInstructions, setAccessInstructions] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const beginEditItem = (item: any) => {
+    setEditingId(item.id);
+    setTitle(item.title || "");
+    setDeliveryType(item.deliveryType === "course" ? "course" : "digital_download");
+    setWelcomeNote(item.welcomeNote || "");
+    setAccessInstructions(item.accessInstructions || "");
+    setStatusMessage(
+      item.sourceProductId
+        ? `Editing DeliveryWorks draft handed off from ProductWorks (${item.status || "draft"}).`
+        : `Editing "${item.title}".`
+    );
+  };
+
   useEffect(() => {
     ecosystemFetch<{ items: any[] }>("/api/ecosystem/delivery/items")
-      .then((d) => setItems(d.items || []))
+      .then((d) => {
+        const list = d.items || [];
+        setItems(list);
+        if (focusedRecordId) {
+          const match = list.find((i) => i.id === focusedRecordId);
+          if (match) beginEditItem(match);
+        }
+      })
       .catch((e) => setError(e?.message || "Failed to load delivery items."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [focusedRecordId]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
     setError(null);
+    setStatusMessage(null);
     try {
-      const data = await ecosystemFetch<{ item: any }>("/api/ecosystem/delivery/items", {
-        method: "POST",
-        body: { title: title.trim(), deliveryType, welcomeNote: welcomeNote.trim(), accessInstructions: accessInstructions.trim() }
-      });
-      setItems((prev) => [data.item, ...prev]);
+      if (editingId) {
+        const data = await ecosystemFetch<{ item: any }>(`/api/ecosystem/delivery/items/${editingId}`, {
+          method: "PUT",
+          body: {
+            title: title.trim(),
+            deliveryType,
+            welcomeNote: welcomeNote.trim(),
+            accessInstructions: accessInstructions.trim()
+          }
+        });
+        setItems((prev) => prev.map((i) => (i.id === editingId ? data.item : i)));
+        setEditingId(null);
+        setStatusMessage("Updated DeliveryWorks package draft.");
+      } else {
+        const data = await ecosystemFetch<{ item: any }>("/api/ecosystem/delivery/items", {
+          method: "POST",
+          body: {
+            title: title.trim(),
+            deliveryType,
+            welcomeNote: welcomeNote.trim(),
+            accessInstructions: accessInstructions.trim()
+          }
+        });
+        setItems((prev) => [data.item, ...prev]);
+        setStatusMessage("Saved DeliveryWorks package.");
+      }
       setTitle("");
       setWelcomeNote("");
       setAccessInstructions("");
@@ -457,6 +583,12 @@ export function DeliveryWorksModule() {
   const remove = async (id: string) => {
     await ecosystemFetch(`/api/ecosystem/delivery/items/${id}`, { method: "DELETE" });
     setItems((prev) => prev.filter((i) => i.id !== id));
+    if (editingId === id) {
+      setEditingId(null);
+      setTitle("");
+      setWelcomeNote("");
+      setAccessInstructions("");
+    }
   };
 
   return (
@@ -471,9 +603,10 @@ export function DeliveryWorksModule() {
         </p>
       </div>
 
+      {statusMessage && <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{statusMessage}</div>}
       {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}
 
-      <form onSubmit={handleCreate} className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
+      <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
         <input className={INPUT_CLS} placeholder="Delivery package title *" value={title} onChange={(e) => setTitle(e.target.value)} required />
         <select className={INPUT_CLS} value={deliveryType} onChange={(e) => setDeliveryType(e.target.value as any)}>
           <option value="digital_download">Digital Download Portal</option>
@@ -481,10 +614,24 @@ export function DeliveryWorksModule() {
         </select>
         <textarea rows={2} className={INPUT_CLS} placeholder="Buyer welcome message" value={welcomeNote} onChange={(e) => setWelcomeNote(e.target.value)} />
         <textarea rows={2} className={INPUT_CLS} placeholder="Download / access instructions & next steps" value={accessInstructions} onChange={(e) => setAccessInstructions(e.target.value)} />
-        <div className="md:col-span-2 flex justify-end">
+        <div className="md:col-span-2 flex justify-end gap-2">
+          {editingId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null);
+                setTitle("");
+                setWelcomeNote("");
+                setAccessInstructions("");
+              }}
+              className={BTN_SECONDARY}
+            >
+              Cancel
+            </button>
+          )}
           <button type="submit" disabled={saving} className={BTN_PRIMARY}>
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            Create Delivery Package
+            {editingId ? "Update Delivery Draft" : "Create Delivery Package"}
           </button>
         </div>
       </form>
@@ -498,17 +645,34 @@ export function DeliveryWorksModule() {
       ) : (
         <div className="space-y-3">
           {items.map((item) => (
-            <div key={item.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div
+              key={item.id}
+              className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                editingId === item.id || focusedRecordId === item.id
+                  ? "border-indigo-500 dark:border-indigo-400 bg-indigo-50/40 dark:bg-indigo-950/20"
+                  : "border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11]"
+              }`}
+            >
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-slate-950 dark:text-white">{item.title}</span>
                   <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-400 uppercase">{item.deliveryType}</span>
+                  {item.sourceProductId && (
+                    <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 uppercase">PRODUCTWORKS DRAFT</span>
+                  )}
                   <span className="font-mono text-[11px] text-slate-500">TOKEN: {item.accessToken}</span>
                 </div>
                 {item.welcomeNote && <p className="text-xs text-slate-700 dark:text-zinc-300">{item.welcomeNote}</p>}
                 {item.accessInstructions && <p className="text-xs text-slate-500 dark:text-zinc-400">{item.accessInstructions}</p>}
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => beginEditItem(item)}
+                  className={BTN_SECONDARY}
+                >
+                  Edit Draft
+                </button>
                 <button
                   type="button"
                   onClick={() =>

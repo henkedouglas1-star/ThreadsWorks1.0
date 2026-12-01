@@ -16,8 +16,13 @@ export interface CreateProgressStageViewProps {
   productTitle?: string;
   retrying: boolean;
   cancelling: boolean;
+  checkingStatus?: boolean;
+  pollPaused?: boolean;
+  pollError?: string | null;
+  productFetchError?: string | null;
   onRetryJob: () => void;
   onCancelJob: () => void;
+  onCheckStatus?: () => void;
   onOpenFinish: () => void;
   onReturnToBlueprint: () => void;
 }
@@ -80,14 +85,53 @@ export function CreateProgressStageView({
   productTitle,
   retrying,
   cancelling,
+  checkingStatus = false,
+  pollPaused = false,
+  pollError = null,
+  productFetchError = null,
   onRetryJob,
   onCancelJob,
+  onCheckStatus,
   onOpenFinish,
   onReturnToBlueprint
 }: CreateProgressStageViewProps) {
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
 
   if (!job) {
+    if (pollError) {
+      return (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-5 space-y-4">
+          <div className="flex items-start gap-2.5 text-amber-950 dark:text-amber-100">
+            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">Unable to load current generation status</p>
+              <p className="text-xs sm:text-sm leading-relaxed">{pollError}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onCheckStatus && (
+              <button
+                type="button"
+                disabled={checkingStatus}
+                onClick={onCheckStatus}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`h-4 w-4 ${checkingStatus ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>{checkingStatus ? "Checking Status…" : "Check Status Again"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onReturnToBlueprint}
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900 cursor-pointer"
+            >
+              Back to Blueprint
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-4 py-6">
         <div className="flex items-center gap-2.5 text-slate-700 dark:text-zinc-300">
@@ -99,6 +143,7 @@ export function CreateProgressStageView({
   }
 
   const isRunning = ["queued", "extracting", "planning", "generating", "validating"].includes(job.status);
+  const showActiveSpinner = isRunning && !pollPaused;
   const canRetry =
     job.status === "partially_completed" ||
     job.status === "failed" ||
@@ -108,7 +153,9 @@ export function CreateProgressStageView({
     job.status === "ready_for_review" ||
     (job.status === "partially_completed" && job.completedSections > 0);
 
-  const stageHeadline = getHumanStageLabel(job);
+  const stageHeadline = pollPaused && isRunning
+    ? "Status updates paused — connection interrupted."
+    : getHumanStageLabel(job);
   const progressValue = Math.min(100, Math.max(isRunning ? 6 : 0, job.progressPercent || 0));
 
   const durabilityNote =
@@ -121,7 +168,11 @@ export function CreateProgressStageView({
       {/* Stage Heading */}
       <div className="space-y-1.5">
         <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-950 dark:text-white text-balance">
-          We’re creating your product.
+          {job.status === "ready_for_review"
+            ? "Your product is ready."
+            : pollPaused && isRunning
+            ? "Waiting to reconnect to your run."
+            : "We’re creating your product."}
         </h2>
         <p className="text-sm sm:text-base text-slate-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
           ProductWorks is turning your approved blueprint into a complete digital product.
@@ -137,7 +188,7 @@ export function CreateProgressStageView({
             </p>
           )}
           <div className="flex items-center gap-2.5">
-            {isRunning ? (
+            {showActiveSpinner ? (
               <Loader2 className="h-5 w-5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
             ) : job.status === "ready_for_review" ? (
               <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
@@ -182,6 +233,44 @@ export function CreateProgressStageView({
           </div>
         </div>
 
+        {/* Polling Paused / Connection Interruption Recovery Notice */}
+        {pollError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-sm text-amber-950 dark:text-amber-100 space-y-2.5"
+          >
+            <p className="leading-relaxed">{pollError}</p>
+            {onCheckStatus && (
+              <button
+                type="button"
+                disabled={checkingStatus}
+                onClick={onCheckStatus}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checkingStatus ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>{checkingStatus ? "Checking Status…" : "Check Status Again"}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Completed Product Retrieval Failure Notice */}
+        {productFetchError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-sm text-amber-950 dark:text-amber-100 space-y-2.5"
+          >
+            <p className="leading-relaxed">{productFetchError}</p>
+            <button
+              type="button"
+              onClick={onOpenFinish}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+            >
+              <span>Retry Loading Completed Product</span>
+            </button>
+          </div>
+        )}
+
         {/* Stale / Recovery Notice */}
         {(job.stale || job.recoverySuggested) && isRunning && (
           <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-sm text-amber-950 dark:text-amber-100 space-y-1">
@@ -206,7 +295,7 @@ export function CreateProgressStageView({
                     </span>
                     <span className={`inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 ${state.tone}`}>
                       <Icon
-                        className={`h-3.5 w-3.5 ${state.spin ? "animate-spin" : ""}`}
+                        className={`h-3.5 w-3.5 ${state.spin && !pollPaused ? "animate-spin" : ""}`}
                         aria-hidden="true"
                       />
                       <span>{state.label}</span>
@@ -263,6 +352,17 @@ export function CreateProgressStageView({
               >
                 <XCircle className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                 <span>{cancelling ? "Cancelling…" : "Cancel"}</span>
+              </button>
+            )}
+            {isRunning && onCheckStatus && (
+              <button
+                type="button"
+                disabled={checkingStatus}
+                onClick={onCheckStatus}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-900 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-4 w-4 ${checkingStatus ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>{checkingStatus ? "Checking…" : "Check Status"}</span>
               </button>
             )}
             {job.status === "cancelled" && (

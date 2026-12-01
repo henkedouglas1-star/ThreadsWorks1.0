@@ -1,3 +1,4 @@
+import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
 import { createBulkScheduleRouter } from "./server/bulkScheduleRouter";
@@ -26,7 +27,7 @@ import { buildRobotsTxt, buildSitemapXml, getPublicMarketingRoute } from "./src/
 import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
 import { renderAcademyRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
-import { createProductWorksRouter, createProductWorksWorkerRouter } from "./server/productworksRoutes";
+import { createProductWorksRouter, createProductWorksWorkerRouter, createGoogleOidcVerifier } from "./server/productworksRoutes";
 import { runProductWorksWorkerSweep } from "./server/productworksService";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
 import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
@@ -347,53 +348,7 @@ app.use("/api/funnelworks", createFunnelworksRouter(serverDb, serverAuth));
 app.use(
   "/api/productworks/worker",
   createProductWorksWorkerRouter(serverDb, {
-    verifyOidcToken: async (token: string, req: express.Request) => {
-      const authorizedSa = (
-        process.env.PRODUCTWORKS_WORKER_SERVICE_ACCOUNT_EMAIL ||
-        process.env.AUTHORIZED_SERVICE_ACCOUNT_EMAIL ||
-        ""
-      ).trim();
-      if (!authorizedSa) return false;
-
-      const rawAudiences = (process.env.PRODUCTWORKS_WORKER_OIDC_AUDIENCE || "")
-        .split(",")
-        .map((a) => a.trim())
-        .filter(Boolean);
-      const allowedAudiences = new Set<string>(rawAudiences);
-
-      const baseUrlRaw = (process.env.PRODUCTWORKS_WORKER_BASE_URL || "").trim();
-      if (baseUrlRaw) {
-        try {
-          const parsedBase = new URL(baseUrlRaw);
-          if (parsedBase.protocol === "https:") {
-            const origin = parsedBase.origin;
-            const pathOnly = String(req.originalUrl || "").split("?")[0];
-            allowedAudiences.add(origin);
-            if (pathOnly.startsWith("/api/productworks/worker/")) {
-              allowedAudiences.add(`${origin}${pathOnly}`);
-            }
-          }
-        } catch {
-          // Ignore malformed PRODUCTWORKS_WORKER_BASE_URL; rely on explicit OIDC audience
-        }
-      }
-
-      const audienceList = Array.from(allowedAudiences);
-      if (audienceList.length === 0) return false;
-
-      try {
-        const ticket = await oidcClient.verifyIdToken({
-          idToken: token,
-          audience: audienceList.length === 1 ? audienceList[0] : audienceList
-        });
-        const payload = ticket.getPayload();
-        if (!payload?.email || payload.email_verified !== true) return false;
-        return payload.email.toLowerCase() === authorizedSa.toLowerCase();
-      } catch (err: any) {
-        console.warn("[PRODUCTWORKS_WORKER_AUTH] OIDC verification rejected:", err?.message || "invalid_token");
-        return false;
-      }
-    }
+    verifyOidcToken: createGoogleOidcVerifier({ oidcClient })
   })
 );
 app.use("/api/productworks", createProductWorksRouter(serverDb, serverAuth));
@@ -11380,6 +11335,10 @@ const handleSinglePostCancel = async (req: express.Request, res: express.Respons
       return res.status(409).json({ success: false, outcome: result.outcome, error: result.message });
     }
 
+    if (mode === "delete") {
+      await reconcileDeletedHistoricalPosts(serverDb, rawUserId, [rawPostId]);
+    }
+
     return res.json({
       success: result.ok,
       outcome: result.outcome,
@@ -11393,6 +11352,60 @@ const handleSinglePostCancel = async (req: express.Request, res: express.Respons
 
 app.post("/api/posts/:postId/cancel", handleSinglePostCancel);
 app.post("/api/posts/cancel", handleSinglePostCancel);
+
+app.post("/api/posts/:postId/intelligence-sync", async (req: express.Request, res: express.Response) => {
+  const userId = String(req.body?.userId || "").trim();
+  const postId = String(req.params?.postId || "").trim();
+  if (!userId || userId === "anonymous" || !postId || postId.length > 200) {
+    return res.status(400).json({ success: false, error: "A valid userId and postId are required." });
+  }
+  try {
+    await verifyAuthUser(req, userId);
+  } catch (authErr: any) {
+    return res.status(authErr?.message === "FORBIDDEN_USER_MISMATCH" ? 403 : 401).json({ success: false, error: "Authentication failed." });
+  }
+  if (!serverDb) return res.status(503).json({ success: false, error: "Persistent content storage is unavailable." });
+  try {
+    const result = await syncHistoricalPostFromCanonicalStore(serverDb, userId, postId);
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    if (error?.message === "CONTENT_OWNER_MISMATCH") return res.status(403).json({ success: false, error: "This content record is not owned by the authenticated user." });
+    console.error("[HISTORICAL_CONTENT_SYNC_ERROR]", error);
+    return res.status(500).json({ success: false, error: "Historical content could not be synchronized." });
+  }
+});
+
+app.post("/api/posts/delete-library-records", async (req: express.Request, res: express.Response) => {
+  try {
+    const userId = String(req.body?.userId || "").trim();
+    const rawIds: unknown[] = Array.isArray(req.body?.postIds) ? req.body.postIds : [];
+    const ids: string[] = Array.from(new Set(rawIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim())));
+    if (!userId || userId === "anonymous" || ids.length < 1 || ids.length > 100 || ids.some((id) => id.length > 200)) {
+      return res.status(400).json({ success: false, error: "A valid userId and 1–100 postIds are required." });
+    }
+    try {
+      await verifyAuthUser(req, userId);
+    } catch (authErr: any) {
+      return res.status(authErr?.message === "FORBIDDEN_USER_MISMATCH" ? 403 : 401).json({ success: false, error: "Authentication failed." });
+    }
+    if (!serverDb) return res.status(503).json({ success: false, error: "Persistent post storage is unavailable." });
+
+    let deletedCount = 0;
+    for (const id of ids) {
+      const result = await cancelScheduledPostTransaction(createFirestoreScheduledPostStore(serverDb), { postId: id, userId, mode: "delete" });
+      if (result.outcome === "forbidden") return res.status(403).json({ success: false, error: result.message });
+      if (result.outcome === "already_publishing") return res.status(409).json({ success: false, error: result.message });
+      if (result.outcome === "deleted") deletedCount++;
+    }
+    const reconciled = await reconcileDeletedHistoricalPosts(serverDb, userId, ids);
+    for (const id of ids) inMemoryScheduledPosts.delete(id);
+    saveScheduledPostsToDisk();
+    return res.json({ success: true, count: deletedCount, reconciled });
+  } catch (error: any) {
+    console.error("[DELETE_LIBRARY_RECORDS_ERROR]", error);
+    return res.status(500).json({ success: false, error: error?.message || "Failed to delete library records." });
+  }
+});
 
 app.post("/api/posts/unschedule-all", async (req: express.Request, res: express.Response) => {
   try {
@@ -11458,6 +11471,10 @@ app.post("/api/posts/unschedule-all", async (req: express.Request, res: express.
       batchesRequired++;
     }
 
+    if (deletePermanently && scheduledDocs.length) {
+      await reconcileDeletedHistoricalPosts(serverDb, effectiveUserId, scheduledDocs.map((doc) => doc.id));
+    }
+
     // Clear in-memory dispatcher cache so background runner never accesses unscheduled posts
     for (const doc of scheduledDocs) {
       inMemoryScheduledPosts.delete(doc.id);
@@ -11521,6 +11538,10 @@ app.post("/api/posts/delete-all-drafts", async (req: express.Request, res: expre
 
     if (deletedCount > 0) {
       await batch.commit();
+      await reconcileDeletedHistoricalPosts(serverDb, effectiveUserId, snap.docs.filter((doc) => {
+        const data = doc.data();
+        return (data.status === "Draft" || !data.status) && !data.scheduledFor && !data.scheduledAt;
+      }).map((doc) => doc.id));
     }
 
     console.log(`[DELETE_ALL_DRAFTS] Deleted ${deletedCount} draft posts for user ${effectiveUserId}`);

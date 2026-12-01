@@ -43,6 +43,7 @@ import {
   retrySharedBrainSync,
   reviseProductContent,
   runProductWorksWorkerSweep,
+  sanitizeForFirestoreWrite,
   saveGuidedProjectDraft,
   startProductGenerationJob,
   syncCompletedProductToSharedBrain,
@@ -51,6 +52,7 @@ import {
   wrapUntrustedUserSource,
   type ProductWorksAiProvider
 } from "../server/productworksService";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { routeModel } from "../server/aiCostOptimizationEngine";
 import { callGenerateContentWithRetry } from "../server/geminiClient";
 import {
@@ -61,6 +63,28 @@ import {
 // ============================================================================
 // Deterministic In-Memory Firestore Mock
 // ============================================================================
+
+function assertNoUndefinedFirestoreValues(value: unknown, path = "$"): void {
+  if (value === undefined) {
+    assert.fail(`Firestore rejects undefined value at ${path}`);
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertNoUndefinedFirestoreValues(item, `${path}[${index}]`));
+    return;
+  }
+  if (value && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return;
+    }
+    for (const [key, val] of Object.entries(value)) {
+      if (val === undefined) {
+        assert.fail(`Firestore rejects undefined field at ${path}.${key}`);
+      }
+      assertNoUndefinedFirestoreValues(val, `${path}.${key}`);
+    }
+  }
+}
 
 function createMockFirestore() {
   const store = new Map<string, Map<string, Record<string, any>>>();
@@ -85,12 +109,22 @@ function createMockFirestore() {
             };
           },
           async set(payload: Record<string, any>, opts?: { merge?: boolean }) {
+            assertNoUndefinedFirestoreValues(payload, `${name}/${docId}`);
             const col = getCol(name);
             const prev = col.get(docId) || {};
             col.set(
               docId,
               opts?.merge ? { ...prev, ...structuredClone(payload) } : structuredClone(payload)
             );
+          },
+          async update(payload: Record<string, any>) {
+            assertNoUndefinedFirestoreValues(payload, `${name}/${docId}`);
+            const col = getCol(name);
+            const prev = col.get(docId);
+            if (!prev) {
+              throw new Error(`Document ${name}/${docId} not found for update.`);
+            }
+            col.set(docId, { ...prev, ...structuredClone(payload) });
           },
           async delete() {
             getCol(name).delete(docId);
@@ -161,7 +195,8 @@ function createMockFirestore() {
       const execute = async (): Promise<T> => {
         const tx = {
           get: (ref: any) => ref.get(),
-          set: (ref: any, payload: any, opts?: any) => ref.set(payload, opts)
+          set: (ref: any, payload: any, opts?: any) => ref.set(payload, opts),
+          update: (ref: any, payload: any) => ref.update(payload)
         };
         return fn(tx);
       };
@@ -2128,5 +2163,120 @@ test("ProductWorks 2.0: Planning rate limiter bounds repeated uncached strategy 
   assert.equal(bpRes.blueprint.sections.length, 4);
   assert.equal(bpRes.project.id, savedDraft.id);
 });
+
+test("Phase 1 Regression: sanitizeForFirestoreWrite strips nested undefined while preserving falsy values, Date, Buffer, Timestamp, and FieldValue.delete()", () => {
+  const deleteSentinel = FieldValue.delete();
+  const serverTsSentinel = FieldValue.serverTimestamp();
+  const tsInstance = Timestamp.fromMillis(1_700_000_000_000);
+  const dateInstance = new Date("2026-11-30T12:00:00.000Z");
+  const bytesInstance = Buffer.from("productworks");
+
+  const input = {
+    title: "Playbook",
+    emptyString: "",
+    zero: 0,
+    flagFalse: false,
+    explicitNull: null,
+    omitMe: undefined,
+    nested: {
+      keep: 42,
+      drop: undefined,
+      deleteField: deleteSentinel,
+      serverTs: serverTsSentinel,
+      ts: tsInstance,
+      createdAtDate: dateInstance,
+      rawBytes: bytesInstance
+    },
+    sectionStates: [
+      {
+        sectionId: "sec_1",
+        title: "Intro",
+        status: "running",
+        attempts: 0,
+        error: undefined,
+        errorCode: undefined
+      },
+      undefined
+    ]
+  };
+
+  const sanitized = sanitizeForFirestoreWrite(input);
+  assertNoUndefinedFirestoreValues(sanitized, "sanitized");
+
+  assert.equal("omitMe" in sanitized, false);
+  assert.equal("drop" in sanitized.nested, false);
+  assert.equal("error" in (sanitized.sectionStates[0] as any), false);
+  assert.equal("errorCode" in (sanitized.sectionStates[0] as any), false);
+  assert.equal(sanitized.sectionStates.length, 1);
+
+  // Meaningful falsy values preserved
+  assert.equal(sanitized.emptyString, "");
+  assert.equal(sanitized.zero, 0);
+  assert.equal(sanitized.flagFalse, false);
+  assert.equal(sanitized.explicitNull, null);
+
+  // Firestore-specific types and intentional deletion semantics preserved by reference
+  assert.strictEqual(sanitized.nested.deleteField, deleteSentinel);
+  assert.strictEqual(sanitized.nested.serverTs, serverTsSentinel);
+  assert.strictEqual(sanitized.nested.ts, tsInstance);
+  assert.strictEqual(sanitized.nested.createdAtDate, dateInstance);
+  assert.strictEqual(sanitized.nested.rawBytes, bytesInstance);
+});
+
+test("Phase 1 Regression: Strict mock Firestore rejects undefined writes directly while ProductWorks generation & retry pass cleanly", async () => {
+  resetProductWorksRateLimitsForTesting();
+  const db = createMockFirestore();
+
+  // Prove the strict mock catches undefined values at any depth
+  await assert.rejects(
+    () =>
+      db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc("bad_job").set({
+        id: "bad_job",
+        sectionStates: [{ sectionId: "sec_1", status: "running", error: undefined }]
+      }),
+    /Firestore rejects undefined/
+  );
+
+  // Run full generation with section 2 outage on run 1 + retry recovery under strict Firestore validation
+  let allowSection2 = false;
+  const baseStub = createStubAiProvider();
+  const flakyProvider: ProductWorksAiProvider = {
+    async generateJson<T>(params) {
+      if (params.taskId === "PRODUCTWORKS_SECTION_2" && !allowSection2) {
+        throw new Error("Transient section 2 upstream failure");
+      }
+      return baseStub.generateJson<T>(params);
+    }
+  };
+  const started = await startProductGenerationJob(db, {
+    ownerId: "user_strict_firestore",
+    input: {
+      idea: "A practical fixed-scope consulting guide for solo founders launching their first audit offer.",
+      format: "guide",
+      mode: "quick"
+    },
+    aiProvider: flakyProvider,
+    runInline: true
+  });
+
+  // First run fails section 2 cleanly without undefined errors, then retry clears error/errorCode cleanly
+  assert.equal(started.job.status, "partially_completed");
+  assert.equal(started.job.failedSections, 1);
+
+  allowSection2 = true;
+  const recoveredJob = await retryProductGenerationJob(db, "user_strict_firestore", started.job.id, {
+    aiProvider: flakyProvider,
+    runInline: true
+  });
+  assert.equal(recoveredJob.status, "ready_for_review");
+  assert.equal(recoveredJob.failedSections, 0);
+
+  // Verify persisted product has zero undefined fields and no duplicate entitlement charge
+  const savedProduct = await getProduct(db, "user_strict_firestore", started.product.id);
+  assertNoUndefinedFirestoreValues(savedProduct, "persisted_product");
+  const ent = await getProductWorksEntitlementStatus(db, "user_strict_firestore");
+  assert.equal(ent.freeGenerationsUsed, 1);
+});
+
 
 

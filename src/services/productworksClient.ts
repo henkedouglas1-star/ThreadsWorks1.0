@@ -9,11 +9,18 @@ import type {
   ExportFormat,
   GuidedWorkflowStage,
   HandoffTargetApp,
+  KnowledgeUnitType,
   ProductBlueprint,
+  ProductCampaignContext,
+  ProductCampaignObjective,
+  ProductCampaignResult,
+  ProductCreationMode,
+  ProductDiscoveryResult,
   ProductDocument,
   ProductExportRecord,
   ProductFormatId,
   ProductGuidedPreferences,
+  ProductHandoffResult,
   ProductJob,
   ProductProject,
   ProductSharedContextSummary,
@@ -25,34 +32,108 @@ import type {
   ValidationReport
 } from "../types/productworks";
 
-async function getAuthHeaders(includeJson = true): Promise<Record<string, string>> {
+export class ProductWorksClientError extends Error {
+  status?: number;
+  code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = "ProductWorksClientError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function formatHttpFallbackError(status: number, serviceLabel = "ProductWorks"): string {
+  if (status === 401) {
+    return `Your session expired. Please sign in again to continue using ${serviceLabel}.`;
+  }
+  if (status === 403) {
+    return `You do not have permission to perform this ${serviceLabel} action.`;
+  }
+  if (status === 404) {
+    return `The requested ${serviceLabel} record was not found.`;
+  }
+  if (status === 429) {
+    return `${serviceLabel} is temporarily busy. Please wait a moment and try again.`;
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return `${serviceLabel} is temporarily unavailable (${status}). Please try again in a moment.`;
+  }
+  if (status >= 500) {
+    return `${serviceLabel} encountered a server error (${status}). Please try again.`;
+  }
+  return `${serviceLabel} request failed (${status}).`;
+}
+
+async function getAuthHeaders(
+  includeJson = true,
+  forceRefresh = false
+): Promise<Record<string, string>> {
   const user = auth?.currentUser;
   if (!user) {
-    throw new Error("Please sign in to use ProductWorks.");
+    throw new ProductWorksClientError("Please sign in to use ProductWorks.", 401);
   }
-  const token = await user.getIdToken();
+  const token = await user.getIdToken(forceRefresh);
   return includeJson
     ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
     : { Authorization: `Bearer ${token}` };
 }
 
+export async function fetchWithSingleAuthRefresh(
+  input: string,
+  initFactory: (headers: Record<string, string>) => RequestInit,
+  includeJson = true,
+  deps?: {
+    getHeaders?: (includeJson: boolean, forceRefresh: boolean) => Promise<Record<string, string>>;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<Response> {
+  const resolveHeaders = deps?.getHeaders || getAuthHeaders;
+  const doFetch = deps?.fetchImpl || fetch;
+
+  const initialHeaders = await resolveHeaders(includeJson, false);
+  let res = await doFetch(input, initFactory(initialHeaders));
+  if (res.status === 401) {
+    const refreshedHeaders = await resolveHeaders(includeJson, true);
+    res = await doFetch(input, initFactory(refreshedHeaders));
+  }
+  return res;
+}
+
 async function pwRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {}
+  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<T> {
-  const headers = await getAuthHeaders(true);
-  const res = await fetch(`/api/productworks${path}`, {
-    method: options.method || "GET",
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined
-  });
+  const serializedBody = options.body !== undefined ? JSON.stringify(options.body) : undefined;
+  const res = await fetchWithSingleAuthRefresh(
+    `/api/productworks${path}`,
+    (headers) => ({
+      method: options.method || "GET",
+      headers,
+      signal: options.signal,
+      body: serializedBody
+    }),
+    true
+  );
 
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new Error(data?.error || `ProductWorks request failed (${res.status}).`);
+    const message =
+      data && typeof data.error === "string" && data.error.trim()
+        ? data.error.trim()
+        : formatHttpFallbackError(res.status, "ProductWorks");
+    throw new ProductWorksClientError(
+      message,
+      res.status,
+      data && typeof data.code === "string" ? data.code : undefined
+    );
   }
   if (data === null) {
-    throw new Error("ProductWorks server returned an invalid response.");
+    throw new ProductWorksClientError(
+      "ProductWorks returned an unreadable response. Please retry.",
+      res.status
+    );
   }
   return data as T;
 }
@@ -102,6 +183,8 @@ export async function saveGuidedDraft(payload: {
   desiredOutcome?: string;
   tone?: string;
   format?: ProductFormatId | "ai_decide";
+  mode?: ProductCreationMode;
+  sourceProductId?: string | null;
   useSharedIntelligence?: boolean;
   themePreset?: BrandThemePresetId;
   workflowStage?: GuidedWorkflowStage;
@@ -113,6 +196,16 @@ export async function saveGuidedDraft(payload: {
   invalidateBlueprint?: boolean;
 }): Promise<{ success: boolean; project: ProductProject }> {
   return pwRequest("/draft", { method: "POST", body: payload });
+}
+
+export async function discoverProductOpportunitiesRequest(payload: {
+  businessId?: string;
+  focusTopic?: string;
+  expertiseNotes?: string;
+  useSharedIntelligence?: boolean;
+  selectedKnowledgeIds?: string[];
+}): Promise<{ success: boolean; discovery: ProductDiscoveryResult }> {
+  return pwRequest("/discover", { method: "POST", body: payload });
 }
 
 export async function generateProductStrategyRequest(payload: {
@@ -330,15 +423,22 @@ export async function createAndDownloadProductExport(
 }
 
 export async function downloadExistingProductExport(record: ProductExportRecord): Promise<void> {
-  const headers = await getAuthHeaders(false);
-  const res = await fetch(`/api/productworks/exports/${encodeURIComponent(record.id)}/download`, {
-    method: "GET",
-    headers
-  });
+  const res = await fetchWithSingleAuthRefresh(
+    `/api/productworks/exports/${encodeURIComponent(record.id)}/download`,
+    (headers) => ({
+      method: "GET",
+      headers
+    }),
+    false
+  );
 
   if (!res.ok) {
     const errData = await res.json().catch(() => null);
-    throw new Error(errData?.error || `Download failed (${res.status}).`);
+    const message =
+      errData && typeof errData.error === "string" && errData.error.trim()
+        ? errData.error.trim()
+        : formatHttpFallbackError(res.status, "ProductWorks export");
+    throw new ProductWorksClientError(message, res.status);
   }
 
   const blob = await res.blob();
@@ -359,28 +459,66 @@ export async function downloadExistingProductExport(record: ProductExportRecord)
 export async function handoffProduct(
   productId: string,
   targetApp: HandoffTargetApp
-): Promise<{
-  success: boolean;
-  targetApp: HandoffTargetApp;
-  createdId: string;
-  collectionName?: string;
-  versionId?: string;
-  summary: string;
-}> {
+): Promise<ProductHandoffResult> {
   return pwRequest(`/products/${encodeURIComponent(productId)}/handoff`, {
     method: "POST",
     body: { targetApp }
   });
 }
 
-export function fetchSavedKnowledge() {
-  return pwRequest<{success: boolean; knowledge: SavedKnowledgeUnit[]}>("/knowledge");
+export async function fetchProductCampaignContext(productId: string): Promise<{
+  success: boolean;
+  context: ProductCampaignContext;
+}> {
+  return pwRequest(`/products/${encodeURIComponent(productId)}/campaign-context`);
+}
+
+export async function createProductCampaignRequest(
+  productId: string,
+  payload: {
+    count: 1 | 4 | 7;
+    objective: ProductCampaignObjective;
+    angleNote?: string;
+    idempotencyKey?: string;
+  }
+): Promise<ProductCampaignResult> {
+  return pwRequest(`/products/${encodeURIComponent(productId)}/campaigns`, {
+    method: "POST",
+    body: payload
+  });
+}
+
+export function fetchSavedKnowledge(businessId?: string) {
+  const qs = businessId ? `?businessId=${encodeURIComponent(businessId)}` : "";
+  return pwRequest<{ success: boolean; knowledge: SavedKnowledgeUnit[] }>(`/knowledge${qs}`);
+}
+export function createManualKnowledgeEntry(payload: {
+  content: string;
+  type?: KnowledgeUnitType;
+  businessId?: string;
+  approvalStatus?: "approved" | "pending";
+}) {
+  return pwRequest<{ success: boolean; unit: SavedKnowledgeUnit }>("/knowledge", {
+    method: "POST",
+    body: payload
+  });
+}
+export function deleteKnowledgeEntry(id: string) {
+  return pwRequest<{ success: boolean }>(`/knowledge/${encodeURIComponent(id)}`, {
+    method: "DELETE"
+  });
 }
 export function saveKnowledgeFromProduct(productId: string) {
-  return pwRequest<{success: boolean; knowledge: SavedKnowledgeUnit[]}>(`/products/${encodeURIComponent(productId)}/knowledge`, {method: "POST"});
+  return pwRequest<{ success: boolean; knowledge: SavedKnowledgeUnit[] }>(
+    `/products/${encodeURIComponent(productId)}/knowledge`,
+    { method: "POST" }
+  );
 }
 export function updateKnowledgeApproval(id: string, approved: boolean) {
-  return pwRequest<{success: boolean}>(`/knowledge/${encodeURIComponent(id)}`, {method: "PATCH", body: {approved}});
+  return pwRequest<{ success: boolean }>(`/knowledge/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: { approved }
+  });
 }
 
 export async function startProductWorksCheckout(): Promise<void> {

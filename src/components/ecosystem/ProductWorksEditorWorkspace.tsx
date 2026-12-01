@@ -40,14 +40,19 @@ import {
   type ContentBlockType,
   type ExportFormat,
   type HandoffTargetApp,
+  type ProductCampaignObjective,
+  type ProductCampaignResult,
   type ProductDocument,
   type ProductExportRecord,
+  type ProductHandoffResult,
   type ProductSection,
   type ProductVersion,
-  type RevisionCommand
+  type RevisionCommand,
+  type ValidationIssue
 } from "../../types/productworks";
 import {
   createAndDownloadProductExport,
+  createProductCampaignRequest,
   downloadExistingProductExport,
   fetchProductExports,
   fetchProductVersions,
@@ -64,6 +69,7 @@ interface ProductWorksEditorWorkspaceProps {
   onProductUpdated: (next: ProductDocument) => void;
   onBackToList: () => void;
   onNavigateToThreadsWorksLibrary?: () => void;
+  onOpenEcosystemHandoff?: (targetApp: HandoffTargetApp, recordId: string) => void;
 }
 
 type EditorTab = "edit" | "design" | "validate" | "export" | "versions";
@@ -155,7 +161,8 @@ export function ProductWorksEditorWorkspace({
   product,
   onProductUpdated,
   onBackToList,
-  onNavigateToThreadsWorksLibrary
+  onNavigateToThreadsWorksLibrary,
+  onOpenEcosystemHandoff
 }: ProductWorksEditorWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>("edit");
   const [selectedSectionId, setSelectedSectionId] = useState<string>(product.sections[0]?.id || "");
@@ -194,7 +201,11 @@ export function ProductWorksEditorWorkspace({
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [restoringVersionId, setRestoringVersionId] = useState<string | null>(null);
   const [handoffBusy, setHandoffBusy] = useState<HandoffTargetApp | null>(null);
-  const [handoffResult, setHandoffResult] = useState<{ targetApp: HandoffTargetApp; summary: string } | null>(null);
+  const [handoffResult, setHandoffResult] = useState<ProductHandoffResult | null>(null);
+  const [campaignCount, setCampaignCount] = useState<1 | 4 | 7>(4);
+  const [campaignObjective, setCampaignObjective] = useState<ProductCampaignObjective>("launch_announcement");
+  const [campaignBusy, setCampaignBusy] = useState(false);
+  const [campaignResult, setCampaignResult] = useState<ProductCampaignResult | null>(null);
   const [mobileSectionsOpen, setMobileSectionsOpen] = useState(false);
 
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -541,11 +552,58 @@ export function ProductWorksEditorWorkspace({
     setErrorMessage(null);
     try {
       const res = await handoffProduct(draftProduct.id, targetApp);
-      setHandoffResult({ targetApp, summary: res.summary });
+      setHandoffResult(res);
     } catch (err: any) {
       setErrorMessage(err?.message || "Could not complete handoff.");
     } finally {
       setHandoffBusy(null);
+    }
+  };
+
+  const handleCreateCampaign = async () => {
+    setCampaignBusy(true);
+    setErrorMessage(null);
+    try {
+      const res = await createProductCampaignRequest(draftProduct.id, {
+        count: campaignCount,
+        objective: campaignObjective
+      });
+      setCampaignResult(res);
+      setStatusMessage(res.summary);
+      setTimeout(() => setStatusMessage(null), 5000);
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Could not create product campaign drafts.");
+    } finally {
+      setCampaignBusy(false);
+    }
+  };
+
+  const handleFixValidationIssue = async (issue: ValidationIssue) => {
+    if (!issue.sectionId) return;
+    const command: RevisionCommand = issue.suggestedRevisionCommand || "improve";
+    setSelectedSectionId(issue.sectionId);
+    setReviseTargetBlockId(issue.blockId || null);
+    setActiveTab("edit");
+    setRevising(true);
+    setErrorMessage(null);
+    try {
+      const res = await reviseProductWithAi(draftProduct.id, {
+        sectionId: issue.sectionId,
+        blockId: issue.blockId || undefined,
+        command,
+        customInstruction: `Resolve quality finding: ${issue.message}. ${issue.recommendedAction}`,
+        previewOnly: true
+      });
+      setRevisionPreview({
+        sectionId: issue.sectionId,
+        command,
+        proposedBlocks: res.proposedBlocks,
+        preservedLockedCount: res.preservedLockedCount
+      });
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Could not generate AI fix preview.");
+    } finally {
+      setRevising(false);
     }
   };
 
@@ -1776,16 +1834,30 @@ export function ProductWorksEditorWorkspace({
                         </p>
                       </div>
                       {issue.sectionId && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedSectionId(issue.sectionId!);
-                            setActiveTab("edit");
-                          }}
-                          className="px-3 py-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-sm font-bold text-indigo-600 dark:text-indigo-400 shrink-0 cursor-pointer"
-                        >
-                          Open Section →
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {issue.suggestedRevisionCommand && (
+                            <button
+                              type="button"
+                              disabled={revising}
+                              onClick={() => void handleFixValidationIssue(issue)}
+                              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Fix with AI Preview</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSectionId(issue.sectionId!);
+                              setReviseTargetBlockId(issue.blockId || null);
+                              setActiveTab("edit");
+                            }}
+                            className="min-h-[44px] px-3 py-2 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-sm font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                          >
+                            Open Section →
+                          </button>
+                        </div>
                       )}
                     </div>
                   ))}
@@ -1964,21 +2036,77 @@ export function ProductWorksEditorWorkspace({
             )}
           </div>
 
-          {/* Ecosystem Handoff */}
+          {/* Ecosystem Handoff & Product Campaign */}
           <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 space-y-4 h-fit min-w-0">
             <div>
               <h4 className="text-base font-semibold text-slate-950 dark:text-white">
                 ContentPaysUs Ecosystem Handoff
               </h4>
               <p className="text-sm text-slate-600 dark:text-zinc-400 mt-0.5">
-                Transfer your persisted, version-pinned product into native ContentPaysUs draft records. ProductWorks never auto-publishes externally.
+                Transfer your persisted, version-pinned product into native ContentPaysUs draft records. Existing destination edits are preserved and nothing auto-publishes.
               </p>
+            </div>
+
+            {/* Inline ThreadsWorks Campaign Builder (1 / 4 / 7 Drafts) */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 space-y-2.5">
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                ThreadsWorks Product Campaign Drafts
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="Campaign post count"
+                  value={campaignCount}
+                  onChange={(e) => setCampaignCount(Number(e.target.value) as 1 | 4 | 7)}
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs sm:text-sm text-slate-900 dark:text-white"
+                >
+                  <option value={1}>1 Post Draft</option>
+                  <option value={4}>4 Post Drafts</option>
+                  <option value={7}>7 Post Drafts</option>
+                </select>
+                <select
+                  aria-label="Campaign objective"
+                  value={campaignObjective}
+                  onChange={(e) => setCampaignObjective(e.target.value as ProductCampaignObjective)}
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs sm:text-sm text-slate-900 dark:text-white"
+                >
+                  <option value="launch_announcement">Launch Announcement</option>
+                  <option value="education_value">Education & Value</option>
+                  <option value="problem_solution">Problem to Solution</option>
+                  <option value="behind_the_scenes">Behind the Scenes</option>
+                  <option value="soft_invitation">Soft Invitation</option>
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={campaignBusy}
+                  onClick={() => void handleCreateCampaign()}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                >
+                  {campaignBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  <span>Create {campaignCount}-Post Campaign</span>
+                </button>
+                {campaignResult && onNavigateToThreadsWorksLibrary && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToThreadsWorksLibrary}
+                    className="min-h-[40px] px-2.5 text-xs sm:text-sm font-semibold text-emerald-700 dark:text-emerald-400 underline cursor-pointer"
+                  >
+                    Open ThreadsWorks Library →
+                  </button>
+                )}
+              </div>
+              {campaignResult && (
+                <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                  {campaignResult.summary}
+                </p>
+              )}
             </div>
 
             {handoffResult && (
               <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 text-sm text-emerald-800 dark:text-emerald-300 space-y-2">
                 <div className="font-bold">{handoffResult.summary}</div>
-                {handoffResult.targetApp === "threadsworks" && onNavigateToThreadsWorksLibrary && (
+                {handoffResult.targetApp === "threadsworks" && onNavigateToThreadsWorksLibrary ? (
                   <button
                     type="button"
                     onClick={onNavigateToThreadsWorksLibrary}
@@ -1986,7 +2114,15 @@ export function ProductWorksEditorWorkspace({
                   >
                     Open ThreadsWorks Content Library →
                   </button>
-                )}
+                ) : onOpenEcosystemHandoff ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEcosystemHandoff(handoffResult.targetApp, handoffResult.createdId)}
+                    className="font-bold underline cursor-pointer"
+                  >
+                    Open Draft in {handoffResult.targetApp.replace("works", "Works")} →
+                  </button>
+                ) : null}
               </div>
             )}
 

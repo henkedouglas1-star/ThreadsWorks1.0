@@ -139,6 +139,7 @@ export function ProductWorksEnhancedPanel({
         method: "POST",
         body: {
           sourceMode: "idea",
+          source: topic.trim(),
           idea: topic.trim(),
           audience: audience.trim() || "Creators and independent professionals",
           outcome: outcome.trim() || "A clear, actionable implementation playbook",
@@ -186,7 +187,7 @@ export function ProductWorksEnhancedPanel({
           method: "PUT",
           body: {
             playbook: updatedPlaybook,
-            storefrontCopy: updatedStorefront,
+            storefront: updatedStorefront,
             audience: editAudience.trim(),
             outcome: editOutcome.trim(),
             price: editPrice.trim(),

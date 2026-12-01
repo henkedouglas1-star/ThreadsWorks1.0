@@ -81,14 +81,32 @@ export default function DashboardView({
     const requestUid = auth.currentUser?.uid;
     if (!auth.currentUser || !requestUid) return;
     try {
-      const token = await auth.currentUser.getIdToken();
-      const response = await fetch("/api/funnelworks/projects", { headers: { Authorization: `Bearer ${token}` } });
-      const data = await response.json();
+      let token = await auth.currentUser.getIdToken();
+      let response = await fetch("/api/funnelworks/projects", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (response.status === 401 && auth.currentUser) {
+        token = await auth.currentUser.getIdToken(true);
+        response = await fetch("/api/funnelworks/projects", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      }
+      const data = await response.json().catch(() => null);
       if (activeUidRef.current !== requestUid) return;
-      if (!response.ok) throw new Error(data.error || "Could not load projects.");
+      if (!response.ok) {
+        throw new Error(
+          data?.error ||
+            (response.status >= 502 && response.status <= 504
+              ? `ProductWorks is temporarily unavailable (${response.status}). Please try again.`
+              : `Could not load projects (${response.status}).`)
+        );
+      }
+      if (!data) throw new Error("Server returned an unreadable response while loading projects.");
       setSavedFunnels(data.projects || []);
     } catch (error: any) {
-      if (activeUidRef.current === requestUid) setFunnelError(error.message);
+      if (activeUidRef.current === requestUid) {
+        setFunnelError(error?.message || "Could not load projects.");
+      }
     }
   };
 
@@ -102,15 +120,31 @@ export default function DashboardView({
     setFunnelLoading(true);
     setFunnelError(null);
     try {
-      const token = await auth.currentUser.getIdToken();
-      const response = await fetch("/api/funnelworks/generate", {
+      let token = await auth.currentUser.getIdToken();
+      const payload = JSON.stringify({ concept: approvedFunnelConcept });
+      let response = await fetch("/api/funnelworks/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ concept: approvedFunnelConcept })
+        body: payload
       });
-      const data = await response.json();
+      if (response.status === 401 && auth.currentUser) {
+        token = await auth.currentUser.getIdToken(true);
+        response = await fetch("/api/funnelworks/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: payload
+        });
+      }
+      const data = await response.json().catch(() => null);
       if (activeUidRef.current !== requestUid) return;
-      if (!response.ok || !data.funnel) throw new Error(data.error || "Generation failed");
+      if (!response.ok || !data?.funnel) {
+        throw new Error(
+          data?.error ||
+            (response.status >= 502 && response.status <= 504
+              ? `ProductWorks timed out or is temporarily unavailable (${response.status}). Your allowance was not used—please try again.`
+              : `Generation failed (${response.status}). Please try again.`)
+        );
+      }
       setGeneratedFunnel(data.funnel);
       setSavedFunnels(previous => [data.funnel, ...previous]);
     } catch (error: any) {

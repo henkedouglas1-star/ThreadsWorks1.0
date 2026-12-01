@@ -262,12 +262,16 @@ export async function createBillingCheckoutSession(
     ? retrievedPrice?.recurring?.interval === priceConfig.expectedInterval &&
       (retrievedPrice?.recurring?.interval_count ?? 1) === 1
     : retrievedPrice?.type === "one_time" || !retrievedPrice?.recurring;
+  const livemodeMatches =
+    typeof retrievedPrice?.livemode !== "boolean" || retrievedPrice.livemode === isLive;
 
-  if (!retrievedPrice?.active || retrievedPrice?.currency !== "usd" || !amountMatches || !intervalMatches) {
+  if (!retrievedPrice?.active || retrievedPrice?.currency !== "usd" || !amountMatches || !intervalMatches || !livemodeMatches) {
     throw new CommerceError(
       "INVALID_STRIPE_PRICE",
       503,
-      `${plan.name} Stripe price configuration does not match expected USD ${isRecurring ? `/${priceConfig.expectedInterval}` : "one-time"} pricing.`
+      !livemodeMatches
+        ? `${plan.name} Stripe price does not match the active Stripe environment (${mode}).`
+        : `${plan.name} Stripe price configuration does not match expected USD ${isRecurring ? `/${priceConfig.expectedInterval}` : "one-time"} pricing.`
     );
   }
 

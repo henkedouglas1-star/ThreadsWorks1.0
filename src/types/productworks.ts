@@ -171,6 +171,7 @@ export interface ValidationIssue {
   blockId?: string;
   message: string;
   recommendedAction: string;
+  suggestedRevisionCommand?: RevisionCommand;
 }
 
 export interface ValidationReport {
@@ -291,6 +292,8 @@ export interface ProductWorksContextSummary {
   approvedKnowledge: SavedKnowledgeUnit[];
 }
 
+export type ProductCreationMode = "quick" | "guided" | "discover" | "improve";
+
 export interface ProductProject {
   id: string;
   ownerId: string;
@@ -303,7 +306,8 @@ export interface ProductProject {
   tone: string;
   format: ProductFormatId;
   requestedFormat: RequestedProductFormat;
-  mode: "quick" | "guided";
+  mode: ProductCreationMode;
+  sourceProductId?: string | null;
   guidedAnswers?: Record<string, string>;
   useSharedIntelligence: boolean;
   workflowStage?: GuidedWorkflowStage;
@@ -450,6 +454,105 @@ export type HandoffTargetApp =
   | "storeworks"
   | "funnelworks"
   | "deliveryworks";
+
+export interface ProductOpportunityRecommendation {
+  id: string;
+  title: string;
+  audienceProblem: string;
+  usefulKnowledgeSummary: string;
+  desiredOutcome: string;
+  recommendedFormat: ProductFormatId;
+  formatRationale: string;
+  positioning: string;
+  differentiation: string;
+  knowledgeGaps: string[];
+  suggestedOutline: string[];
+  sourceTag: "ai_recommended";
+}
+
+export interface ProductDiscoveryResult {
+  businessId: string;
+  recommendations: ProductOpportunityRecommendation[];
+  usedSharedIntelligence: boolean;
+  approvedKnowledgeUsed: number;
+  generatedAt: string;
+}
+
+export type ProductCampaignObjective =
+  | "launch_announcement"
+  | "education_value"
+  | "problem_solution"
+  | "behind_the_scenes"
+  | "soft_invitation";
+
+export interface ProductCampaignDraftSummary {
+  id: string;
+  index: number;
+  angle: string;
+  title: string;
+  body: string;
+  charCount: number;
+  stage: "Draft";
+  status: "draft";
+  isPublished: false;
+  scheduledFor: null;
+  sourceProductId: string;
+  sourceVersionId: string;
+  businessId: string;
+  projectId: string;
+  reusedExisting: boolean;
+}
+
+export interface ProductCampaignContext {
+  productId: string;
+  productTitle: string;
+  format: ProductFormatId;
+  versionId: string;
+  versionNumber: number;
+  businessId: string;
+  projectId: string;
+  targetAudience: string;
+  promisedOutcome: string;
+  tone: string;
+  completedSectionsCount: number;
+  sectionHighlights: Array<{ id: string; title: string; summary: string }>;
+  approvedKnowledgeCount: number;
+  usedSharedIntelligence: boolean;
+  creatorName?: string;
+  voiceStyle?: string;
+  existingCampaignDraftCount: number;
+}
+
+export interface ProductCampaignResult {
+  success: boolean;
+  campaignId: string;
+  productId: string;
+  versionId: string;
+  versionNumber: number;
+  businessId: string;
+  projectId: string;
+  count: 1 | 4 | 7;
+  objective: ProductCampaignObjective;
+  drafts: ProductCampaignDraftSummary[];
+  createdCount: number;
+  reusedCount: number;
+  preservedEditedCount: number;
+  summary: string;
+}
+
+export interface ProductHandoffResult {
+  success: boolean;
+  targetApp: HandoffTargetApp;
+  createdId: string;
+  collectionName: string;
+  versionId: string;
+  versionNumber: number;
+  businessId: string;
+  projectId: string;
+  reusedExisting: boolean;
+  preservedUserEdits: boolean;
+  summary: string;
+}
 
 export interface ProductWorksEntitlementStatus {
   tier: "free" | "pro" | "bundle";
@@ -685,7 +788,8 @@ export interface CreateProductInput {
   desiredOutcome?: string;
   tone?: string;
   format?: RequestedProductFormat;
-  mode?: "quick" | "guided";
+  mode?: ProductCreationMode;
+  sourceProductId?: string;
   guidedAnswers?: Record<string, string>;
   useSharedIntelligence?: boolean;
   themePreset?: BrandThemePresetId;
@@ -793,7 +897,10 @@ export function validateCreateProductInput(raw: unknown): {
           ? input.tone.trim().slice(0, PRODUCTWORKS_LIMITS.MAX_TONE_CHARS)
           : "",
       format,
-      mode: input.mode === "guided" ? "guided" : "quick",
+      mode:
+        input.mode === "guided" || input.mode === "discover" || input.mode === "improve"
+          ? input.mode
+          : "quick",
       guidedAnswers,
       useSharedIntelligence: input.useSharedIntelligence !== false,
       themePreset,
