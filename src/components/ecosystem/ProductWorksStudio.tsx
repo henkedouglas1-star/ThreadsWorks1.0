@@ -38,6 +38,7 @@ import {
   discoverProductOpportunitiesRequest,
   fetchProductDocument,
   fetchProductJob,
+  advanceProductJob,
   fetchProductWorksContext,
   fetchProductWorksProducts,
   fetchProductWorksProjects,
@@ -383,7 +384,10 @@ export function ProductWorksStudio({
       }
 
       // 1. Reconnect to any active durable generation job (survives disconnect/reopen)
-      const persistedJobId = safeSessionGet(ACTIVE_JOB_STORAGE_KEY) || statusEntitlement?.activeJobId || null;
+      const savedRun = prodResult.status === "fulfilled"
+        ? prodResult.value.products.find(product => product.status === "generating" && product.latestJobId)
+        : undefined;
+      const persistedJobId = safeSessionGet(ACTIVE_JOB_STORAGE_KEY) || statusEntitlement?.activeJobId || savedRun?.latestJobId || null;
       if (persistedJobId) {
         setTrackedJobId(persistedJobId);
         try {
@@ -464,7 +468,13 @@ export function ProductWorksStudio({
         setErrorMessage(null);
       }
       try {
-        const res = await fetchProductJob(jobIdToCheck);
+        let res = await fetchProductJob(jobIdToCheck);
+        if (!mountedRef.current) return;
+        if (res.job.dispatchMode === "manual_recovery" && !TERMINAL_JOB_STATES.has(res.job.status) &&
+            (!res.job.workerInstanceId || res.job.stale) &&
+            document.visibilityState === "visible") {
+          res = await advanceProductJob(jobIdToCheck);
+        }
         if (!mountedRef.current) return;
         setPollingState((prev) => recordPollSuccess(prev));
         setActiveJob(res.job);
