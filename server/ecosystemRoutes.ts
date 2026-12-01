@@ -306,7 +306,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     if (!process.env.GEMINI_API_KEY?.trim() || process.env.DEMAND_GROUNDING_ENABLED !== "true" || process.env.DEMAND_GROUNDING_RELEASE_APPROVED !== "true") return res.status(503).json({ error: "Live research is not connected yet." });
     if (!checkAiRateLimit(caller.uid)) return res.status(429).json({ error: "Too many requests. Try again in a minute." });
     // Charge a generation allowance for each successful search, preserving current membership policy.
-    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email);
+    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email, true);
     if (!quota.allowed) return res.status(403).json({ error: quota.error || "Monthly allowance reached." });
     try {
       const response = await getAI().models.generateContent({
@@ -333,7 +333,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     const sources = [{ title: "Creator-provided notes", url: "", snippet: notes }];
     if (!topic) return res.status(400).json({ error: "Enter a topic to understand." });
     if (!checkAiRateLimit(caller.uid)) return res.status(429).json({ error: "Too many requests. Try again in a minute." });
-    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email);
+    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email, true);
     if (!quota.allowed) return res.status(403).json({ error: quota.error || "Monthly allowance reached." });
     try {
       const response = await callGenerateContentWithRetry(getAI(), {
@@ -437,7 +437,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     }
     const quota = scopedAccess.appIds.includes(appId)
       ? { allowed: true, isPro: true, reservationId: undefined, error: undefined, displayRemaining: "Unlimited — included in your membership" }
-      : await checkAndReserveGeneration(db, caller.uid, caller.email);
+      : await checkAndReserveGeneration(db, caller.uid, caller.email, true);
     if (!quota.allowed) {
       return res.status(403).json({
         error: quota.error || "Monthly AI generation allowance reached.",
@@ -1804,7 +1804,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       return res.status(429).json({ error: "Rate limit exceeded. Please wait a minute before running another Accelerator." });
     }
 
-    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email);
+    const quota = await checkAndReserveGeneration(db, caller.uid, caller.email, true);
     if (!quota.allowed) {
       return res.status(403).json({
         error: quota.error || "Monthly AI generation allowance reached.",

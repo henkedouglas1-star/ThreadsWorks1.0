@@ -27,6 +27,7 @@ import { buildRobotsTxt, buildSitemapXml, getPublicMarketingRoute } from "./src/
 import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
 import { renderAcademyRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
+import { hasOwnerEntitlement } from "./server/ownerEntitlement";
 import { createProductWorksRouter, createProductWorksWorkerRouter, createGoogleOidcVerifier } from "./server/productworksRoutes";
 import { runProductWorksWorkerSweep } from "./server/productworksService";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
@@ -207,11 +208,19 @@ import {
 
 dotenv.config();
 
+import {
+  buildRuntimeHealthPayload,
+  globalErrorMiddleware,
+  requestContextMiddleware
+} from "./server/structuredLogger";
+
 const app = express();
 const PORT = 3000;
 
 // Enable response compression for optimized static asset transfer
 app.use(compression());
+// Assign X-Request-Id and emit redacted structured logs on server & worker auth errors
+app.use(requestContextMiddleware);
 
 // Stripe Webhook Endpoint (Registered BEFORE general body parsers to access raw body bytes)
 app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
@@ -487,12 +496,12 @@ async function enforceAiGenerationLimit(
 ): Promise<{ allowed: boolean; isPro: boolean; reservationId?: string; activeUserId: string } | null> {
   let authUser = null;
   try {
-    authUser = await verifyAuthUser(req, targetUserId || req.body?.userId);
+    authUser = await verifyAuthUser(req, targetUserId || req.body?.userId, { requiredToken: true });
   } catch (_) {}
   const activeUserId = authUser?.uid || targetUserId || req.body?.userId || req.body?.creatorIdentity?.uid || (req.headers["x-user-id"] as string) || "anonymous";
   const userEmail = authUser?.email || req.body?.email || req.body?.profile?.email || (req.query?.email as string);
 
-  const check = await checkAndReserveGeneration(serverDb, activeUserId, userEmail);
+  const check = await checkAndReserveGeneration(serverDb, activeUserId, userEmail, Boolean(authUser));
   if (!check.allowed) {
     console.log(`[GENERATION_GUARD] Blocked generation for user ${activeUserId}: limit reached (${check.used}/${check.limit}). Model call aborted.`);
     res.status(403).json({
@@ -532,7 +541,7 @@ app.post("/api/post-responder", async (req, res) => {
   }
   let reservationId: string | undefined;
   try {
-    const usage = await checkAndReserveGeneration(serverDb, user.uid, user.email);
+    const usage = await checkAndReserveGeneration(serverDb, user.uid, user.email, true);
     if (!usage.allowed) return res.status(403).json({ error: CANONICAL_LIMIT_REACHED_MESSAGE, code: "GENERATION_LIMIT_REACHED" });
     if (usage.reservationId?.startsWith("res_fallback_")) return res.status(503).json({ error: "Usage verification unavailable. Please try again." });
     reservationId = usage.reservationId;
@@ -598,7 +607,7 @@ app.post("/api/topic-sniper", async (req, res) => {
     const context = await retrieveSharedIntelligenceContext({
       userId:user.uid, appId:"threadsworks", taskType:"topic_sniper", domains:["identity","business","audience"], maxContextChars:6000
     },serverDb);
-    const usage = await checkAndReserveGeneration(serverDb,user.uid,user.email);
+    const usage = await checkAndReserveGeneration(serverDb, user.uid, user.email, true);
     if (!usage.allowed) return res.status(403).json({error:CANONICAL_LIMIT_REACHED_MESSAGE,code:"GENERATION_LIMIT_REACHED"});
     if (usage.reservationId?.startsWith("res_fallback_")) return res.status(503).json({error:"Usage verification unavailable. Please try again."});
     reservationId = usage.reservationId;
@@ -677,11 +686,11 @@ app.get("/api/generation-usage", async (req, res) => {
   try {
     let authUser = null;
     try {
-      authUser = await verifyAuthUser(req, req.query?.userId as string);
+      authUser = await verifyAuthUser(req, req.query?.userId as string, { requiredToken: true });
     } catch (_) {}
     const activeUserId = authUser?.uid || (req.query?.userId as string) || (req.headers["x-user-id"] as string) || "anonymous";
     const userEmail = authUser?.email || (req.query?.email as string);
-    const usage = await getGenerationUsage(serverDb, activeUserId, userEmail);
+    const usage = await getGenerationUsage(serverDb, activeUserId, userEmail, Boolean(authUser));
     return res.json({
       success: true,
       ...usage
@@ -805,11 +814,10 @@ app.get("/api/internal/app-changes", async (req, res) => {
   try {
     let authUser = null;
     try {
-      authUser = await verifyAuthUser(req, req.query?.userId as string);
+      authUser = await verifyAuthUser(req, req.query?.userId as string, { requiredToken: true });
     } catch (_) {}
 
-    const email = authUser?.email?.trim().toLowerCase() || "";
-    if (email !== "henkedouglas1@gmail.com" && authUser?.uid !== "vtMSWyRs4YbUqwwCZsdW3Tvv2wk2") {
+    if (!authUser || !await hasOwnerEntitlement(authUser.uid)) {
       return res.status(403).json({ success: false, error: "Forbidden: Access restricted to the founder account." });
     }
 
@@ -840,11 +848,10 @@ app.post("/api/internal/app-changes", async (req, res) => {
   try {
     let authUser = null;
     try {
-      authUser = await verifyAuthUser(req, req.body?.userId);
+      authUser = await verifyAuthUser(req, req.body?.userId, { requiredToken: true });
     } catch (_) {}
 
-    const email = authUser?.email?.trim().toLowerCase() || "";
-    if (email !== "henkedouglas1@gmail.com" && authUser?.uid !== "vtMSWyRs4YbUqwwCZsdW3Tvv2wk2") {
+    if (!authUser || !await hasOwnerEntitlement(authUser.uid)) {
       return res.status(403).json({ success: false, error: "Forbidden: Access restricted to the founder account." });
     }
 
@@ -12885,7 +12892,7 @@ async function main() {
   });
 
   app.get("/api/health", (_req: express.Request, res: express.Response) => {
-    res.json({ status: "ok", timestamp: new Date().toISOString() });
+    res.json(buildRuntimeHealthPayload());
   });
 
   app.post("/api/intelligence/context", async (req: express.Request, res: express.Response) => {
@@ -13105,6 +13112,8 @@ async function main() {
       return res.sendFile(fallbackPath);
     });
   }
+
+  app.use(globalErrorMiddleware);
 
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`ThreadsWorks backend running on http://localhost:${PORT}`);

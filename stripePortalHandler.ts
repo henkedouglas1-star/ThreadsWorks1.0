@@ -1,10 +1,14 @@
 import { Request, Response } from "express";
-import { getStripe } from "./stripeServer";
 import { initializeApp, getApps, getApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import fs from "fs";
 import path from "path";
+import {
+  CommerceError,
+  createBillingCustomerPortalSession,
+} from "./server/billingCheckoutService";
+import { resolveTrustedCheckoutOrigin } from "./stripeCheckoutHandler";
 
 // Initialize admin app and db
 let firebaseProjectId = "studio-6594275665-9cb0f";
@@ -29,90 +33,83 @@ const adminApp = getApps().length === 0
   ? initializeApp({ projectId: firebaseProjectId })
   : getApp();
 
-let db: any = null;
+let defaultDb: Firestore | null = null;
 try {
-  db = getFirestore(adminApp, databaseId);
+  defaultDb = getFirestore(adminApp, databaseId);
 } catch (err) {
   console.warn("[STRIPE_PORTAL_INIT] Firestore Admin DB not directly available in server context:", err);
 }
 
-export async function createPortalSessionHandler(req: Request, res: Response) {
+export interface LegacyStripePortalDeps {
+  db?: Firestore | null;
+  verifyToken?: (token: string) => Promise<{ uid: string; email?: string; email_verified?: boolean }>;
+  stripe?: any;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Legacy Stripe Billing Portal endpoint (`/api/stripe/create-portal-session`).
+ * Delegates strictly to `createBillingCustomerPortalSession`, enforcing verified
+ * server-owned customer mappings (never email-only Stripe customer search) and trusted
+ * return URLs.
+ */
+export async function handleLegacyPortalSession(
+  req: Request,
+  res: Response,
+  deps: LegacyStripePortalDeps = {}
+) {
   try {
-    // 1. Verify user is authenticated using Firebase Authentication
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      console.error("[STRIPE_PORTAL] Missing or invalid Authorization header.");
       return res.status(401).json({ error: "Unauthorized: Missing authentication token." });
     }
 
-    const idToken = authHeader.split("Bearer ")[1];
-    let decodedToken: any;
+    const idToken = authHeader.slice(7).trim();
+    const verifyToken =
+      deps.verifyToken ??
+      (async (token: string) => {
+        const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
+        return {
+          uid: decoded.uid,
+          email: decoded.email,
+          email_verified: decoded.email_verified,
+        };
+      });
+
+    let caller: { uid: string; email?: string; email_verified?: boolean };
     try {
-      decodedToken = await getAdminAuth(adminApp).verifyIdToken(idToken);
-    } catch (authErr: any) {
-      console.error("[STRIPE_PORTAL] Firebase token verification failed:", authErr.message);
+      caller = await verifyToken(idToken);
+    } catch {
       return res.status(401).json({ error: "Unauthorized: Invalid authentication token." });
     }
 
-    const userId = decodedToken?.uid || decodedToken?.user_id || decodedToken?.sub;
-    const email = decodedToken?.email || "";
-    if (!userId) {
+    if (!caller?.uid) {
       return res.status(400).json({ error: "Invalid User Identification in Auth Token." });
     }
 
-    console.log(`[STRIPE_PORTAL] Generating customer billing portal for user: ${userId}`);
-    const stripe = getStripe();
-
-    let stripeCustomerId: string | null = null;
-
-    // A. Check Firestore if available (non-blocking)
-    if (db) {
-      try {
-        const userDoc = await db.collection("users").doc(userId).get();
-        if (userDoc.exists) {
-          stripeCustomerId = userDoc.data()?.stripeCustomerId || null;
-        }
-
-        if (!stripeCustomerId) {
-          const custDoc = await db.collection("stripe_customers_by_user").doc(userId).get();
-          if (custDoc.exists) {
-            stripeCustomerId = custDoc.data()?.customerId || null;
-          }
-        }
-      } catch (dbErr: any) {
-        console.warn("[STRIPE_PORTAL] Optional Firestore customer lookup bypassed:", dbErr.message);
-      }
+    const db = deps.db !== undefined ? deps.db : defaultDb;
+    if (!db) {
+      return res.status(503).json({ error: "Billing portal is temporarily unavailable." });
     }
 
-    // B. Check Stripe directly by email
-    if (!stripeCustomerId && email) {
-      try {
-        const existingCustomers = await stripe.customers.list({ email, limit: 1 });
-        if (existingCustomers.data.length > 0) {
-          stripeCustomerId = existingCustomers.data[0].id;
-        }
-      } catch (stripeErr: any) {
-        console.warn("[STRIPE_PORTAL] Error looking up customer in Stripe:", stripeErr.message);
-      }
+    const env = deps.env ?? process.env;
+    const trustedOrigin = resolveTrustedCheckoutOrigin(req, env);
+    const result = await createBillingCustomerPortalSession(
+      db,
+      caller.uid,
+      `${trustedOrigin}/pricing`,
+      { stripe: deps.stripe, env }
+    );
+
+    return res.status(200).json({ url: result.url });
+  } catch (err: unknown) {
+    if (err instanceof CommerceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
     }
-
-    if (!stripeCustomerId) {
-      console.error(`[STRIPE_PORTAL] No Stripe customer ID found for user ${userId}.`);
-      return res.status(404).json({ error: "No billing profile found. Please subscribe first." });
-    }
-
-    const returnUrl = req.headers.referer || req.headers.origin || "http://localhost:3000";
-
-    const portalSession = await stripe.billingPortal.sessions.create({
-      customer: stripeCustomerId,
-      return_url: returnUrl,
-    });
-
-    console.log(`[STRIPE_PORTAL] Billing portal session created successfully: ${portalSession.url}`);
-    return res.status(200).json({ url: portalSession.url });
-
-  } catch (err: any) {
-    console.error("[STRIPE_PORTAL] Error creating portal session:", err);
-    return res.status(500).json({ error: err.message || "Failed to create Stripe portal session." });
+    return res.status(500).json({ error: "Failed to create Stripe portal session." });
   }
+}
+
+export async function createPortalSessionHandler(req: Request, res: Response) {
+  return handleLegacyPortalSession(req, res);
 }

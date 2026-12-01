@@ -1,4 +1,3 @@
-import { getAuth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 import {
   FREE_PLAN_ALLOWANCES,
@@ -24,6 +23,7 @@ export interface UserEntitlements {
   activePlanIds: string[];
   accessibleAppIds: string[];
   isBundleSubscriber: boolean;
+  isOwner: boolean;
   isClubSubscriber: boolean;
   isProSubscriber: boolean;
   mode: "live" | "test" | "free";
@@ -133,6 +133,7 @@ export async function getUserEntitlements(
       activePlanIds: [],
       accessibleAppIds: [],
       isBundleSubscriber: false,
+      isOwner: false,
       isClubSubscriber: false,
       isProSubscriber: false,
       mode: "free",
@@ -146,6 +147,7 @@ export async function getUserEntitlements(
 
   // Query active stripe subscriptions for the user
   let activePlanIds: string[] = [];
+  let isOwner = false;
   try {
     const subSnapshot = await db
       .collection("stripe_subscriptions")
@@ -176,24 +178,12 @@ export async function getUserEntitlements(
   // Existing Club and Bundle subscribers use a separate server-owned ledger.
   try {
     const membership = await readMembershipAccess(db, userId, undefined, env);
+    isOwner = membership.isOwner;
     activePlanIds = Array.from(
       new Set([...activePlanIds, ...membership.planIds.filter(id => isValidKnownPlanId(id, extraPlans))])
     ).sort();
   } catch {
     // A failed membership lookup must not grant access.
-  }
-
-  // Complimentary founder access is based only on the authoritative Auth record.
-  const founderEmail = (env.CONTENTPAYS_FOUNDER_EMAIL || "").trim().toLowerCase();
-  if (founderEmail) {
-    try {
-      const account = await getAuth().getUser(userId);
-      if (!account.disabled && account.emailVerified && account.email?.trim().toLowerCase() === founderEmail) {
-        activePlanIds = Array.from(new Set([...activePlanIds, "contentpaysbundle"])).sort();
-      }
-    } catch {
-      // Fail closed: an unavailable or unverified identity never grants founder access.
-    }
   }
 
   const accessibleAppIds = resolvePlanAccess(activePlanIds, extraPlans);
@@ -223,6 +213,7 @@ export async function getUserEntitlements(
     activePlanIds,
     accessibleAppIds: Array.from(new Set(accessibleAppIds)).sort(),
     isBundleSubscriber,
+    isOwner,
     isClubSubscriber,
     isProSubscriber,
     mode: resolvedMode,
@@ -468,7 +459,7 @@ export async function getUserCommerceSummary(
   }
 
   // If founder complimentary bundle is active without a Stripe subscription doc, reflect it transparently
-  if (entitlements.activePlanIds.includes("contentpaysbundle") && !Array.from(subMap.values()).some(s => s.planId === "contentpaysbundle")) {
+  if (entitlements.isOwner && !Array.from(subMap.values()).some(s => s.planId === "contentpaysbundle" && s.active)) {
     const meta = findPlanDisplayMeta("contentpaysbundle", extraPlans);
     subMap.set("founder_contentpaysbundle", {
       subscriptionId: "founder_contentpaysbundle",
@@ -484,7 +475,7 @@ export async function getUserCommerceSummary(
       cancelAtPeriodEnd: false,
       includedBenefits: meta.features,
       coveredByBundle: false,
-      canManageBilling: hasVerifiedCustomer,
+      canManageBilling: false,
       source: "founder",
     });
   }
