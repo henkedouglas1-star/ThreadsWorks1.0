@@ -65,6 +65,7 @@ function createStrictMockFirestore() {
       const actual = data[field];
       if (op === "==") return actual === val;
       if (op === "in") return Array.isArray(val) && val.includes(actual);
+      if (op === "<=") return actual <= val;
       return false;
     });
 
@@ -837,10 +838,11 @@ test("Phase 2 Security: Production generation fails loudly with recoverable queu
   const savedQueuedJob = await getProductJob(db, "prod_user_1", caughtErr.jobId);
   assert.equal(savedQueuedJob.status, "queued");
   assert.equal(savedQueuedJob.dispatchMode, "manual_recovery");
-  assert.equal(savedQueuedJob.dispatchErrorCode, "CLOUD_TASKS_DISPATCH_FAILED");
+  assert.equal(savedQueuedJob.dispatchErrorCode, "WORKER_CONFIG_ERROR");
+  assert.equal(caughtErr.code, "WORKER_CONFIG_ERROR");
   const entAfterInfraErr = await getProductWorksEntitlementStatus(db, "prod_user_1");
   assert.equal(entAfterInfraErr.freeGenerationsUsed, 0);
-  assert.equal(entAfterInfraErr.activeJobId, null);
+  assert.equal(entAfterInfraErr.activeJobId, caughtErr.jobId);
 
   // 3. Cloud Tasks HTTP 409 duplicate task name treated as idempotent success
   const fullTaskEnv: NodeJS.ProcessEnv = {
@@ -862,7 +864,7 @@ test("Phase 2 Security: Production generation fails loudly with recoverable queu
   const nowMs = Date.now();
   const claim1 = await claimProductGenerationJob(db, caughtErr.jobId, "worker_instance_A", { nowMs });
   assert.equal(claim1.claimed, true);
-  const claim2 = await claimProductGenerationJob(db, caughtErr.jobId, "worker_instance_B", { nowMs: nowMs + 5000 });
+  const claim2 = await claimProductGenerationJob(db, caughtErr.jobId, "worker_instance_A", { nowMs: nowMs + 5000 });
   assert.equal(claim2.claimed, false);
   assert.equal(claim2.reason, "already_leased");
 

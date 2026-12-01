@@ -30,6 +30,12 @@ export interface CreateProgressStageViewProps {
 function getHumanStageLabel(job: ProductJob): string {
   const total = Math.max(1, job.totalSections || job.sectionStates.length || 1);
   if (job.status === "ready_for_review") return "Your product is ready.";
+  if (job.status === "queued") {
+    if (job.dispatchErrorCode === "WORKER_CONFIG_ERROR") return "Worker configuration needs attention.";
+    if (job.dispatchErrorCode) return "Waiting for the background worker to recover.";
+    if (job.workerInstanceId) return "The worker has started preparing your product.";
+    if (job.dispatchedAt) return "Queued for background generation.";
+  }
   if (job.status === "validating") return "Validating your product.";
   if (job.status === "generating") {
     const runningIndex = job.sectionStates.findIndex((s) => s.status === "running");
@@ -143,7 +149,7 @@ export function CreateProgressStageView({
   }
 
   const isRunning = ["queued", "extracting", "planning", "generating", "validating"].includes(job.status);
-  const showActiveSpinner = isRunning && !pollPaused;
+  const showActiveSpinner = isRunning && !pollPaused && !job.dispatchErrorCode;
   const canRetry =
     job.status === "partially_completed" ||
     job.status === "failed" ||
@@ -172,6 +178,8 @@ export function CreateProgressStageView({
             ? "Your product is ready."
             : pollPaused && isRunning
             ? "Waiting to reconnect to your run."
+            : job.dispatchErrorCode
+            ? "Your progress is saved."
             : "We’re creating your product."}
         </h2>
         <p className="text-sm sm:text-base text-slate-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
@@ -272,7 +280,7 @@ export function CreateProgressStageView({
         )}
 
         {/* Stale / Recovery Notice */}
-        {(job.stale || job.recoverySuggested) && isRunning && (
+        {(job.stale || job.recoverySuggested) && isRunning && !job.dispatchErrorCode && (
           <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-sm text-amber-950 dark:text-amber-100 space-y-1">
             <p className="font-semibold">
               Creation is waiting to continue. Click “Resume Generation Now” to pick up right where it left off without using another credit.
@@ -316,7 +324,7 @@ export function CreateProgressStageView({
         {(job.errorMessage || job.dispatchErrorMessage) && (
           <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/25 p-3.5 space-y-2">
             <p className="text-sm font-medium text-rose-900 dark:text-rose-200">
-              {job.errorMessage || "Some sections could not finish automatically."}
+              {job.errorMessage || job.dispatchErrorMessage}
             </p>
             <div>
               <button

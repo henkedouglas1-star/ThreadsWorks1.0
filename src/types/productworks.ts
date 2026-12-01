@@ -208,6 +208,8 @@ export type ProductWorksErrorCode =
   | "ENTITLEMENT_DENIED"
   | "RATE_LIMITED"
   | "CLOUD_TASKS_DISPATCH_FAILED"
+  | "WORKER_DELIVERY_EXPIRED"
+  | "WORKER_CONFIG_ERROR"
   | "WORKER_AUTH_FAILED"
   | "WORKER_CLAIM_CONFLICT"
   | "WORKER_LEASE_EXPIRED"
@@ -391,6 +393,7 @@ export interface ProductJob {
   sectionStates: ProductJobSectionState[];
   attempts: number;
   maxAttempts: number;
+  dispatchGeneration?: number;
   workerInstanceId?: string | null;
   leaseToken?: string | null;
   lastHeartbeatAt?: string | null;

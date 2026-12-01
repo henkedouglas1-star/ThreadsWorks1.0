@@ -35,6 +35,7 @@ import {
   PRODUCTWORKS_COLLECTIONS,
   ProductWorksAccessError,
   ProductWorksEntitlementError,
+  ProductWorksInfrastructureError,
   ProductWorksRateLimitError,
   resetProductWorksRateLimitsForTesting,
   restoreProductVersion,
@@ -157,6 +158,7 @@ function createMockFirestore() {
             filters.every((f) => {
               if (f.op === "==") return doc[f.field] === f.value;
               if (f.op === "in" && Array.isArray(f.value)) return f.value.includes(doc[f.field]);
+              if (f.op === "<=") return doc[f.field] <= f.value;
               return true;
             })
           );
@@ -745,10 +747,10 @@ test("Cancellation, stale-job detection, cross-user ownership isolation, and dra
   };
   assert.equal(isJobStale(staleJob), true);
 
-  // Cancellation updates job state cleanly
+  // Cancelling a finished job preserves its reviewable state
   const cancelled = await cancelProductGenerationJob(db, "owner_1", created.job.id);
-  assert.equal(cancelled.status, "cancelled");
-  assert.equal(cancelled.cancelRequested, true);
+  assert.equal(cancelled.status, "ready_for_review");
+  assert.equal(cancelled.cancelRequested, false);
 
   // ThreadsWorks handoff creates a native editable DRAFT only (never auto-published)
   const twHandoff = await handoffProductToEcosystem(db, "owner_1", created.product.id, "threadsworks");
@@ -959,6 +961,7 @@ test("Durable worker sweep recovers crashed mid-job Cloud Run runs without dupli
   crashedJob.leaseExpiresAt = Date.now() - 120_000; // Expired 2 min ago
   crashedJob.completedSections = 2;
   crashedJob.failedSections = 0;
+  crashedJob.entitlementCharged = false;
   crashedJob.sectionStates = crashedJob.sectionStates.map((st, idx) =>
     idx < 2 ? { ...st, status: "completed" } : { ...st, status: "pending", attempts: 0 }
   );
@@ -1523,6 +1526,100 @@ test("Cloud Tasks dispatch failure never swallows errors silently — records di
   assert.equal(finalJob.status, "ready_for_review");
   assert.equal(finalJob.progressPercent, 100);
   assert.equal(finalJob.completedSections, 4);
+});
+
+test("Concurrent retries share a delivery generation and the sweep completes after a temporary dispatch failure", async () => {
+  const db = createMockFirestore();
+  const aiProvider = createStubAiProvider();
+  const ownerId = "dispatch_retry_owner";
+  const pending = await startProductGenerationJob(db, {
+    ownerId,
+    input: { idea: "A practical implementation guide for hands-on customer discovery.", format: "guide" },
+    aiProvider,
+    taskDispatcher: async () => true
+  });
+  const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(pending.job.id);
+  await jobRef.set({ status: "failed" }, { merge: true });
+  const deliveries: number[] = [];
+  const retry = () => retryProductGenerationJob(db, ownerId, pending.job.id, {
+    env: { NODE_ENV: "production" },
+    taskDispatcher: async (job) => {
+      deliveries.push(job.dispatchGeneration!);
+      throw Object.assign(new Error("Temporary Cloud Tasks outage"), { response: { status: 503 } });
+    }
+  });
+  const results = await Promise.allSettled([retry(), retry()]);
+  assert.equal(deliveries.length, 2);
+  assert.equal(new Set(deliveries).size, 1);
+  for (const result of results) {
+    assert.equal(result.status, "rejected");
+    if (result.status === "rejected") {
+      assert.ok(result.reason instanceof ProductWorksInfrastructureError);
+      assert.equal(result.reason.code, "DURABLE_DISPATCH_UNAVAILABLE");
+    }
+  }
+
+  const obsolete = await claimProductGenerationJob(db, pending.job.id, "old-delivery", {
+    dispatchGeneration: deliveries[0] - 1
+  });
+  assert.equal(obsolete.reason, "superseded_delivery");
+
+  const sweep = await runProductWorksWorkerSweep(db, { aiProvider, workerInstanceId: "replacement-worker" });
+  assert.deepEqual(sweep.jobIds, [pending.job.id]);
+  const finished = (await jobRef.get()).data();
+  assert.equal(finished.status, "ready_for_review");
+  assert.equal(finished.productId, pending.product.id);
+  assert.equal(finished.projectId, pending.project.id);
+  assert.equal(finished.dispatchErrorCode, null);
+  assert.equal((await getProductWorksEntitlementStatus(db, ownerId)).freeGenerationsUsed, 1);
+  assert.equal(db._store.get(PRODUCTWORKS_COLLECTIONS.JOBS).size, 1);
+  assert.equal(db._store.get(PRODUCTWORKS_COLLECTIONS.PRODUCTS).size, 1);
+});
+
+test("An uncharged retry respects current generation allowance", async () => {
+  const db = createMockFirestore();
+  const ownerId = "retry_allowance_owner";
+  const pending = await startProductGenerationJob(db, {
+    ownerId,
+    input: { idea: "A practical guide to documenting creative operations for teams.", format: "guide" },
+    taskDispatcher: async () => true
+  });
+  await cancelProductGenerationJob(db, ownerId, pending.job.id);
+  await db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(ownerId).set({
+    completedCount: 1,
+    generationMonth: new Date().toISOString().slice(0, 7),
+    monthlyCompletedCount: 1
+  }, { merge: true });
+  await assert.rejects(() => retryProductById(db, ownerId, pending.product.id, {
+    taskDispatcher: async () => assert.fail("An ineligible retry must not dispatch")
+  }), ProductWorksEntitlementError);
+  const saved = await getProduct(db, ownerId, pending.product.id);
+  assert.equal(saved.latestJobId, pending.job.id);
+  assert.equal(saved.status, "failed");
+});
+
+test("A lost task creation response cannot overwrite a completed job or release its charge", async () => {
+  const db = createMockFirestore();
+  const aiProvider = createStubAiProvider();
+  const ownerId = "dispatch_race_owner";
+  const result = await startProductGenerationJob(db, {
+    ownerId,
+    input: { idea: "A practical guide to designing sustainable digital products.", format: "guide" },
+    aiProvider,
+    env: { NODE_ENV: "production" },
+    taskDispatcher: async ({ id }) => {
+      const completed = await executeProductGenerationJob(db, id, { aiProvider });
+      assert.equal(completed.status, "ready_for_review");
+      throw new Error("Task creation response was lost.");
+    }
+  });
+  assert.equal(result.job.status, "ready_for_review");
+  assert.equal(result.job.dispatchErrorCode, null);
+  assert.equal(result.job.entitlementCharged, true);
+  assert.equal((await getProductWorksEntitlementStatus(db, ownerId)).freeGenerationsUsed, 1);
+  const again = await retryProductById(db, ownerId, result.product.id, { aiProvider, runInline: true });
+  assert.equal(again.alreadyComplete, true);
+  assert.equal((await getProductWorksEntitlementStatus(db, ownerId)).freeGenerationsUsed, 1);
 });
 
 test("Lease fencing prevents an expired worker from overwriting a newer worker's job state", async () => {

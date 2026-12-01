@@ -732,8 +732,8 @@ export function createGoogleOidcVerifier(options?: {
       const payload = ticket.getPayload();
       if (!payload?.email || payload.email_verified !== true) return false;
       return payload.email.toLowerCase() === authorizedSa.toLowerCase();
-    } catch (err: any) {
-      console.warn("[PRODUCTWORKS_WORKER_AUTH] OIDC verification rejected:", err?.message || "invalid_token");
+    } catch {
+      console.warn(JSON.stringify({ event: "productworks_worker_oidc_rejected" }));
       return false;
     }
   };
@@ -817,13 +817,19 @@ export function createProductWorksWorkerRouter(
       if (!jobId) {
         throw new ProductWorksValidationError("jobId is required.");
       }
-      const claim = await claimProductGenerationJob(db, jobId);
+      const generation = req.body?.generation;
+      if (generation !== undefined && (!Number.isSafeInteger(generation) || generation < 1)) {
+        throw new ProductWorksValidationError("Invalid task generation.");
+      }
+      const claim = await claimProductGenerationJob(db, jobId, undefined, { dispatchGeneration: generation });
       if (!claim.claimed) {
-        return res.status(200).json({
-          success: true,
+        // Keep delivery retryable while another invocation holds the lease.
+        // It may have been interrupted before Cloud Tasks got its response.
+        const leased = claim.reason === "already_leased";
+        return res.status(leased ? 503 : 200).json({
+          success: !leased,
           claimed: false,
-          reason: claim.reason || "not_claimable",
-          job: claim.job || null
+          reason: claim.reason || "not_claimable"
         });
       }
 
@@ -834,7 +840,10 @@ export function createProductWorksWorkerRouter(
         alreadyClaimed: true,
         leaseToken: claim.job?.leaseToken || undefined
       });
-      return res.status(200).json({ success: true, claimed: true, job: finalJob });
+      const terminal = ["ready_for_review", "partially_completed", "failed", "cancelled"].includes(finalJob.status);
+      return res.status(terminal ? 200 : 503).json({
+        success: terminal, claimed: true, jobId, status: finalJob.status
+      });
     } catch (err) {
       return handleRouteError(res, err, "Could not run ProductWorks worker job.");
     }

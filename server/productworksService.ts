@@ -155,9 +155,6 @@ const ACTIVE_JOB_STAGES: ProductJob["status"][] = [
   "validating"
 ];
 
-// In-process guard preventing duplicate concurrent execution of the same job on this instance
-const activeWorkerJobs = new Set<string>();
-
 export function resolveProductWorksModel(env = process.env): string {
   const configured = (env.PRODUCTWORKS_MODEL || env.GEMINI_MODEL || "").trim();
   return configured || "gemini-4-hydrogen";
@@ -326,7 +323,7 @@ export function resolveProductWorksDispatchConfig(
 }
 
 export function isDurableDispatchRequired(env: NodeJS.ProcessEnv = process.env): boolean {
-  if ((env.PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH || "").trim().toLowerCase() === "true") {
+  if (env.K_SERVICE || (env.PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH || "").trim().toLowerCase() === "true") {
     return true;
   }
   if ((env.PRODUCTWORKS_ALLOW_INLINE_FALLBACK || "").trim().toLowerCase() === "true") {
@@ -336,7 +333,7 @@ export function isDurableDispatchRequired(env: NodeJS.ProcessEnv = process.env):
 }
 
 // Cloud Tasks REST API uses runtime Application Default Credentials, never a JSON key.
-export async function dispatchProductWorksTask(job: Pick<ProductJob, "id" | "attempts">, env = process.env, send?: (url: string, body: object) => Promise<unknown>): Promise<boolean> {
+export async function dispatchProductWorksTask(job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">, env = process.env, send?: (url: string, body: object) => Promise<unknown>): Promise<boolean> {
   const project = env.PRODUCTWORKS_TASKS_PROJECT?.trim();
   const region = env.PRODUCTWORKS_TASKS_REGION?.trim();
   const queue = env.PRODUCTWORKS_TASKS_QUEUE?.trim();
@@ -348,23 +345,37 @@ export async function dispatchProductWorksTask(job: Pick<ProductJob, "id" | "att
   if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) throw new Error("Invalid ProductWorks worker base URL");
   const parent = `projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(region)}/queues/${encodeURIComponent(queue)}`;
   const url = `https://cloudtasks.googleapis.com/v2/${parent}/tasks`;
+  const generation = job.dispatchGeneration ?? (job.attempts || 1);
   const body = { task: {
-    name: `${parent}/tasks/${job.id}-${job.attempts || 1}`,
+    name: `${parent}/tasks/${job.id}-${generation}`,
     dispatchDeadline: "1800s",
     httpRequest: { httpMethod: "POST", url: `${origin.origin}/api/productworks/worker/run/${encodeURIComponent(job.id)}`,
-      headers: { "Content-Type": "application/json" }, body: Buffer.from("{}").toString("base64"),
+      headers: { "Content-Type": "application/json" }, body: Buffer.from(JSON.stringify({ generation })).toString("base64"),
       oidcToken: { serviceAccountEmail: email, audience } }
   }};
+  const client = send ? null : await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] }).getClient();
   try {
     if (send) await send(url, body);
-    else {
-      const client = await new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] }).getClient();
-      await client.request({ url, method: "POST", data: body, timeout: 10000 });
-    }
+    else await client!.request({ url, method: "POST", data: body, timeout: 10000 });
     return true;
   } catch (err: any) {
-    if (err?.response?.status === 409) return true;
-    throw err;
+    if (err?.response?.status !== 409) throw err;
+    if (!client) return true;
+
+    // Cloud Tasks reserves a deleted task name for deduplication too.
+    try {
+      await client.request({
+        url: `https://cloudtasks.googleapis.com/v2/${body.task.name}`,
+        method: "GET",
+        timeout: 10000
+      });
+      return true;
+    } catch (lookupError: any) {
+      if (lookupError?.response?.status !== 404) throw lookupError;
+      throw Object.assign(new Error("Cloud Tasks delivery name is reserved by a deleted task."), {
+        code: "PRODUCTWORKS_TASK_NAME_RETIRED"
+      });
+    }
   }
 }
 
@@ -374,142 +385,96 @@ async function dispatchJobExecution(
   options: {
     aiProvider?: ProductWorksAiProvider;
     retryFailedOnly?: boolean;
-    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts">) => Promise<boolean>;
+    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
     env?: NodeJS.ProcessEnv;
   } = {}
-): Promise<{ mode: "cloud_tasks" | "inline_fallback"; job: ProductJob }> {
+): Promise<{ job: ProductJob }> {
   const env = options.env ?? process.env;
   const durableRequired = isDurableDispatchRequired(env);
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(job.id);
-  const nowIso = new Date().toISOString();
   const dispatcher = options.taskDispatcher || ((j) => dispatchProductWorksTask(j, env));
-
-  try {
-    const dispatched = await dispatcher(job);
-    if (dispatched) {
-      const nextJob: ProductJob = {
-        ...job,
-        dispatchMode: "cloud_tasks",
-        dispatchedAt: nowIso,
-        dispatchErrorCode: null,
-        dispatchErrorMessage: null,
-        updatedAt: nowIso
-      };
-      await jobRef.set(sanitizeForFirestoreWrite(nextJob), { merge: true }).catch(() => {});
-      return { mode: "cloud_tasks", job: nextJob };
+  const config = resolveProductWorksDispatchConfig(env);
+  let failure: unknown;
+  let dispatched = false;
+  if (!durableRequired || options.taskDispatcher || config.configured) {
+    try {
+      dispatched = await dispatcher(job);
+    } catch (err) {
+      failure = err;
     }
-  } catch (err: any) {
-    const classified = classifyProductWorksError(err);
-    const dispatchMsg = sanitizeDiagnosticMessage(
-      err?.message || "Durable Cloud Tasks dispatch failed."
-    );
-    console.error(
-      `[PRODUCTWORKS_DISPATCH] Cloud Tasks dispatch failed for job ${job.id} (${classified.code}): ${dispatchMsg}`
-    );
+  }
 
-    if (durableRequired) {
-      const queuedRecoveryJob: ProductJob = {
-        ...job,
-        status: "queued",
-        dispatchMode: "manual_recovery",
-        dispatchedAt: null,
-        dispatchErrorCode: "CLOUD_TASKS_DISPATCH_FAILED",
-        dispatchErrorMessage:
-          "Durable background worker dispatch failed. Your draft is preserved in a recoverable queued state; please retry once worker infrastructure is available.",
-        warnings: [
-          ...(job.warnings || []).slice(-5),
-          `Durable Cloud Tasks dispatch failed (${classified.code}); preserved queued job for worker recovery.`
-        ],
-        updatedAt: nowIso
-      };
-      await jobRef.set(sanitizeForFirestoreWrite(queuedRecoveryJob), { merge: true }).catch(() => {});
-      await finalizeGenerationEntitlement(db, job.ownerId, job.id, false).catch(() => {});
-      throw new ProductWorksInfrastructureError(
-        "Background product generation worker is temporarily unavailable. Your project draft was saved and no generation allowance was charged—please retry shortly.",
-        { jobId: job.id, projectId: job.projectId, productId: job.productId }
-      );
+  const configFailure = !dispatched && (
+    (!options.taskDispatcher && !config.configured) ||
+    [400, 401, 403, 404].includes((failure as any)?.response?.status)
+  );
+  const nowIso = new Date().toISOString();
+  const mode = dispatched ? "cloud_tasks" : durableRequired ? "manual_recovery" : "inline_fallback";
+  const unavailable = configFailure
+    ? "Background generation needs a worker configuration fix. Your existing product and saved sections are preserved."
+    : "The background worker could not be reached. Your progress is saved. Check progress or retry shortly.";
+  const retired = (failure as any)?.code === "PRODUCTWORKS_TASK_NAME_RETIRED";
+  const dispatchErrorCode: ProductWorksErrorCode | null = dispatched || (!durableRequired && !failure)
+    ? null
+    : durableRequired && configFailure ? "WORKER_CONFIG_ERROR" : retired ? "WORKER_DELIVERY_EXPIRED" : "CLOUD_TASKS_DISPATCH_FAILED";
+  if (dispatchErrorCode) {
+    console.warn(JSON.stringify({
+      event: "productworks_dispatch_failed",
+      jobId: job.id,
+      attempt: job.attempts,
+      code: dispatchErrorCode,
+      httpStatus: (failure as any)?.response?.status ?? null,
+      missingConfig: config.missingVars,
+      baseUrlValid: config.baseUrlValid
+    }));
+  }
+
+  // Only update delivery metadata for this attempt. A task may start, finish, or
+  // be cancelled before its create response reaches this request.
+  const nextJob = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef);
+    if (!snap.exists) throw new ProductWorksNotFoundError("Generation job not found.");
+    const current = snap.data() as ProductJob;
+    if (current.status !== "queued" || current.workerInstanceId ||
+        current.attempts !== job.attempts || current.cancelRequested ||
+        (!dispatched && current.dispatchMode === "cloud_tasks")) {
+      return current;
     }
-
-    const fallbackJob: ProductJob = {
-      ...job,
-      dispatchMode: "inline_fallback",
-      dispatchedAt: nowIso,
-      dispatchErrorCode: "CLOUD_TASKS_DISPATCH_FAILED",
-      dispatchErrorMessage: dispatchMsg,
-      warnings: [
-        ...(job.warnings || []).slice(-5),
-        `Cloud Tasks dispatch failed (${dispatchMsg}); executing via direct local worker fallback.`
-      ],
+    const patch = {
+      dispatchMode: mode,
+      dispatchedAt: dispatched || !durableRequired ? nowIso : null,
+      dispatchErrorCode,
+      dispatchErrorMessage: dispatchErrorCode
+        ? durableRequired ? unavailable : "Cloud Tasks dispatch failed. Using the local worker."
+        : null,
       updatedAt: nowIso
-    };
-    await jobRef.set(sanitizeForFirestoreWrite(fallbackJob), { merge: true }).catch(() => {});
+    } satisfies Partial<ProductJob>;
+    tx.set(jobRef, patch, { merge: true });
+    return { ...current, ...patch };
+  });
 
-    // Local development / preview fallback only
+  if (durableRequired && !dispatched && nextJob.status === "queued" &&
+      !nextJob.workerInstanceId && nextJob.dispatchMode !== "cloud_tasks") {
+    // Do not clear the allowance reservation: an authenticated sweep or a task
+    // whose create response was lost can still claim this same job.
+    throw new ProductWorksInfrastructureError(unavailable, {
+      jobId: job.id, projectId: job.projectId, productId: job.productId,
+      code: configFailure ? "WORKER_CONFIG_ERROR" : "DURABLE_DISPATCH_UNAVAILABLE"
+    });
+  }
+
+  if (!dispatched && !durableRequired && nextJob.status === "queued" && !nextJob.workerInstanceId) {
     setImmediate(() => {
       executeProductGenerationJob(db, job.id, {
         aiProvider: options.aiProvider || defaultAiProvider,
         retryFailedOnly: options.retryFailedOnly
-      }).catch((runErr) => {
-        console.error(`[PRODUCTWORKS] Fallback worker failed for ${job.id}:`, runErr?.message || runErr);
+      }).catch((err) => {
+        console.error("[PRODUCTWORKS] Local worker failed", { jobId: job.id, code: classifyProductWorksError(err).code });
       });
     });
-
-    return { mode: "inline_fallback", job: fallbackJob };
   }
 
-  // Cloud Tasks returned false (not configured)
-  if (durableRequired) {
-    const configStatus = resolveProductWorksDispatchConfig(env);
-    const missingLabel =
-      configStatus.missingVars.length > 0
-        ? `Missing durable worker configuration: ${configStatus.missingVars.join(", ")}.`
-        : !configStatus.baseUrlValid
-        ? "PRODUCTWORKS_WORKER_BASE_URL must be a valid HTTPS origin."
-        : "Durable background worker queue is not configured.";
-    console.error(`[PRODUCTWORKS_DISPATCH] Production durable dispatch unavailable for job ${job.id}: ${missingLabel}`);
-    const queuedRecoveryJob: ProductJob = {
-      ...job,
-      status: "queued",
-      dispatchMode: "manual_recovery",
-      dispatchedAt: null,
-      dispatchErrorCode: "CLOUD_TASKS_DISPATCH_FAILED",
-      dispatchErrorMessage:
-        "Durable background worker queue is not configured on this server. Your draft was saved in a recoverable state.",
-      warnings: [
-        ...(job.warnings || []).slice(-5),
-        "Durable worker queue unavailable; inline background fallback is disabled in production."
-      ],
-      updatedAt: nowIso
-    };
-    await jobRef.set(sanitizeForFirestoreWrite(queuedRecoveryJob), { merge: true }).catch(() => {});
-    await finalizeGenerationEntitlement(db, job.ownerId, job.id, false).catch(() => {});
-    throw new ProductWorksInfrastructureError(
-      "ProductWorks durable background worker is not configured on this server. Your project draft was saved and no generation allowance was charged.",
-      { jobId: job.id, projectId: job.projectId, productId: job.productId }
-    );
-  }
-
-  // Cloud Tasks not configured (local dev / preview): record mode and kick local worker immediately.
-  const localJob: ProductJob = {
-    ...job,
-    dispatchMode: "inline_fallback",
-    dispatchedAt: nowIso,
-    dispatchErrorCode: null,
-    dispatchErrorMessage: null,
-    updatedAt: nowIso
-  };
-  await jobRef.set(sanitizeForFirestoreWrite(localJob), { merge: true }).catch(() => {});
-
-  setImmediate(() => {
-    executeProductGenerationJob(db, job.id, {
-      aiProvider: options.aiProvider || defaultAiProvider,
-      retryFailedOnly: options.retryFailedOnly
-    }).catch((runErr) => {
-      console.error(`[PRODUCTWORKS] Background job ${job.id} unhandled failure:`, runErr?.message || runErr);
-    });
-  });
-
-  return { mode: "inline_fallback", job: localJob };
+  return { job: nextJob };
 }
 
 const PRODUCTWORKS_MODEL = resolveProductWorksModel();
@@ -582,10 +547,11 @@ export class ProductWorksInfrastructureError extends Error {
   productId?: string;
   constructor(
     message: string,
-    context?: { jobId?: string; projectId?: string; productId?: string }
+    context?: { jobId?: string; projectId?: string; productId?: string; code?: string }
   ) {
     super(message);
     this.name = "ProductWorksInfrastructureError";
+    this.code = context?.code ?? this.code;
     this.jobId = context?.jobId;
     this.projectId = context?.projectId;
     this.productId = context?.productId;
@@ -1036,12 +1002,13 @@ async function finalizeGenerationEntitlement(
   consumeCredit: boolean
 ): Promise<void> {
   const usageRef = db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(userId);
+  const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
   const nowIso = new Date().toISOString();
 
-  const applyUpdate = async (data: Record<string, any>) => {
+  const applyUpdate = (data: Record<string, any>, charged = false) => {
     const completedCount = typeof data.completedCount === "number" ? data.completedCount : 0;
     const chargedJobIds: string[] = Array.isArray(data.chargedJobIds) ? data.chargedJobIds : [];
-    const alreadyCharged = chargedJobIds.includes(jobId);
+    const alreadyCharged = charged || chargedJobIds.includes(jobId);
     const shouldIncrement = consumeCredit && !alreadyCharged;
 
     return {
@@ -1059,9 +1026,10 @@ async function finalizeGenerationEntitlement(
 
   if (typeof db.runTransaction === "function") {
     await db.runTransaction(async (tx) => {
-      const snap = await tx.get(usageRef);
+      const [snap, jobSnap] = await Promise.all([tx.get(usageRef), tx.get(jobRef)]);
       const data = snap.exists ? snap.data() || {} : {};
-      const next = await applyUpdate(data);
+      const next = applyUpdate(data, jobSnap.data()?.entitlementCharged === true);
+      if (consumeCredit && jobSnap.exists) tx.set(jobRef, { entitlementCharged: true }, { merge: true });
       tx.set(usageRef, sanitizeForFirestoreWrite(next), { merge: true });
     });
     return;
@@ -3089,7 +3057,7 @@ export async function claimProductGenerationJob(
   db: Firestore,
   jobId: string,
   workerInstanceId = PRODUCTWORKS_WORKER_INSTANCE_ID,
-  options?: { forceTakeover?: boolean; nowMs?: number }
+  options?: { nowMs?: number; dispatchGeneration?: number }
 ): Promise<{ claimed: boolean; job?: ProductJob; reason?: string }> {
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
   const nowMs = options?.nowMs ?? Date.now();
@@ -3105,22 +3073,29 @@ export async function claimProductGenerationJob(
       return { claimed: false, reason: `terminal_${data.status}` };
     }
 
+    if (options?.dispatchGeneration !== undefined &&
+        options.dispatchGeneration !== (data.dispatchGeneration ?? (data.attempts || 1))) {
+      return { claimed: false, reason: "superseded_delivery" };
+    }
+
     const isUnclaimedQueued = data.status === "queued" && !data.workerInstanceId;
     const isLeaseExpired = !data.leaseExpiresAt || data.leaseExpiresAt <= nowMs;
-    const isSameWorker = data.workerInstanceId === workerInstanceId;
 
-    if (!isUnclaimedQueued && !isLeaseExpired && !isSameWorker && !options?.forceTakeover) {
+    if (!isUnclaimedQueued && !isLeaseExpired) {
       return { claimed: false, reason: "already_leased" };
     }
 
-    const recoveredFromCrash = Boolean(data.workerInstanceId && data.workerInstanceId !== workerInstanceId && isLeaseExpired);
+    const recoveredFromCrash = Boolean(data.workerInstanceId && isLeaseExpired);
     const leaseToken = `lease_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const next: ProductJob = {
       ...data,
+      dispatchErrorCode: null,
+      dispatchErrorMessage: null,
       workerInstanceId,
       leaseToken,
       lastHeartbeatAt: nowIso,
       leaseExpiresAt: nowMs + PRODUCTWORKS_LEASE_MS,
+      dispatchGeneration: data.dispatchGeneration ?? (data.attempts || 1),
       attempts: recoveredFromCrash ? (data.attempts || 1) + 1 : data.attempts || 1,
       warnings: recoveredFromCrash
         ? [...(data.warnings || []).slice(-5), `Recovered from interrupted worker at ${nowIso}`]
@@ -3176,33 +3151,15 @@ export async function runProductWorksWorkerSweep(
   const nowMs = options?.nowMs ?? Date.now();
   const workerId = options?.workerInstanceId || PRODUCTWORKS_WORKER_INSTANCE_ID;
 
-  let candidateDocs: ProductJob[] = [];
-  try {
-    const snap = await db
-      .collection(PRODUCTWORKS_COLLECTIONS.JOBS)
-      .where("status", "in", ACTIVE_JOB_STAGES)
-      .limit(40)
-      .get();
-    candidateDocs = snap.docs.map((d) => d.data() as ProductJob);
-  } catch {
-    // Fallback if a Firestore client/mock doesn't support `in` operator
-    const results = await Promise.all(
-      ACTIVE_JOB_STAGES.map((stage) =>
-        db
-          .collection(PRODUCTWORKS_COLLECTIONS.JOBS)
-          .where("status", "==", stage)
-          .limit(10)
-          .get()
-          .then((s) => s.docs.map((d) => d.data() as ProductJob))
-          .catch(() => [] as ProductJob[])
-      )
-    );
-    candidateDocs = results.flat();
-  }
+  const snap = await db.collection(PRODUCTWORKS_COLLECTIONS.JOBS)
+    .where("status", "in", ACTIVE_JOB_STAGES)
+    .where("leaseExpiresAt", "<=", nowMs)
+    .limit(40)
+    .get();
+  const candidateDocs = snap.docs.map((doc) => doc.data() as ProductJob);
 
   const eligible = candidateDocs.filter((job) => {
     if (!job || !job.id || job.cancelRequested) return false;
-    if (activeWorkerJobs.has(job.id)) return false;
     const unclaimedQueued = job.status === "queued" && !job.workerInstanceId;
     const expiredLease = !job.leaseExpiresAt || job.leaseExpiresAt <= nowMs;
     return unclaimedQueued || expiredLease;
@@ -3212,7 +3169,7 @@ export async function runProductWorksWorkerSweep(
 
   for (const candidate of eligible.slice(0, maxJobs)) {
     // Await recovery inside the sweep request rather than relying on CPU after response.
-    const claim = await claimProductGenerationJob(db, candidate.id, workerId, { nowMs });
+    const claim = await claimProductGenerationJob(db, candidate.id, workerId, { nowMs: options?.nowMs ?? Date.now() });
     if (!claim.claimed) continue;
     claimedIds.push(candidate.id);
 
@@ -3280,7 +3237,7 @@ export async function startProductGenerationJob(
     projectId?: string;
     aiProvider?: ProductWorksAiProvider;
     runInline?: boolean; // Useful for deterministic tests
-    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts">) => Promise<boolean>;
+    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
     env?: NodeJS.ProcessEnv;
   }
 ): Promise<{
@@ -3314,8 +3271,13 @@ export async function startProductGenerationJob(
         db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(existingJob.productId).get()
       ]);
       if (projSnap.exists && prodSnap.exists) {
+        const job = existingJob.status === "queued" && !existingJob.workerInstanceId && !params.runInline
+          ? await retryProductGenerationJob(db, params.ownerId, existingJob.id, {
+              aiProvider: params.aiProvider, taskDispatcher: params.taskDispatcher, env: params.env
+            })
+          : existingJob;
         return {
-          job: existingJob,
+          job,
           project: projSnap.data() as ProductProject,
           product: prodSnap.data() as ProductDocument,
           reusedIdempotent: true
@@ -3550,11 +3512,11 @@ export async function startProductGenerationJob(
   };
 
   // Persist project, product, and durable job BEFORE returning HTTP 202
-  await Promise.all([
-    db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc(projectId).set(sanitizeForFirestoreWrite(project)),
-    db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(productId).set(sanitizeForFirestoreWrite(product)),
-    db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId).set(sanitizeForFirestoreWrite(job))
-  ]);
+  await db.runTransaction(async (tx) => {
+    tx.set(db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc(projectId), sanitizeForFirestoreWrite(project));
+    tx.set(db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(productId), sanitizeForFirestoreWrite(product));
+    tx.set(db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId), sanitizeForFirestoreWrite(job));
+  });
 
   await recordProductWorksEvent(db, params.ownerId, "product_generation_started", {
     projectId,
@@ -3603,12 +3565,6 @@ export async function executeProductGenerationJob(
   const workerId = options?.workerInstanceId || PRODUCTWORKS_WORKER_INSTANCE_ID;
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
 
-  if (activeWorkerJobs.has(jobId)) {
-    const current = await jobRef.get();
-    if (!current.exists) throw new ProductWorksNotFoundError("Generation job not found.");
-    return current.data() as ProductJob;
-  }
-
   let job: ProductJob;
   if (!options?.alreadyClaimed) {
     const claim = await claimProductGenerationJob(db, jobId, workerId);
@@ -3631,47 +3587,30 @@ export async function executeProductGenerationJob(
   }
 
   const activeLeaseToken = options?.leaseToken || job.leaseToken || null;
-  activeWorkerJobs.add(jobId);
 
   const projectRef = db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc(job.projectId);
   const productRef = db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(job.productId);
 
   // Periodic lease heartbeat keeps healthy long-running AI calls from expiring their lease
-  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  const checkLeaseAndCancellation = async (): Promise<{ ok: boolean; cancelled: boolean; leaseLost: boolean; latest?: ProductJob }> => {
-    const snap = await jobRef.get();
-    if (!snap.exists) return { ok: false, cancelled: true, leaseLost: false };
-    const latest = snap.data() as ProductJob;
-    if (latest.cancelRequested === true || latest.status === "cancelled") {
-      return { ok: false, cancelled: true, leaseLost: false, latest };
-    }
-    if (latest.workerInstanceId && latest.workerInstanceId !== workerId) {
-      return { ok: false, cancelled: false, leaseLost: true, latest };
-    }
-    if (activeLeaseToken && latest.leaseToken && latest.leaseToken !== activeLeaseToken) {
-      return { ok: false, cancelled: false, leaseLost: true, latest };
-    }
-    return { ok: true, cancelled: false, leaseLost: false, latest };
+  const ownsLease = (latest: ProductJob | undefined): latest is ProductJob =>
+    Boolean(latest && !latest.cancelRequested && ACTIVE_JOB_STAGES.includes(latest.status) &&
+      latest.workerInstanceId === workerId && latest.leaseToken === activeLeaseToken);
+
+  const checkLeaseAndCancellation = async () => {
+    const latest = (await jobRef.get()).data() as ProductJob | undefined;
+    return { leaseLost: !ownsLease(latest), latest };
   };
 
-  heartbeatTimer = setInterval(() => {
-    void (async () => {
-      try {
-        const status = await checkLeaseAndCancellation();
-        if (!status.ok) return;
-        const nowMs = Date.now();
-        await jobRef.set(
-          {
-            lastHeartbeatAt: new Date(nowMs).toISOString(),
-            leaseExpiresAt: nowMs + PRODUCTWORKS_LEASE_MS,
-            updatedAt: new Date(nowMs).toISOString()
-          },
-          { merge: true }
-        );
-      } catch {
-        // Non-fatal heartbeat retry on next tick
-      }
-    })();
+  const heartbeatTimer = setInterval(() => {
+    void db.runTransaction(async (tx) => {
+      const latest = (await tx.get(jobRef)).data() as ProductJob | undefined;
+      if (!ownsLease(latest)) return;
+      const nowMs = Date.now();
+      tx.set(jobRef, {
+        lastHeartbeatAt: new Date(nowMs).toISOString(),
+        leaseExpiresAt: nowMs + PRODUCTWORKS_LEASE_MS
+      }, { merge: true });
+    }).catch(() => console.warn(JSON.stringify({ event: "productworks_heartbeat_failed", jobId })));
   }, PRODUCTWORKS_HEARTBEAT_INTERVAL_MS);
   (heartbeatTimer as any).unref?.();
 
@@ -3683,6 +3622,9 @@ export async function executeProductGenerationJob(
 
     const project = projectSnap.data() as ProductProject;
     let product = productSnap.data() as ProductDocument;
+    if (project.ownerId !== job.ownerId || product.ownerId !== job.ownerId || product.projectId !== job.projectId) {
+      throw new ProductWorksAccessError();
+    }
     let costTelemetry: ProductJobCostTelemetry = job.costTelemetry
       ? { ...job.costTelemetry }
       : createEmptyCostTelemetry();
@@ -3691,82 +3633,39 @@ export async function executeProductGenerationJob(
       costTelemetry = mergeCallTelemetry(costTelemetry, call);
     };
 
-    const updateJob = async (patch: Partial<ProductJob>, isTerminal = false): Promise<boolean> => {
-      const ownership = await checkLeaseAndCancellation();
-      if (ownership.leaseLost) {
-        console.warn(`[PRODUCTWORKS_LEASE] Worker ${workerId} lost lease on job ${jobId}; aborting stale write.`);
-        return false;
-      }
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      job = {
-        ...job,
-        ...patch,
-        costTelemetry,
-        workerInstanceId: isTerminal ? null : workerId,
-        leaseToken: isTerminal ? null : activeLeaseToken,
-        lastHeartbeatAt: nowIso,
-        leaseExpiresAt: isTerminal ? 0 : nowMs + PRODUCTWORKS_LEASE_MS,
-        stageUpdatedAt: patch.status || patch.currentStageLabel ? nowIso : job.stageUpdatedAt || nowIso,
-        updatedAt: nowIso
-      };
-      await jobRef.set(sanitizeForFirestoreWrite(job), { merge: true });
+    const updateJob = async (
+      patch: Partial<ProductJob>,
+      isTerminal = false,
+      checkpoint?: { product?: Partial<ProductDocument>; project?: Partial<ProductProject> }
+    ): Promise<boolean> => {
+      const result = await db.runTransaction(async (tx) => {
+        const latest = (await tx.get(jobRef)).data() as ProductJob | undefined;
+        if (!ownsLease(latest)) return null;
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const changes: Partial<ProductJob> = {
+          ...patch,
+          costTelemetry,
+          workerInstanceId: isTerminal ? null : workerId,
+          leaseToken: isTerminal ? null : activeLeaseToken,
+          lastHeartbeatAt: nowIso,
+          leaseExpiresAt: isTerminal ? 0 : nowMs + PRODUCTWORKS_LEASE_MS,
+          stageUpdatedAt: patch.status || patch.currentStageLabel ? nowIso : latest.stageUpdatedAt || nowIso,
+          updatedAt: nowIso
+        };
+        tx.set(jobRef, sanitizeForFirestoreWrite(changes), { merge: true });
+        if (checkpoint?.product) tx.set(productRef, sanitizeForFirestoreWrite(checkpoint.product), { merge: true });
+        if (checkpoint?.project) tx.set(projectRef, sanitizeForFirestoreWrite(checkpoint.project), { merge: true });
+        return { ...latest, ...changes };
+      });
+      if (!result) return false;
+      job = result;
       return true;
     };
 
     const abortIfCancelledOrLeaseLost = async (): Promise<{ stop: boolean; job: ProductJob }> => {
       const check = await checkLeaseAndCancellation();
-      if (check.leaseLost) {
-        console.warn(`[PRODUCTWORKS_LEASE] Worker ${workerId} preempted on job ${jobId}; stopping cleanly.`);
-        return { stop: true, job: check.latest || job };
-      }
-      if (check.cancelled) {
-        const completedCount = product.sections.filter((s) => s.status === "completed").length;
-        await finalizeGenerationEntitlement(db, job.ownerId, jobId, completedCount > 0);
-        const nowIso = new Date().toISOString();
-        await Promise.all([
-          productRef.set(
-            {
-              status: completedCount > 0 ? "partially_completed" : "failed",
-              updatedAt: nowIso
-            },
-            { merge: true }
-          ),
-          projectRef.set(
-            {
-              status: completedCount > 0 ? "ready" : "draft",
-              updatedAt: nowIso
-            },
-            { merge: true }
-          ),
-          jobRef.set(
-            {
-              status: "cancelled",
-              currentStageLabel: "Generation cancelled by user",
-              cancelRequested: true,
-              workerInstanceId: null,
-              leaseToken: null,
-              leaseExpiresAt: 0,
-              completedAt: nowIso,
-              updatedAt: nowIso
-            },
-            { merge: true }
-          )
-        ]);
-        job = {
-          ...job,
-          status: "cancelled",
-          currentStageLabel: "Generation cancelled by user",
-          cancelRequested: true,
-          workerInstanceId: null,
-          leaseToken: null,
-          leaseExpiresAt: 0,
-          completedAt: nowIso,
-          updatedAt: nowIso
-        };
-        return { stop: true, job };
-      }
-      return { stop: false, job };
+      return { stop: check.leaseLost, job: check.latest || job };
     };
 
     try {
@@ -3777,10 +3676,10 @@ export async function executeProductGenerationJob(
       const startIso = new Date().toISOString();
       if (product.status !== "generating" || project.status !== "generating" || product.latestJobId !== jobId) {
         product = { ...product, status: "generating", latestJobId: jobId, updatedAt: startIso };
-        await Promise.all([
-          productRef.set({ status: "generating", latestJobId: jobId, updatedAt: startIso }, { merge: true }),
-          projectRef.set({ status: "generating", latestJobId: jobId, activeProductId: product.id, updatedAt: startIso }, { merge: true })
-        ]);
+        if (!(await updateJob({}, false, {
+          product: { status: "generating", latestJobId: jobId, updatedAt: startIso },
+          project: { status: "generating", latestJobId: jobId, activeProductId: product.id, updatedAt: startIso }
+        }))) return (await jobRef.get()).data() as ProductJob;
       }
 
       // Resolve Shared Intelligence Context (non-overwriting)
@@ -3833,7 +3732,9 @@ export async function executeProductGenerationJob(
           knowledgeUnits: units,
           updatedAt: new Date().toISOString()
         };
-        await Promise.all([productRef.set(sanitizeForFirestoreWrite(product)), updateJob({ progressPercent: 22 })]);
+        if (!(await updateJob({ progressPercent: 22 }, false, { product }))) {
+          return (await jobRef.get()).data() as ProductJob;
+        }
       }
 
       // STAGE 2: Build Product Blueprint (automatically skipped if checkpoint already exists)
@@ -3894,20 +3795,14 @@ export async function executeProductGenerationJob(
           updatedAt: new Date().toISOString()
         };
 
-        await Promise.all([
-          productRef.set(sanitizeForFirestoreWrite(product)),
-          projectRef.set(sanitizeForFirestoreWrite({ title: blueprint.title, updatedAt: new Date().toISOString() }), { merge: true }),
-          updateJob({
-            totalSections: blueprint.sections.length,
-            sectionStates,
-            progressPercent: 34
-          })
-        ]);
-
-        await recordProductWorksEvent(db, job.ownerId, "product_blueprint_created", {
-          productId: product.id,
-          sectionCount: blueprint.sections.length
-        });
+        if (!(await updateJob({
+          totalSections: blueprint.sections.length,
+          sectionStates,
+          progressPercent: 34
+        }, false, {
+          product,
+          project: { title: blueprint.title, updatedAt: product.updatedAt }
+        }))) return (await jobRef.get()).data() as ProductJob;
       }
 
       // STAGE 3: Generate Sections Sequentially With Deduplicated Checkpoints & Bounded Retries
@@ -3999,7 +3894,7 @@ export async function executeProductGenerationJob(
               break;
             }
             if (attempt < MAX_SECTION_ATTEMPTS) {
-              await new Promise((r) => setTimeout(r, 300 * attempt));
+              await new Promise((r) => setTimeout(r, 300 * 2 ** (attempt - 1)));
             }
           }
         }
@@ -4064,11 +3959,10 @@ export async function executeProductGenerationJob(
           failedSections: failedCount,
           sectionStates: [...sectionStates],
           progressPercent: computeMilestoneProgress(product)
-        });
+        }, false, { product });
         if (!checkpointOk) {
           return (await jobRef.get()).data() as ProductJob;
         }
-        await productRef.set(sanitizeForFirestoreWrite(product));
       }
 
       const preValGuard = await abortIfCancelledOrLeaseLost();
@@ -4117,20 +4011,16 @@ export async function executeProductGenerationJob(
       if (preFinalGuard.stop) return preFinalGuard.job;
 
       const consumeEntitlement = completedCount > 0;
+      if (!(await updateJob({}, false, {
+        product,
+        project: {
+          status: completedCount > 0 ? "ready" : "draft",
+          activeProductId: product.id,
+          latestJobId: jobId,
+          updatedAt: new Date().toISOString()
+        }
+      }))) return (await jobRef.get()).data() as ProductJob;
       await finalizeGenerationEntitlement(db, job.ownerId, jobId, consumeEntitlement);
-
-      await Promise.all([
-        productRef.set(sanitizeForFirestoreWrite(product)),
-        projectRef.set(
-          sanitizeForFirestoreWrite({
-            status: completedCount > 0 ? "ready" : "draft",
-            activeProductId: product.id,
-            latestJobId: jobId,
-            updatedAt: new Date().toISOString()
-          }),
-          { merge: true }
-        )
-      ]);
 
       if (completedCount > 0) {
         await createProductVersionSnapshot(
@@ -4165,7 +4055,7 @@ export async function executeProductGenerationJob(
           completedSections: completedCount,
           failedSections: failedCount,
           sectionStates: [...sectionStates],
-          entitlementCharged: consumeEntitlement,
+          entitlementCharged: job.entitlementCharged || consumeEntitlement,
           sharedBrainSyncStatus: brainSyncStatus,
           sharedBrainSyncError: brainSyncError,
           errorCode:
@@ -4216,40 +4106,21 @@ export async function executeProductGenerationJob(
       await finalizeGenerationEntitlement(db, job.ownerId, jobId, completedCount > 0);
       const nowIso = new Date().toISOString();
 
-      await Promise.all([
-        productRef.set(
-          {
-            status: completedCount > 0 ? "partially_completed" : "failed",
-            latestJobId: jobId,
-            updatedAt: nowIso
-          },
-          { merge: true }
-        ),
-        projectRef.set(
-          {
-            status: completedCount > 0 ? "ready" : "draft",
-            latestJobId: jobId,
-            updatedAt: nowIso
-          },
-          { merge: true }
-        ),
-        updateJob(
-          {
-            status: completedCount > 0 ? "partially_completed" : "failed",
-            currentStageLabel:
-              completedCount > 0
-                ? `Interrupted after ${completedCount} section(s). Retry to finish remaining sections.`
-                : "Generation failed",
-            progressPercent: computeMilestoneProgress(product),
-            completedSections: completedCount,
-            failedSections: failedCount,
-            errorCode: classified.code,
-            errorMessage: classified.safeMessage,
-            completedAt: nowIso
-          },
-          true
-        )
-      ]);
+      if (!(await updateJob({
+        status: completedCount > 0 ? "partially_completed" : "failed",
+        currentStageLabel: completedCount > 0
+          ? `Interrupted after ${completedCount} section(s). Retry to finish remaining sections.`
+          : "Generation failed",
+        progressPercent: computeMilestoneProgress(product),
+        completedSections: completedCount,
+        failedSections: failedCount,
+        errorCode: classified.code,
+        errorMessage: classified.safeMessage,
+        completedAt: nowIso
+      }, true, {
+        product: { status: completedCount > 0 ? "partially_completed" : "failed", latestJobId: jobId, updatedAt: nowIso },
+        project: { status: completedCount > 0 ? "ready" : "draft", latestJobId: jobId, updatedAt: nowIso }
+      }))) return (await jobRef.get()).data() as ProductJob;
 
       await recordProductWorksEvent(db, job.ownerId, "product_generation_failed", {
         productId: product.id,
@@ -4263,7 +4134,6 @@ export async function executeProductGenerationJob(
     }
   } finally {
     if (heartbeatTimer) clearInterval(heartbeatTimer);
-    activeWorkerJobs.delete(jobId);
   }
 }
 
@@ -4282,7 +4152,7 @@ export async function getProductJob(
   }
   const stale = isJobStale(job);
   const recoverySuggested =
-    stale || job.status === "failed" || job.status === "partially_completed";
+    stale || Boolean(job.dispatchErrorCode) || job.status === "failed" || job.status === "partially_completed";
   return {
     ...job,
     stale,
@@ -4296,51 +4166,40 @@ export async function cancelProductGenerationJob(
   jobId: string
 ): Promise<ProductJob> {
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
-  const snap = await jobRef.get();
-  if (!snap.exists) {
-    throw new ProductWorksNotFoundError("Generation job not found.");
-  }
-  const job = snap.data() as ProductJob;
-  if (job.ownerId !== ownerId) {
-    throw new ProductWorksAccessError();
-  }
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef);
+    if (!snap.exists) throw new ProductWorksNotFoundError("Generation job not found.");
+    const job = snap.data() as ProductJob;
+    if (job.ownerId !== ownerId) throw new ProductWorksAccessError();
+    if (!ACTIVE_JOB_STAGES.includes(job.status)) return { job, cancelled: false };
 
-  const nowIso = new Date().toISOString();
-  const updated: ProductJob = {
-    ...job,
-    cancelRequested: true,
-    status: "cancelled",
-    workerInstanceId: null,
-    leaseToken: null,
-    leaseExpiresAt: 0,
-    currentStageLabel: "Generation cancelled by user",
-    completedAt: nowIso,
-    stageUpdatedAt: nowIso,
-    updatedAt: nowIso
-  };
-  await Promise.all([
-    jobRef.set(sanitizeForFirestoreWrite(updated), { merge: true }),
-    job.productId
-      ? db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(job.productId).set(
-          {
-            status: job.completedSections > 0 ? "partially_completed" : "failed",
-            updatedAt: nowIso
-          },
-          { merge: true }
-        ).catch(() => {})
-      : Promise.resolve(),
-    job.projectId
-      ? db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc(job.projectId).set(
-          {
-            status: job.completedSections > 0 ? "ready" : "draft",
-            updatedAt: nowIso
-          },
-          { merge: true }
-        ).catch(() => {})
-      : Promise.resolve()
-  ]);
-  await finalizeGenerationEntitlement(db, ownerId, jobId, job.completedSections > 0);
-  return updated;
+    const nowIso = new Date().toISOString();
+    const patch = {
+      cancelRequested: true,
+      status: "cancelled",
+      workerInstanceId: null,
+      leaseToken: null,
+      leaseExpiresAt: 0,
+      currentStageLabel: "Generation cancelled by user",
+      completedAt: nowIso,
+      stageUpdatedAt: nowIso,
+      updatedAt: nowIso
+    } satisfies Partial<ProductJob>;
+    tx.set(jobRef, patch, { merge: true });
+    tx.set(db.collection(PRODUCTWORKS_COLLECTIONS.PRODUCTS).doc(job.productId), {
+      status: job.completedSections > 0 ? "partially_completed" : "failed",
+      updatedAt: nowIso
+    }, { merge: true });
+    tx.set(db.collection(PRODUCTWORKS_COLLECTIONS.PROJECTS).doc(job.projectId), {
+      status: job.completedSections > 0 ? "ready" : "draft",
+      updatedAt: nowIso
+    }, { merge: true });
+    return { job: { ...job, ...patch }, cancelled: true };
+  });
+  if (result.cancelled) {
+    await finalizeGenerationEntitlement(db, ownerId, jobId, result.job.completedSections > 0);
+  }
+  return result.job;
 }
 
 export async function retryProductGenerationJob(
@@ -4350,8 +4209,9 @@ export async function retryProductGenerationJob(
   options?: {
     aiProvider?: ProductWorksAiProvider;
     runInline?: boolean;
-    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts">) => Promise<boolean>;
+    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
     env?: NodeJS.ProcessEnv;
+    productId?: string;
   }
 ): Promise<ProductJob> {
   const jobRef = db.collection(PRODUCTWORKS_COLLECTIONS.JOBS).doc(jobId);
@@ -4359,11 +4219,16 @@ export async function retryProductGenerationJob(
     const snap = await tx.get(jobRef);
     if (!snap.exists) throw new ProductWorksNotFoundError("Generation job not found.");
     const job = snap.data() as ProductJob;
-    if (job.ownerId !== ownerId) throw new ProductWorksAccessError();
+    if (job.ownerId !== ownerId || (options?.productId && job.productId !== options.productId)) throw new ProductWorksAccessError();
     const active = ACTIVE_JOB_STAGES.includes(job.status as any);
     const leased = Boolean(job.workerInstanceId && job.leaseExpiresAt > Date.now());
     // 1. Active & validly leased worker is still executing -> reconnect without duplicating
     if (active && leased) return { job, dispatch: false };
+    const queued = job.status === "queued" && !job.workerInstanceId && !options?.runInline;
+    if (queued && job.dispatchMode === "cloud_tasks" &&
+        Date.now() - Date.parse(job.dispatchedAt || "") < PRODUCTWORKS_QUEUED_STALE_MS) {
+      return { job, dispatch: false };
+    }
     // 2. Already completed -> return immediately without re-running
     if (job.status === "ready_for_review") return { job, dispatch: false };
     if (!active && !["partially_completed", "failed", "cancelled"].includes(job.status)) {
@@ -4378,6 +4243,40 @@ export async function retryProductGenerationJob(
       throw new ProductWorksNotFoundError("Associated ProductWorks project or product record is missing.");
     }
     const product = prodSnap.data() as ProductDocument;
+    const project = projSnap.data() as ProductProject;
+    if (product.ownerId !== ownerId || project.ownerId !== ownerId || product.projectId !== job.projectId) {
+      throw new ProductWorksAccessError();
+    }
+
+    // A previously charged job can finish without a new allowance. For an
+    // uncharged job, refresh its original reservation under the current plan.
+    if (!job.entitlementCharged) {
+      const usageRef = db.collection(PRODUCTWORKS_COLLECTIONS.USAGE).doc(ownerId);
+      const usage = (await tx.get(usageRef)).data() || {};
+      if (!Array.isArray(usage.chargedJobIds) || !usage.chargedJobIds.includes(jobId)) {
+        const now = Date.now();
+        const pending = usage.activeReservation;
+        if (pending?.jobId !== jobId || pending.expiresAt <= now) {
+          if (pending && pending.jobId !== jobId && pending.expiresAt > now) {
+            throw new ProductWorksConflictError("Another ProductWorks generation is active. Wait for it to finish before retrying.");
+          }
+          if (monthlyProductUsage(usage, new Date(now)) >= FREE_GENERATION_LIMIT) {
+            const entitlement = await getUserEntitlements(db, ownerId, { env: options?.env });
+            if (!entitlement.isBundleSubscriber && !entitlement.accessibleAppIds.includes("productworks")) {
+              throw new ProductWorksEntitlementError("Your free ProductWorks generation for this month has been used.");
+            }
+          }
+          tx.set(usageRef, {
+            activeReservation: { jobId, expiresAt: now + PRODUCTWORKS_STALE_JOB_MS }
+          }, { merge: true });
+        }
+      }
+    }
+
+    // Reuse the delivery generation while Cloud Tasks has yet to acknowledge it.
+    if (queued && !job.dispatchedAt && job.dispatchErrorCode !== "WORKER_DELIVERY_EXPIRED") {
+      return { job, dispatch: true };
+    }
 
     const totalSections = product.blueprint?.sections?.length || job.totalSections || 0;
     const completedSections = Array.isArray(product.sections)
@@ -4408,6 +4307,7 @@ export async function retryProductGenerationJob(
       leaseToken: null,
       leaseExpiresAt: 0,
       attempts: (job.attempts || 1) + 1,
+      dispatchGeneration: (job.attempts || 1) + 1,
       progressPercent: computeMilestoneProgress(product),
       totalSections,
       completedSections,
@@ -4421,6 +4321,8 @@ export async function retryProductGenerationJob(
           : "Resuming incomplete or failed generation",
       errorCode: null,
       errorMessage: null,
+      dispatchMode: null,
+      dispatchedAt: null,
       dispatchErrorCode: null,
       dispatchErrorMessage: null,
       completedAt: null,
@@ -4466,7 +4368,7 @@ export async function retryProductById(
   options?: {
     aiProvider?: ProductWorksAiProvider;
     runInline?: boolean;
-    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts">) => Promise<boolean>;
+    taskDispatcher?: (job: Pick<ProductJob, "id" | "attempts" | "dispatchGeneration">) => Promise<boolean>;
   }
 ): Promise<{
   job: ProductJob;
@@ -4503,7 +4405,7 @@ export async function retryProductById(
     throw new ProductWorksNotFoundError("No matching generation job found for this product.");
   }
 
-  const retriedJob = await retryProductGenerationJob(db, ownerId, resolvedJobId, options);
+  const retriedJob = await retryProductGenerationJob(db, ownerId, resolvedJobId, { ...options, productId });
   const freshProduct = await getProduct(db, ownerId, productId);
   return {
     job: retriedJob,
