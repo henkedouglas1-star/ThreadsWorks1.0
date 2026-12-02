@@ -418,3 +418,92 @@ test("9. Prompt 07 durable 7-post generation and Post Responder screenshot capab
     "PostResponder preserves screenshot/image upload support"
   );
 });
+
+test("10. Shared ResponsiveBrandHeader separates mobile Row 1 (brand + theme/settings) and Row 2 (membership badges) across Free, Pro, and Founder states", async () => {
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { AppHubLauncher } = await import("../src/components/apphub/AppHubLauncher");
+  const sharedHeaderSrc = readRepoFile("src/components/shared/ResponsiveBrandHeader.tsx");
+  const launcherSrc = readRepoFile("src/components/apphub/AppHubLauncher.tsx");
+  const topNavSrc = readRepoFile("src/components/TopNav.tsx");
+  const marketplaceShellSrc = readRepoFile("src/components/storeworks/MarketplaceShell.tsx");
+
+  // Shared header uses CSS Grid two-row mobile layout and single-row desktop flexbox layout
+  assert.ok(
+    sharedHeaderSrc.includes("grid-cols-[minmax(0,1fr)_auto]"),
+    "ResponsiveBrandHeader uses 2-column CSS Grid on mobile"
+  );
+  assert.ok(
+    sharedHeaderSrc.includes("col-span-2"),
+    "ResponsiveBrandHeader places badges on dedicated Row 2 spanning full width on mobile"
+  );
+  assert.ok(
+    sharedHeaderSrc.includes("md:flex md:items-center md:justify-between"),
+    "ResponsiveBrandHeader preserves single-row desktop layout on md+"
+  );
+  assert.ok(
+    launcherSrc.includes("ResponsiveBrandHeader"),
+    "AppHubLauncher delegates header layout to shared ResponsiveBrandHeader"
+  );
+  assert.ok(
+    launcherSrc.includes('"Search apps or goals"'),
+    'AppHubLauncher shortens mobile search placeholder to "Search apps or goals"'
+  );
+  assert.ok(
+    topNavSrc.includes("overflow-x-clip") && topNavSrc.includes("flex-wrap sm:flex-nowrap"),
+    "Global TopNav prevents horizontal overflow across mobile and tablet widths"
+  );
+  assert.ok(
+    marketplaceShellSrc.includes("overflow-x-clip"),
+    "StoreWorks MarketplaceShell prevents horizontal overflow on compact mobile screens"
+  );
+
+  // Render AppHubLauncher for Free, Pro, and Founder Access states and verify structure + zero duplicate button IDs
+  const states: Array<{ label: string; entitlements: CommerceEntitlementsSummary; sub: string }> = [
+    { label: "Free Plan", entitlements: makeEntitlements(), sub: "free" },
+    { label: "Pro Active", entitlements: makeEntitlements({ isProSubscriber: true }), sub: "active" },
+    { label: "Founder Access", entitlements: makeEntitlements({ isOwner: true }), sub: "active" }
+  ];
+
+  for (const state of states) {
+    const html = renderToStaticMarkup(
+      React.createElement(AppHubLauncher, {
+        entitlements: state.entitlements,
+        subscriptionStatus: state.sub,
+        activeProjectsCount: 2,
+        preferences: createDefaultAppHubPreferences(),
+        onLaunchEntry: () => {},
+        onOpenFirstSaleEngine: () => {},
+        onOpenMemberships: () => {},
+        onOpenSettings: () => {},
+        onToggleFavorite: () => {},
+        onToggleSection: () => {}
+      })
+    );
+
+    assert.ok(html.includes('data-testid="apphub-header"'), `${state.label}: renders shared ResponsiveBrandHeader`);
+    assert.ok(html.includes('data-testid="apphub-header-brand"'), `${state.label}: renders Row 1 brand zone`);
+    assert.ok(html.includes('data-testid="apphub-header-actions"'), `${state.label}: renders Row 1 actions zone`);
+    assert.ok(html.includes('data-testid="apphub-header-badges"'), `${state.label}: renders Row 2 badges zone`);
+    assert.ok(html.includes(state.label), `${state.label}: renders membership indicator label`);
+    assert.ok(
+      html.includes('placeholder="Search apps or goals"'),
+      `${state.label}: uses concise mobile search placeholder "Search apps or goals"`
+    );
+    assert.equal(
+      (html.match(/id="apphub-theme-toggle"/g) || []).length,
+      1,
+      `${state.label}: single unique theme toggle button`
+    );
+    assert.equal(
+      (html.match(/id="apphub-settings-btn"/g) || []).length,
+      1,
+      `${state.label}: single unique settings button`
+    );
+    assert.equal(
+      (html.match(/id="apphub-membership-badge"/g) || []).length,
+      1,
+      `${state.label}: single unique membership badge button`
+    );
+  }
+});

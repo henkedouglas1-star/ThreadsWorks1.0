@@ -57,11 +57,11 @@ export function MarketplaceShell({
   return (
     <div className={`min-h-screen flex flex-col bg-bg-app text-text-primary transition-colors duration-200 ${theme}`}>
       {/* Native ThreadsWorks / ContentPaysUs Sticky Application Header */}
-      <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-zinc-800/90 bg-white/95 dark:bg-zinc-950/92 backdrop-blur-xl">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between gap-3">
+      <header className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-slate-200 dark:border-zinc-800/90 bg-white/95 dark:bg-zinc-950/92 backdrop-blur-xl">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8">
+          <div className="flex min-h-14 sm:h-16 py-2 sm:py-0 items-center justify-between gap-2 sm:gap-3">
             {/* Brand + App Identity */}
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <a
                 href="/create"
                 className="flex items-center shrink-0 hover:opacity-90 transition-opacity"
@@ -73,15 +73,15 @@ export function MarketplaceShell({
               <a
                 href="/marketplace"
                 onClick={(e) => handleLinkClick(e, "/marketplace")}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-brand-surface border border-brand-border px-2.5 py-1 text-xs font-bold text-brand-text-strong"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-brand-surface border border-brand-border px-2.5 py-1 text-xs font-bold text-brand-text-strong whitespace-nowrap"
               >
-                <Store className="h-3.5 w-3.5 text-brand-text" aria-hidden="true" />
+                <Store className="h-3.5 w-3.5 text-brand-text shrink-0" aria-hidden="true" />
                 <span>StoreWorks</span>
               </a>
             </div>
 
             {/* Right Nav: Ecosystem links + Theme toggle + Account */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <nav className="hidden md:flex items-center gap-1.5 mr-1" aria-label="Ecosystem Navigation">
                 <a
                   href="/create"
