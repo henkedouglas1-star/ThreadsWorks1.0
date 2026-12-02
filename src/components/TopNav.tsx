@@ -67,11 +67,11 @@ export default function TopNav({
     }
   };
 
-  const isCreateActive = activeTab === "engine" || activeTab === "create";
+  const isCreateActive = activeTab === "engine" || activeTab === "create" || activeTab === "responder" || activeTab === "messenger";
   const isAppsActive = activeTab === "apps" || activeTab === "dashboard";
   const isCalendarActive = activeTab === "calendar";
   const isAnalyticsActive = activeTab === "analytics";
-  const isProfileActive = activeTab === "profile" || activeTab === "identity" || activeTab === "business" || activeTab === "settings" || activeTab === "partner";
+  const isProfileActive = activeTab === "profile" || activeTab === "identity" || activeTab === "business" || activeTab === "settings" || activeTab === "partner" || activeTab === "share";
 
   return (
     <>
@@ -115,15 +115,15 @@ export default function TopNav({
                     }
                     setActiveTab("apps");
                   }}
-                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border ${
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isAppsActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
                   }`}
-                  title="Workspace & Creator Tools"
+                  title="App Hub — ContentPaysUs Creator OS"
                 >
                   <LayoutGrid className={`h-3.5 w-3.5 ${isAppsActive ? "text-brand-text" : "text-text-muted"}`} />
-                  <span>Workspace</span>
+                  <span>App Hub</span>
                 </button>
 
                 <button
@@ -172,10 +172,10 @@ export default function TopNav({
                   id="topnav-how-to-start-btn"
                   onClick={() => setActiveTab("how-to-start")}
                   className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer border whitespace-nowrap text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
-                  title="How To Start — Platform Tutorial"
+                  title="Start — Onboarding & First-Sale Guide"
                 >
                   <BookOpen className="h-3.5 w-3.5 text-text-muted" />
-                  <span>How To Start</span>
+                  <span>Start</span>
                 </button>
               </nav>
 
@@ -184,8 +184,8 @@ export default function TopNav({
               <button
                 id="topnav-mobile-how-to-start-btn"
                 onClick={() => setActiveTab("how-to-start")}
-                title="How To Start — Platform Tutorial"
-                aria-label="How To Start"
+                title="Start — Onboarding & First-Sale Guide"
+                aria-label="Start"
                 className="flex md:hidden h-8 w-8 items-center justify-center rounded-lg border border-border-primary dark:border-zinc-800 bg-bg-card dark:bg-zinc-900 text-text-secondary hover:text-text-primary hover:bg-bg-card-hover transition cursor-pointer"
               >
                 <BookOpen className="h-4 w-4" />

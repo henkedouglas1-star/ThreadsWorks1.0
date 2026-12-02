@@ -282,11 +282,18 @@ interface ContentEngineViewProps {
   onRefreshProfile?: () => void;
   subscriptionStatus?: string;
   initialSubView?: ContentSubWorkspace;
+  initialEngineMode?: "create" | "responder" | "messenger";
 }
 
-export default function ContentEngineView({ profile, onNavigateToTab, onRefreshProfile, subscriptionStatus, initialSubView }: ContentEngineViewProps) {
+export default function ContentEngineView({ profile, onNavigateToTab, onRefreshProfile, subscriptionStatus, initialSubView, initialEngineMode }: ContentEngineViewProps) {
   const [subWorkspace, setSubWorkspace] = useState<ContentSubWorkspace>(initialSubView || "generator");
-  const [contentEngineMode, setContentEngineMode] = useState<"create" | "responder" | "messenger">("create");
+  const [contentEngineMode, setContentEngineMode] = useState<"create" | "responder" | "messenger">(initialEngineMode || "create");
+
+  useEffect(() => {
+    if (initialEngineMode) {
+      setContentEngineMode(initialEngineMode);
+    }
+  }, [initialEngineMode]);
 
   useEffect(() => {
     if (initialSubView === "cta") {

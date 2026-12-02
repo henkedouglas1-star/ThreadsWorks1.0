@@ -1,11 +1,11 @@
 # ThreadsWorks & ContentPaysUs — Current State
 
-**Last Updated:** 2026-12-01 (End of Session 7 — Prompt 08: Connected Digital Marketplace)  
-**Latest Validated Code:** `feat/connected-digital-marketplace` (merging to `main`) | Last Published Container Artifact: `main` @ `a3e3b43` (`threadsworks-00296-nur`, consolidated release image deferred until after Prompt 09 per founder release strategy)  
+**Last Updated:** 2026-12-01 (End of Session 8 — Prompt 09: Unified App Hub & Application Experience)  
+**Latest Validated Code:** `feat/unified-app-hub` (merging to `main`, containing Prompts 07 + 08 + 09) | Last Published Container Artifact: `main` @ `a3e3b43` (`threadsworks-00296-nur`; consolidated Prompts 07+08+09 immutable image build executes immediately after merge)  
 **Google Cloud Project:** `studio-6594275665-9cb0f`  
 **Firestore Named Database:** `ai-studio-threadsworks-b76f7533-a28e-409a-9ce3-3b12bcbfbf3d`  
-**Production Target (Unchanged, 100% traffic):** `threadsworks.com` — Cloud Run `threadsworks` (`us-west1`), revision **`threadsworks-00290-rl4`** (rollback target)  
-**Active Preview Target (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** — revision **`threadsworks-00296-nur`** (`timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET` preserved)
+**Production Target (Unchanged, 100% traffic):** `threadsworks.com` — Cloud Run `threadsworks` (`us-west1`), verified live via `Cloud Run release inspection`  
+**Active Preview Target (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET` preserved)
 
 ---
 
@@ -16,11 +16,11 @@
 | TypeScript (`npm run lint`) | **PASS** | `tsc --noEmit` — 0 errors |
 | Auth Regression Lock (`npm run test:auth`) | **PASS** | **23 / 23** tests passed |
 | Voice-to-Text Regression (`npm run test:voice`) | **PASS** | **13 / 13** tests passed |
-| Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **432 / 432** tests passed, 0 failed (includes 9 end-to-end StoreWorks connected marketplace tests & 5 PR #107 durable chunked generation tests) |
-| Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite 2,450 modules (`FreeMarketplace` 90.17 kB / 18.13 kB gzip); 16 static SEO pages + `dist/server.cjs` verified |
-| Latest Published Release Image (`cloud-run-build.yml`, run `46773328458` @ `a3e3b43`) | **PUBLISHED** | OCI Index: `sha256:70ea4320...` (`linux/amd64`: `sha256:58b6ff3f...`) — consolidated build for Prompts 07 + 08 + 09 queued after Prompt 09 |
-| Zero-Traffic Preview (`cloud-run-preview-deploy.yml`, run `46774202755`) | **PASS (16/16 SMOKE)** | `threadsworks-00296-nur` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (0% prod traffic; `threadsworks-00290-rl4` unchanged at 100%) |
-| Production Promotion Workflow (`cloud-run-production-promote.yml`) | **READY (NOT EXECUTED)** | Queued for single consolidated production release after Prompt 09; mandatory production acceptance test = live 1, 4, and 7-post generation |
+| Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **441 / 441** tests passed, 0 failed (includes 9 Prompt 09 App Hub tests, 9 Prompt 08 StoreWorks connected marketplace tests, and 5 PR #107 durable chunked generation tests) |
+| Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite 2,456 modules (`FreeMarketplace` 90.16 kB / 18.13 kB gzip); 16 static SEO pages + `dist/server.cjs` verified |
+| Consolidated Release Image (`cloud-run-build.yml`) | **QUEUED ON MERGE** | Single immutable container image containing Prompts 07 + 08 + 09 built immediately after Prompt 09 merges to `main` |
+| Zero-Traffic Preview (`cloud-run-preview-deploy.yml`) | **READY** | Deployed with 0% prod traffic after consolidated image build; production traffic remains untouched |
+| Production Promotion Workflow (`cloud-run-production-promote.yml`) | **READY (NOT EXECUTED)** | Prepared for founder-approved promotion; production traffic NOT modified without explicit authorization |
 
 ---
 

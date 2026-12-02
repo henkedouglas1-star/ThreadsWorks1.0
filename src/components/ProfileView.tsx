@@ -89,6 +89,16 @@ export default function ProfileView({
     return "context";
   });
 
+  useEffect(() => {
+    if (initialSubTab === "partner") {
+      setActiveProfileTab("partner");
+    } else if (initialSubTab === "share") {
+      setActiveProfileTab("share");
+    } else if (initialSubTab) {
+      setActiveProfileTab("context");
+    }
+  }, [initialSubTab]);
+
   // Track whether the user has actively edited Creator Context in this session or if it has hydrated
   const hasUserEditedRef = useRef(false);
   const isHydratedRef = useRef(false);

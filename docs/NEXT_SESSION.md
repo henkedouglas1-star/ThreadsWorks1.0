@@ -1,10 +1,10 @@
 # Next Session Handoff — Start Here
 
-**Updated:** 2026-12-01 (End of Session 7 — Prompt 08: Connected Digital Marketplace Complete)  
-**Latest Code State:** Prompt 07 (PR #107 durable chunked 7-post generation) + Prompt 08 (StoreWorks Connected Digital Marketplace) validated & merging to `main`  
-**Live Preview URL (0% production traffic, last built @ `a3e3b43`):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`threadsworks-00296-nur`, `CONTENTPAYS_FOUNDER_UID=SET` preserved)  
-**Production Rollback Target (Unchanged, 100% traffic):** **`threadsworks-00290-rl4`**  
-**Baseline Health:** `npm run lint` PASS · `test:auth` **23/23 PASS** · `test:voice` **13/13 PASS** · `npm test` **432/432 PASS** · `npm run build` PASS
+**Updated:** 2026-12-01 (End of Session 8 — Prompt 09: Unified App Hub & Consolidated Release Prep)  
+**Latest Code State:** Prompts 07 (PR #107 durable chunked 7-post generation) + 08 (PR #109 StoreWorks Connected Digital Marketplace) + 09 (Unified App Hub) validated & merging to `main`  
+**Live Preview URL (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`CONTENTPAYS_FOUNDER_UID=SET` preserved)  
+**Production Traffic:** **UNCHANGED** (awaiting explicit founder promotion approval via `Cloud Run production promote and rollback`)  
+**Baseline Health:** `npm run lint` PASS · `test:auth` **23/23 PASS** · `test:voice` **13/13 PASS** · `npm test` **441/441 PASS** · `npm run build` PASS
 
 Read this file first at the start of any new session (Antigravity, Codex, or ChatGPT), followed by `AGENTS.md`, `docs/CURRENT_STATE.md`, `docs/DEPLOYMENT_RUNBOOK.md`, and `docs/MASTER_BACKLOG.md`.
 
@@ -12,7 +12,7 @@ Read this file first at the start of any new session (Antigravity, Codex, or Cha
 
 ## 1. Current Pull Request State
 
-- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100**, **#101**, **#102**, **#103**, **#104**, **#105**, **#106**, **#107** (Durable chunked 7-post generation), **#108**, and Prompt 08 (Connected Digital Marketplace)
+- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100**, **#101**, **#102**, **#103**, **#104**, **#105**, **#106**, **#107** (Durable chunked 7-post generation), **#108**, **#109** (StoreWorks Connected Digital Marketplace), and Prompt 09 (Unified App Hub)
 - **Verified & Closed (superseded):** PRs **#86**, **#89**, **#91**, **#92**
 - **Remaining Open PRs (2 Draft PRs only):**
   - **PR #87** (`productworks/intelligence-recovery`, Draft, CI passing) — held for semantic reconciliation against `main`
@@ -20,15 +20,13 @@ Read this file first at the start of any new session (Antigravity, Codex, or Cha
 
 ---
 
-## 2. Immediate Next Actions (Consolidated Release Plan)
+## 2. Immediate Next Actions
 
-1. **Execute Prompt 09 — App Hub Redesign** (do not start until founder sends Prompt 09).
-2. **Consolidated Production Release (After Prompt 09 Merges to `main`):**
-   - Build one consolidated reviewed container image (`Cloud Run release image` on `main`) containing Prompts 07 + 08 + 09.
-   - Deploy & promote to `threadsworks.com` preserving all founder membership vars (`CONTENTPAYS_FOUNDER_UID`, `CONTENTPAYS_FOUNDER_EMAIL`), production data, scheduled posts, and rollback target (`threadsworks-00290-rl4`).
-   - **Mandatory Production Acceptance Test:** Verify live 1-post, 4-post, and 7-post durable chunked generation (plus StoreWorks Connected Marketplace & App Hub flows).
-3. **Clean Up Stale `firebase.json` Rewrite (`KI-001`):** Small PR updating `firebase.json` `/api/**` away from `ais-dev-wqabw2zr6tsvgudvy34ugu`.
-4. **PR #87 & PR #88 Semantic Reconciliation:** Reconcile `productworks/intelligence-recovery` (#87) and `productworks/handoff-recovery` (#88) against latest `main`.
+1. **Founder-Approved Consolidated Production Promotion (`threadsworks.com`):**
+   - Run `Cloud Run production promote and rollback` (`action=promote`, `target_revision=<consolidated preview revision>`, `confirm_action=PROMOTE_TO_PRODUCTION`) to promote Prompts 07 + 08 + 09 in one atomic release preserving `CONTENTPAYS_FOUNDER_UID`, `CONTENTPAYS_FOUNDER_EMAIL`, all production data, scheduled posts, and instant rollback capability.
+   - Execute the **15-item Mandatory Live Production Acceptance Test Checklist** (including 1, 4, and 7-post generation, 4-part scheduling, StoreWorks import/publish/promo, and Unified App Hub flows).
+2. **Clean Up Stale `firebase.json` Rewrite (`KI-001`):** Small PR updating `firebase.json` `/api/**` away from `ais-dev-wqabw2zr6tsvgudvy34ugu`.
+3. **PR #87 & PR #88 Semantic Reconciliation:** Reconcile `productworks/intelligence-recovery` (#87) and `productworks/handoff-recovery` (#88) against latest `main`.
 
 ---
 

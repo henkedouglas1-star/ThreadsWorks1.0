@@ -48,3 +48,13 @@ export function useTheme() {
   }
   return context;
 }
+
+export function useOptionalTheme(): ThemeContextType {
+  const context = useContext(ThemeContext);
+  if (context) return context;
+  return {
+    theme: "dark",
+    toggleTheme: () => {},
+    setTheme: () => {}
+  };
+}

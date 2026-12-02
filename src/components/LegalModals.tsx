@@ -54,7 +54,7 @@ export function PrivacyPolicyModal({ isOpen, onClose }: ModalProps) {
             <ul className="list-disc list-inside mt-2 pl-2 space-y-1 text-text-secondary">
               <li><strong className="text-text-primary">Meta Access Tokens:</strong> Both short-lived user tokens and secure long-lived user access tokens requested via <code className="text-purple-600 dark:text-purple-400">threads_basic</code> and <code className="text-purple-600 dark:text-purple-400">threads_content_publish</code> scopes.</li>
               <li><strong className="text-text-primary">Public Profile Attributes:</strong> Your Threads identifier, active Threads username, profile image rendering URL, and biography details.</li>
-              <li><strong className="text-text-primary">Creator Hub Manuscripts:</strong> Draft posts, prompt models, and content items designed or compiled using our built-in Gemini Assistant workspace.</li>
+              <li><strong className="text-text-primary">Creator Hub Posts:</strong> Draft posts, prompt models, and content items designed or compiled using our built-in Gemini Assistant workspace.</li>
               <li><strong className="text-text-primary">Authenticating Details:</strong> Standard login emails and Firestore credentials necessary to protect your workspace.</li>
             </ul>
           </div>
@@ -171,7 +171,7 @@ export function TermsOfServiceModal({ isOpen, onClose }: ModalProps) {
           <div>
             <h4 className="text-sm font-bold text-text-primary mb-2">2. Authorized API Usage & Content Standards</h4>
             <p className="text-text-secondary">
-              ThreadsWorks publishes digital manuscripts to the Threads network on behalf of the user using official Meta Graph APIs. All users agree to:
+              ThreadsWorks publishes digital posts to the Threads network on behalf of the user using official Meta Graph APIs. All users agree to:
             </p>
             <ul className="list-disc list-inside mt-2 pl-2 space-y-1 text-text-secondary">
               <li>Ensure all submitted content complies fully with the <strong className="text-text-primary hover:underline cursor-pointer">Threads Terms of Use</strong>, Meta Developers Platform Regulations, and Meta Community Standards.</li>

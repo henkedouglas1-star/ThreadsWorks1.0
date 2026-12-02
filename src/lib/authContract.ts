@@ -652,6 +652,7 @@ export function isContentPaysUsInfoPath(pathname: string): boolean {
   const path = normalizeRoutePath(pathname);
   return (
     path === "/how-to-start" ||
+    path === "/start" ||
     path === "/learn" ||
     path === "/academy" ||
     path.startsWith("/academy/") ||

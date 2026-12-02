@@ -1,22 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import TopicSniper from "../TopicSniper";
+import PostResponder from "../PostResponder";
+import TheMessenger from "../TheMessenger";
+import PartnerHubView from "../PartnerHub/PartnerHubView";
 import {
   AlertCircle,
   Archive,
   ArrowLeft,
-  ArrowRight,
-  BookOpen,
-  Brain,
   CheckCircle2,
-  Compass,
   Edit3,
-  ExternalLink,
   FolderKanban,
-  Layers,
   Loader2,
   Plus,
   RotateCcw,
-  Settings,
   Sparkles
 } from "lucide-react";
 import { addDoc, collection } from "firebase/firestore";
@@ -37,15 +33,29 @@ import {
 import firebaseConfig from "../../../firebase-applet-config.json";
 import {
   CONTENT_PAYS_US_APPS,
-  EcosystemCategory,
-  getAppsByCategory,
   getAvailabilityDotClass,
   getAvailabilityTextClass,
   getEcosystemAppById
 } from "../../data/contentPaysUsRegistry";
 import { getToolsForApp } from "../../data/ecosystemToolRegistry";
+import {
+  type AppHubEntry,
+  type AppHubSectionId
+} from "../../data/appHubRegistry";
+import {
+  createDefaultAppHubPreferences,
+  loadAppHubPreferences,
+  recordRecentAppOpen,
+  saveAppHubPreferences,
+  toggleFavoriteApp,
+  toggleSectionCollapsed,
+  type AppHubUserPreferences
+} from "../../lib/appHubPreferences";
+import { fetchCommerceEntitlements } from "../../services/commerceClient";
+import type { CommerceEntitlementsSummary } from "../../types/commerce";
+import { AppHubLauncher } from "../apphub/AppHubLauncher";
+import { AppHubSettingsPanel } from "../apphub/AppHubSettingsPanel";
 import { MembershipPanel } from "./MembershipPanel";
-import { PermanentCategoryBar } from "./PermanentCategoryBar";
 import { ContentPaysUsAcademyView } from "./ContentPaysUsAcademyView";
 import { FirstSaleEnginePanel } from "../ecosystem/FirstSaleEnginePanel";
 import { ProductWorksStudio } from "../ecosystem/ProductWorksStudio";
@@ -82,18 +92,23 @@ interface ContentPaysUsUnifiedWorkspaceProps {
   onNavigateToTab: (tab: string) => void;
   onRefreshProfile: () => void;
   onOpenProductWorksStudio?: () => void;
+  onOpenCreateBestPost?: () => void;
   /** Optional dependency injection for automated tests */
   projectsAdapter?: SharedProjectsClientAdapter;
 }
 
 type WorkspaceSubTab =
+  | "hub"
   | "first-sale"
   | "applications"
   | "projects"
   | "academy"
   | "memberships"
   | "memory"
-  | "settings";
+  | "settings"
+  | "partner-hub"
+  | "post-responder"
+  | "messenger";
 
 type ProjectLoadStatus = "idle" | "loading" | "loaded" | "permission_denied" | "error";
 
@@ -104,11 +119,15 @@ export function ContentPaysUsUnifiedWorkspace({
   onNavigateToTab,
   onRefreshProfile,
   onOpenProductWorksStudio,
+  onOpenCreateBestPost,
   projectsAdapter
 }: ContentPaysUsUnifiedWorkspaceProps) {
-  const [activeSubTab, setActiveSubTab] = useState<WorkspaceSubTab>("applications");
-  const [activeCategory, setActiveCategory] = useState<EcosystemCategory>("Create & Sell");
+  const [activeSubTab, setActiveSubTab] = useState<WorkspaceSubTab>("hub");
   const [activeEcosystemAppId, setActiveEcosystemAppId] = useState<string | null>(null);
+  const [entitlements, setEntitlements] = useState<CommerceEntitlementsSummary | null>(null);
+  const [hubPrefs, setHubPrefs] = useState<AppHubUserPreferences>(() =>
+    loadAppHubPreferences(user?.uid)
+  );
 
   // Preserved unsaved drafts across app switches (strictly cleared on UID switch)
   const [draftCache, setDraftCache] = useState<
@@ -164,8 +183,20 @@ export function ContentPaysUsUnifiedWorkspace({
     }
   };
 
-  // Reset ALL workspace, project, draft cache, and transfer state immediately on UID change,
-  // while preserving an explicit ?app=<id> deep-link from public pages like /how-to-start or /applications/:id.
+  // Listen for canonical App Hub / Workspace root navigation events
+  useEffect(() => {
+    const handleReset = () => {
+      setActiveEcosystemAppId(null);
+      setActiveSubTab("hub");
+    };
+    window.addEventListener("reset-workspace-root", handleReset);
+    return () => {
+      window.removeEventListener("reset-workspace-root", handleReset);
+    };
+  }, []);
+
+  // Reset ALL workspace, project, draft cache, entitlements, and personalization on UID change,
+  // while honoring explicit deep-links (?app=<id>, ?tool=..., ?tab=..., #projects, #memory).
   useEffect(() => {
     const requestUid = user?.uid || null;
     projectFetchSeqRef.current += 1;
@@ -186,7 +217,9 @@ export function ContentPaysUsUnifiedWorkspace({
     setDraftCache({});
     setIncomingTransfer(null);
     setFocusedHandoff(null);
-    setActiveSubTab("applications");
+    setActiveSubTab("hub");
+    setEntitlements(null);
+    setHubPrefs(requestUid ? loadAppHubPreferences(requestUid) : createDefaultAppHubPreferences());
 
     if (!requestUid) {
       return;
@@ -195,19 +228,47 @@ export function ContentPaysUsUnifiedWorkspace({
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const requestedApp = params.get("app");
+      const requestedTool = params.get("tool");
+      const requestedTab = params.get("tab");
+      const hash = window.location.hash.replace(/^#/, "");
+
       if (requestedApp === "threadsworks") {
         onNavigateToTab("engine");
       } else if (requestedApp) {
         const found = getEcosystemAppById(requestedApp);
         if (found) {
-          setActiveCategory(found.category);
           setActiveSubTab("applications");
           setActiveEcosystemAppId(found.id);
         }
+      } else if (requestedTool === "create-best-post" && onOpenCreateBestPost) {
+        onOpenCreateBestPost();
+      } else if (requestedTool === "post-responder") {
+        setActiveSubTab("post-responder");
+      } else if (requestedTool === "messenger") {
+        setActiveSubTab("messenger");
+      } else if (
+        requestedTab === "first-sale" ||
+        requestedTab === "projects" ||
+        requestedTab === "academy" ||
+        requestedTab === "memberships" ||
+        requestedTab === "memory" ||
+        requestedTab === "settings" ||
+        requestedTab === "partner-hub"
+      ) {
+        setActiveSubTab(requestedTab);
+      } else if (hash === "projects" || hash === "memory" || hash === "settings") {
+        setActiveSubTab(hash);
       }
     }
 
     loadProjectsForUid(requestUid);
+
+    // Non-blocking server-authoritative entitlement fetch (never grants client-side privileges)
+    fetchCommerceEntitlements()
+      .then((ent) => {
+        if (activeUidRef.current === requestUid) setEntitlements(ent);
+      })
+      .catch(() => {});
 
     // Load AI Business Discovery state non-blockingly for first-time onboarding & pending review indicator
     setDiscoveryData(null);
@@ -224,21 +285,88 @@ export function ContentPaysUsUnifiedWorkspace({
         }
       })
       .catch(() => {
-        // Never block workspace loading if discovery state is unavailable
+        // Never block App Hub loading if discovery state is unavailable
       });
   }, [user?.uid, projectsAdapter]);
 
+  const recordRecent = (entryId: string) => {
+    setHubPrefs((prev) => {
+      const next = recordRecentAppOpen(prev, entryId);
+      saveAppHubPreferences(user?.uid, next);
+      return next;
+    });
+  };
+
+  const handleToggleFavorite = (entryId: string) => {
+    setHubPrefs((prev) => {
+      const next = toggleFavoriteApp(prev, entryId);
+      saveAppHubPreferences(user?.uid, next);
+      return next;
+    });
+  };
+
+  const handleToggleSection = (sectionId: AppHubSectionId) => {
+    setHubPrefs((prev) => {
+      const next = toggleSectionCollapsed(prev, sectionId);
+      saveAppHubPreferences(user?.uid, next);
+      return next;
+    });
+  };
+
   const handleLaunchApp = (appId: string) => {
+    recordRecent(appId);
     if (appId === "threadsworks") {
       onNavigateToTab("engine");
       return;
     }
-    const app = getEcosystemAppById(appId);
-    if (app) {
-      setActiveCategory(app.category);
-    }
     setActiveSubTab("applications");
     setActiveEcosystemAppId(appId);
+  };
+
+  const handleLaunchHubEntry = (entry: AppHubEntry) => {
+    recordRecent(entry.id);
+    const { action } = entry;
+    if (action.type === "marketplace") {
+      if (typeof window !== "undefined") {
+        window.location.assign(action.path);
+      }
+      return;
+    }
+    if (action.type === "route") {
+      if (action.path === "/how-to-start") {
+        onNavigateToTab("how-to-start");
+        return;
+      }
+      if (typeof window !== "undefined") {
+        window.location.assign(action.path);
+      }
+      return;
+    }
+    if (action.type === "tab") {
+      onNavigateToTab(action.tab);
+      return;
+    }
+    if (action.type === "subtab") {
+      if (action.subtab === "create-best-post") {
+        if (onOpenCreateBestPost) {
+          onOpenCreateBestPost();
+        } else {
+          onNavigateToTab("engine");
+        }
+        return;
+      }
+      setActiveEcosystemAppId(null);
+      setActiveSubTab(action.subtab);
+      return;
+    }
+    if (action.type === "ecosystem") {
+      handleLaunchApp(action.appId);
+    }
+  };
+
+  const handleBackToHub = () => {
+    setActiveEcosystemAppId(null);
+    setActiveSubTab("hub");
   };
 
   const handleTransferToApp = (payload: ToolTransferPayload) => {
@@ -424,11 +552,11 @@ export function ContentPaysUsUnifiedWorkspace({
     }
   };
 
-  const categoryApps = getAppsByCategory(activeCategory);
   const activeAppObj = activeEcosystemAppId ? getEcosystemAppById(activeEcosystemAppId) : null;
   const activeAppHasAiTools = activeEcosystemAppId
     ? getToolsForApp(activeEcosystemAppId).some((t) => !(t.mode === "operational" && t.outputSchema.length === 0))
     : false;
+  const activeProjectsCount = projects.filter((p) => p.status === "active").length;
 
   const handleOpenEcosystemHandoff = (
     targetApp: "threadsworks" | "offerworks" | "funnelworks" | "storeworks" | "deliveryworks",
@@ -479,83 +607,22 @@ export function ContentPaysUsUnifiedWorkspace({
     }
   };
 
+  const renderSubViewBackBar = (label: string) => (
+    <div className="flex items-center justify-between gap-3">
+      <button
+        type="button"
+        onClick={handleBackToHub}
+        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:border-violet-400 hover:text-violet-700 dark:hover:text-violet-300 transition cursor-pointer"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Back to App Hub</span>
+      </button>
+      <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">{label}</span>
+    </div>
+  );
+
   return (
-    <div className="cpu-public-site space-y-6 animate-fade-in text-left">
-      {/* Unified Ecosystem Header — Light & Dark Mode Parity */}
-      <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 sm:p-6 shadow-sm space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>ContentPaysUs Unified Creator Workspace</span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white tracking-tight">
-              Welcome back, {(profile?.email || user?.email || "Creator").split("@")[0]}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 max-w-2xl">
-              {CONTENT_PAYS_US_APPS.length} connected creator applications organized into Create &amp; Sell, Connect &amp; Grow, and Automate &amp; Scale—powered by one shared creator identity and memory layer.
-            </p>
-          </div>
-
-          {/* Primary Workspace Sub-Navigation */}
-          <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#09090b] p-1">
-            {[
-              { id: "applications", label: `Applications (${CONTENT_PAYS_US_APPS.length})`, icon: Layers },
-              { id: "first-sale", label: "First Sale Engine", icon: Compass },
-              { id: "projects", label: `Projects (${projects.filter((p) => p.status === "active").length})`, icon: FolderKanban },
-              { id: "academy", label: "Academy", icon: BookOpen },
-              { id: "memory", label: "Memory", icon: Brain },
-              { id: "memberships", label: "Memberships", icon: Sparkles },
-              { id: "settings", label: "Settings", icon: Settings }
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeSubTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-label={`Navigate to ${tab.label}`}
-                  onClick={() => {
-                    setActiveSubTab(tab.id as WorkspaceSubTab);
-                    if (tab.id !== "applications") setActiveEcosystemAppId(null);
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    isActive
-                      ? "bg-indigo-600 dark:bg-indigo-500 text-white shadow-sm"
-                      : "text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Permanent Sticky 3-Category Bar (Always Visible While Scrolling) */}
-      <PermanentCategoryBar
-        variant="workspace"
-        stickyTopClass="top-0"
-        activeCategory={activeCategory}
-        onSelectCategory={(cat) => {
-          setActiveCategory(cat);
-          setActiveSubTab("applications");
-          setActiveEcosystemAppId(null);
-        }}
-        firstSaleActive={activeSubTab === "first-sale"}
-        onOpenFirstSaleEngine={() => {
-          setActiveSubTab("first-sale");
-          setActiveEcosystemAppId(null);
-        }}
-        academyActive={activeSubTab === "academy"}
-        onOpenAcademy={() => {
-          setActiveSubTab("academy");
-          setActiveEcosystemAppId(null);
-        }}
-      />
-
+    <div className="cpu-public-site space-y-5 animate-fade-in text-left">
       {/* Notifications */}
       {projectSuccessMessage && (
         <div className="flex items-center gap-2 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
@@ -570,15 +637,16 @@ export function ContentPaysUsUnifiedWorkspace({
         </div>
       )}
 
-      {/* Non-blocking AI Business Discovery Banner (for pending review or new onboarding) */}
-      {discoveryData &&
+      {/* Non-blocking AI Business Discovery Banner (on Hub home when review/onboarding pending) */}
+      {activeSubTab === "hub" &&
+        discoveryData &&
         (discoveryData.state.onboardingStatus === "ready_for_review" ||
           (discoveryData.state.pendingUpdates?.length ?? 0) > 0 ||
           discoveryData.shouldPromptOnboarding) && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-violet-200 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/30">
             <div className="space-y-0.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-indigo-950 dark:text-indigo-200">
-                <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div className="flex items-center gap-2 text-xs font-bold text-violet-950 dark:text-violet-200">
+                <Sparkles className="h-4 w-4 text-violet-600 dark:text-violet-400 shrink-0" />
                 <span>
                   {discoveryData.state.onboardingStatus === "ready_for_review" ||
                   (discoveryData.state.pendingUpdates?.length ?? 0) > 0
@@ -604,7 +672,7 @@ export function ContentPaysUsUnifiedWorkspace({
                   setDiscoveryModalMode(hasReview ? "review" : "input");
                   setDiscoveryModalOpen(true);
                 }}
-                className="px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-700 text-white cursor-pointer"
               >
                 {discoveryData.state.onboardingStatus === "ready_for_review" ||
                 (discoveryData.state.pendingUpdates?.length ?? 0) > 0
@@ -615,213 +683,182 @@ export function ContentPaysUsUnifiedWorkspace({
           </div>
         )}
 
+      {/* UNIFIED APP HUB LAUNCHER */}
+      {activeSubTab === "hub" && (
+        <AppHubLauncher
+          entitlements={entitlements}
+          subscriptionStatus={subscriptionStatus}
+          activeProjectsCount={activeProjectsCount}
+          preferences={hubPrefs}
+          onLaunchEntry={handleLaunchHubEntry}
+          onOpenFirstSaleEngine={() => setActiveSubTab("first-sale")}
+          onOpenMemberships={() => setActiveSubTab("memberships")}
+          onOpenSettings={() => setActiveSubTab("settings")}
+          onToggleFavorite={handleToggleFavorite}
+          onToggleSection={handleToggleSection}
+        />
+      )}
 
-      {/* TAB: APPLICATIONS (Grid OR Active Launched App) */}
-      {activeSubTab === "applications" && (
-        <div className="space-y-6">
-          {activeAppObj ? (
-            <div className="space-y-6">
-              {/* Active App Header Bar */}
-              <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setActiveEcosystemAppId(null)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:underline cursor-pointer"
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" /> Back to {activeAppObj.category}
-                    </button>
-                    <span className="text-slate-300 dark:text-zinc-700">/</span>
-                    <span className="font-mono text-xs text-slate-500 dark:text-zinc-400">{activeAppObj.category}</span>
-                    <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${getAvailabilityTextClass(activeAppObj.availability)}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${getAvailabilityDotClass(activeAppObj.availability)}`} />
-                      {activeAppObj.availability}
-                    </span>
-                  </div>
-                  <h2 className="text-xl font-extrabold text-slate-950 dark:text-white">{activeAppObj.name}</h2>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">{activeAppObj.headline}</p>
-                </div>
-
-                {/* Quick App Switcher for Connected Apps */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeAppObj.connectedAppIds.slice(0, 3).map((connId) => {
-                    const conn = getEcosystemAppById(connId);
-                    if (!conn) return null;
-                    return (
-                      <button
-                        key={conn.id}
-                        type="button"
-                        onClick={() => handleLaunchApp(conn.id)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-[11px] font-semibold text-slate-700 dark:text-zinc-300 hover:border-indigo-400 cursor-pointer"
-                      >
-                        → {conn.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {activeAppObj.id === "topic-sniper" && <TopicSniper key={user?.uid} />}
-
-              {activeAppObj.id === "demandworks" && <DemandResearchPanel projects={projects} />}
-
-              {/* ProductWorks Full Digital Product Studio (includes preserved Quick-Launch Carousel Kit) */}
-              {activeAppObj.id === "productworks" && (
-                <ProductWorksStudio
-                  onNavigateToThreadsWorksLibrary={() => onNavigateToTab("calendar")}
-                  onOpenOriginalStudio={onOpenProductWorksStudio}
-                  onOpenEcosystemHandoff={handleOpenEcosystemHandoff}
-                />
-              )}
-
-              {/* Dedicated Operational Module (if applicable) */}
-              {renderOperationalModule(activeAppObj.id)}
-
-              {/* Companion Universal AI Studio (if app has registered AI tools) */}
-              {activeAppHasAiTools && (
-                <UniversalToolWorkspace
-                  key={activeAppObj.id}
-                  appId={activeAppObj.id}
-                  projects={projects}
-                  draftCache={draftCache}
-                  onUpdateDraftCache={(id, draft) =>
-                    setDraftCache((prev) => ({ ...prev, [id]: draft }))
-                  }
-                  incomingTransfer={
-                    incomingTransfer && incomingTransfer.targetAppId === activeAppObj.id
-                      ? incomingTransfer
-                      : null
-                  }
-                  onConsumeTransfer={() => setIncomingTransfer(null)}
-                  focusedAssetId={
-                    focusedHandoff && focusedHandoff.appId === activeAppObj.id
-                      ? focusedHandoff.recordId
-                      : null
-                  }
-                  onConsumeFocusedAsset={() => setFocusedHandoff(null)}
-                  onTransferToApp={handleTransferToApp}
-                  onSendBriefToThreadsWorks={handleSendBriefToThreadsWorks}
-                  onProfileSynced={onRefreshProfile}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-extrabold text-slate-950 dark:text-white">
-                    {activeCategory} ({categoryApps.length} Applications)
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-zinc-400">
-                    Launch any application below. Your profile, saved projects, and Shared Intelligence context travel automatically.
-                  </p>
-                </div>
-                <span className="font-mono text-xs text-slate-500 dark:text-zinc-400">
-                  {CONTENT_PAYS_US_APPS.length} Total Apps · 3 Permanent Categories
+      {/* LAUNCHED ECOSYSTEM APPLICATION */}
+      {activeSubTab === "applications" && activeAppObj && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleBackToHub}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700 dark:text-violet-400 hover:underline cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back to App Hub
+                </button>
+                <span className="text-slate-300 dark:text-zinc-700">/</span>
+                <span className="font-mono text-xs text-slate-500 dark:text-zinc-400">{activeAppObj.category}</span>
+                <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${getAvailabilityTextClass(activeAppObj.availability)}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${getAvailabilityDotClass(activeAppObj.availability)}`} />
+                  {activeAppObj.availability}
                 </span>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {categoryApps.map((app) => (
-                  <div
-                    key={app.id}
-                    className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 flex flex-col justify-between gap-4 hover:border-indigo-400 dark:hover:border-indigo-500/60 transition-colors"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                          {app.category}
-                        </span>
-                        <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${getAvailabilityTextClass(app.availability)}`}>
-                          <span className={`h-1.5 w-1.5 rounded-full ${getAvailabilityDotClass(app.availability)}`} />
-                          {app.availability}
-                        </span>
-                      </div>
-
-                      <div>
-                        <h3 className="text-base font-bold text-slate-950 dark:text-white">{app.name}</h3>
-                        <p className="text-xs font-medium text-indigo-700 dark:text-indigo-400 mt-0.5">{app.headline}</p>
-                      </div>
-
-                      <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
-                        {app.shortDescription}
-                      </p>
-
-                      {app.availabilityNote && (
-                        <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-500/20 rounded-lg px-2.5 py-1.5">
-                          {app.availabilityNote}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        aria-label={`Launch ${app.name}`}
-                        onClick={() => handleLaunchApp(app.id)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          app.id === "threadsworks"
-                            ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                            : "bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white"
-                        }`}
-                      >
-                        {app.id === "threadsworks" ? "Open Studio" : `Launch ${app.name}`}
-                        {app.id === "threadsworks" ? <ExternalLink className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
-                      </button>
-
-                      {draftCache[app.id] && (
-                        <span className="font-mono text-[10px] text-indigo-700 dark:text-indigo-400">
-                          Draft saved
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <h2 className="text-xl font-extrabold text-slate-950 dark:text-white">{activeAppObj.name}</h2>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">{activeAppObj.headline}</p>
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeAppObj.connectedAppIds.slice(0, 3).map((connId) => {
+                const conn = getEcosystemAppById(connId);
+                if (!conn) return null;
+                return (
+                  <button
+                    key={conn.id}
+                    type="button"
+                    onClick={() => handleLaunchApp(conn.id)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-[11px] font-semibold text-slate-700 dark:text-zinc-300 hover:border-violet-400 cursor-pointer"
+                  >
+                    → {conn.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {activeAppObj.id === "topic-sniper" && <TopicSniper key={user?.uid} />}
+          {activeAppObj.id === "demandworks" && <DemandResearchPanel projects={projects} />}
+
+          {activeAppObj.id === "productworks" && (
+            <ProductWorksStudio
+              onNavigateToThreadsWorksLibrary={() => onNavigateToTab("calendar")}
+              onOpenOriginalStudio={onOpenProductWorksStudio}
+              onOpenEcosystemHandoff={handleOpenEcosystemHandoff}
+            />
+          )}
+
+          {renderOperationalModule(activeAppObj.id)}
+
+          {activeAppHasAiTools && (
+            <UniversalToolWorkspace
+              key={activeAppObj.id}
+              appId={activeAppObj.id}
+              projects={projects}
+              draftCache={draftCache}
+              onUpdateDraftCache={(id, draft) =>
+                setDraftCache((prev) => ({ ...prev, [id]: draft }))
+              }
+              incomingTransfer={
+                incomingTransfer && incomingTransfer.targetAppId === activeAppObj.id
+                  ? incomingTransfer
+                  : null
+              }
+              onConsumeTransfer={() => setIncomingTransfer(null)}
+              focusedAssetId={
+                focusedHandoff && focusedHandoff.appId === activeAppObj.id
+                  ? focusedHandoff.recordId
+                  : null
+              }
+              onConsumeFocusedAsset={() => setFocusedHandoff(null)}
+              onTransferToApp={handleTransferToApp}
+              onSendBriefToThreadsWorks={handleSendBriefToThreadsWorks}
+              onProfileSynced={onRefreshProfile}
+            />
           )}
         </div>
       )}
 
-      {/* TAB: FIRST SALE ENGINE */}
+      {/* SUB-VIEW: FIRST SALE ENGINE */}
       {activeSubTab === "first-sale" && (
-        <FirstSaleEnginePanel
-          onLaunchApp={handleLaunchApp}
-          onLaunchThreadsWorks={() => onNavigateToTab("engine")}
-        />
+        <div className="space-y-5">
+          {renderSubViewBackBar("First Sale Engine")}
+          <FirstSaleEnginePanel
+            onLaunchApp={handleLaunchApp}
+            onLaunchThreadsWorks={() => onNavigateToTab("engine")}
+          />
+        </div>
       )}
 
-      {/* TAB: CONTENTPAYSUS ACADEMY */}
+      {/* SUB-VIEW: PARTNER HUB (Centralized Affiliate Dashboard) */}
+      {activeSubTab === "partner-hub" && (
+        <div className="space-y-5">
+          {renderSubViewBackBar("Partner Hub")}
+          <PartnerHubView userEmail={profile?.email || user?.email} />
+        </div>
+      )}
+
+      {/* SUB-VIEW: POST RESPONDER (Direct Access, Preserving Screenshot/Image Support) */}
+      {activeSubTab === "post-responder" && (
+        <div className="space-y-5">
+          {renderSubViewBackBar("Post Responder")}
+          <PostResponder />
+        </div>
+      )}
+
+      {/* SUB-VIEW: MESSENGER (Direct Access) */}
+      {activeSubTab === "messenger" && (
+        <div className="space-y-5">
+          {renderSubViewBackBar("Messenger")}
+          <TheMessenger profile={profile} subscriptionStatus={subscriptionStatus} />
+        </div>
+      )}
+
+      {/* SUB-VIEW: CONTENTPAYSUS ACADEMY */}
       {activeSubTab === "academy" && (
-        <ContentPaysUsAcademyView
-          embeddedInWorkspace
-          isAuthenticated={Boolean(user?.uid)}
-          learnerDisplayName={user?.displayName || user?.email || ""}
-          onLaunchApp={handleLaunchApp}
-          onNavigateWorkspaceTab={(tab) => {
-            if (tab === "projects") {
-              setActiveSubTab("projects");
-              return;
-            }
-            onNavigateToTab(tab);
-          }}
-        />
+        <div className="space-y-5">
+          {renderSubViewBackBar("ContentPaysUs Academy")}
+          <ContentPaysUsAcademyView
+            embeddedInWorkspace
+            isAuthenticated={Boolean(user?.uid)}
+            learnerDisplayName={user?.displayName || user?.email || ""}
+            onLaunchApp={handleLaunchApp}
+            onNavigateWorkspaceTab={(tab) => {
+              if (tab === "projects") {
+                setActiveSubTab("projects");
+                return;
+              }
+              onNavigateToTab(tab);
+            }}
+          />
+        </div>
       )}
 
-      {activeSubTab === "memberships" && <MembershipPanel key={user?.uid} onOpenThreadsWorksPricing={() => onNavigateToTab("pricing")} />}
+      {/* SUB-VIEW: MEMBERSHIPS */}
+      {activeSubTab === "memberships" && (
+        <div className="space-y-5">
+          {renderSubViewBackBar("Memberships")}
+          <MembershipPanel key={user?.uid} onOpenThreadsWorksPricing={() => onNavigateToTab("pricing")} />
+        </div>
+      )}
 
-      {/* TAB: SHARED INTELLIGENCE MEMORY */}
+      {/* SUB-VIEW: SHARED INTELLIGENCE MEMORY */}
       {activeSubTab === "memory" && (
         <div className="space-y-6">
+          {renderSubViewBackBar("Memory & Shared Intelligence")}
           <BusinessDiscoveryCard compact onProfileSynced={() => onRefreshProfile()} />
           <SharedIntelligenceMemoryPanel />
         </div>
       )}
 
-      {/* TAB: SHARED PROJECTS */}
+      {/* SUB-VIEW: SHARED PROJECTS */}
       {activeSubTab === "projects" && (
         <div className="space-y-5">
+          {renderSubViewBackBar("Shared Creator Projects")}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-extrabold text-slate-950 dark:text-white">Shared Creator Projects</h2>
@@ -833,7 +870,7 @@ export function ContentPaysUsUnifiedWorkspace({
               type="button"
               aria-label="Create New Ecosystem Project"
               onClick={handleOpenCreateModal}
-              className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="h-4 w-4" /> New Project
             </button>
@@ -841,7 +878,7 @@ export function ContentPaysUsUnifiedWorkspace({
 
           {projectLoadStatus === "loading" ? (
             <div className="flex items-center gap-2 py-8 text-xs text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> Loading projects...
+              <Loader2 className="h-4 w-4 animate-spin text-violet-600" /> Loading projects...
             </div>
           ) : projectLoadStatus === "permission_denied" ? (
             <div
@@ -912,7 +949,7 @@ export function ContentPaysUsUnifiedWorkspace({
               <button
                 type="button"
                 onClick={handleOpenCreateModal}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white cursor-pointer inline-flex items-center gap-1.5"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-violet-600 text-white cursor-pointer inline-flex items-center gap-1.5"
               >
                 <Plus className="h-3.5 w-3.5" /> Create Project
               </button>
@@ -940,7 +977,7 @@ export function ContentPaysUsUnifiedWorkspace({
                       </span>
                     </div>
                     <h3 className="text-base font-bold text-slate-950 dark:text-white">{proj.name}</h3>
-                    <p className="text-xs font-medium text-indigo-700 dark:text-indigo-400 mt-1">{proj.objective}</p>
+                    <p className="text-xs font-medium text-violet-700 dark:text-violet-400 mt-1">{proj.objective}</p>
                     {proj.description && (
                       <p className="text-xs text-slate-600 dark:text-zinc-400 mt-2">{proj.description}</p>
                     )}
@@ -952,7 +989,7 @@ export function ContentPaysUsUnifiedWorkspace({
                           key={id}
                           type="button"
                           onClick={() => handleLaunchApp(id)}
-                          className="px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-mono text-[10px] uppercase hover:text-indigo-600 cursor-pointer"
+                          className="px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 font-mono text-[10px] uppercase hover:text-violet-600 cursor-pointer"
                         >
                           {id}
                         </button>
@@ -962,7 +999,7 @@ export function ContentPaysUsUnifiedWorkspace({
                       <button
                         type="button"
                         onClick={() => handleOpenEditModal(proj)}
-                        className="text-xs text-indigo-700 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer font-semibold"
+                        className="text-xs text-violet-700 dark:text-violet-400 hover:underline flex items-center gap-1 cursor-pointer font-semibold"
                       >
                         <Edit3 className="h-3.5 w-3.5" /> Edit
                       </button>
@@ -1072,7 +1109,7 @@ export function ContentPaysUsUnifiedWorkspace({
                             key={app.id}
                             className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] font-medium cursor-pointer border transition-colors ${
                               checked
-                                ? "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-500/60 text-indigo-900 dark:text-indigo-200"
+                                ? "bg-violet-50 dark:bg-violet-950/40 border-violet-400 dark:border-violet-500/60 text-violet-900 dark:text-violet-200"
                                 : "bg-white dark:bg-[#111115] border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:border-slate-300"
                             }`}
                           >
@@ -1080,7 +1117,7 @@ export function ContentPaysUsUnifiedWorkspace({
                               type="checkbox"
                               checked={checked}
                               onChange={() => handleToggleAppSelection(app.id)}
-                              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
                             />
                             <span className="truncate">{app.name}</span>
                           </label>
@@ -1119,7 +1156,7 @@ export function ContentPaysUsUnifiedWorkspace({
                     <button
                       type="submit"
                       disabled={submittingProject || selectedAppIds.length === 0}
-                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                      className="px-4 py-2 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
                     >
                       {submittingProject && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       {editingProjectId ? "Save Changes" : "Create Project"}
@@ -1132,41 +1169,21 @@ export function ContentPaysUsUnifiedWorkspace({
         </div>
       )}
 
-      {/* TAB: SETTINGS */}
+      {/* SUB-VIEW: CONSOLIDATED SETTINGS */}
       {activeSubTab === "settings" && (
-        <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-6 max-w-3xl space-y-5">
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-950 dark:text-white">Creator Identity &amp; Plan</h2>
-            <p className="text-xs text-slate-600 dark:text-zinc-400">
-              One shared account, subscription entitlement, and voice profile across all {CONTENT_PAYS_US_APPS.length} ContentPaysUs applications.
-            </p>
-          </div>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11]">
-              <div>
-                <div className="text-xs font-bold text-slate-950 dark:text-white">{profile?.email || user?.email}</div>
-                <div className="text-[11px] font-mono text-slate-500">UID: {user?.uid}</div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full font-mono text-[11px] font-bold uppercase bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border border-indigo-500/20">
-                {subscriptionStatus || "free"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11]">
-              <div>
-                <div className="text-xs font-bold text-slate-950 dark:text-white">Creator Voice, Offer &amp; Business DNA</div>
-                <div className="text-xs text-slate-600 dark:text-zinc-400">Shared automatically with ThreadsWorks and all ContentPaysUs AI tools.</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateToTab("profile")}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
-              >
-                Edit Profile
-              </button>
-            </div>
-          </div>
+        <div className="space-y-5">
+          {renderSubViewBackBar("Settings")}
+          <AppHubSettingsPanel
+            user={user}
+            profile={profile}
+            subscriptionStatus={subscriptionStatus}
+            entitlements={entitlements}
+            onNavigateToProfile={() => onNavigateToTab("profile")}
+            onOpenMemberships={() => setActiveSubTab("memberships")}
+          />
         </div>
       )}
+
       <BusinessDiscoveryModal
         isOpen={discoveryModalOpen}
         initialMode={discoveryModalMode}

@@ -7,11 +7,11 @@ interface MobileBottomNavProps {
 }
 
 export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBottomNavProps) {
-  const isCreate = activeTab === "create" || activeTab === "engine";
+  const isCreate = activeTab === "create" || activeTab === "engine" || activeTab === "responder" || activeTab === "messenger";
   const isWorkspace = activeTab === "apps" || activeTab === "dashboard";
   const isCalendar = activeTab === "calendar";
   const isAnalytics = activeTab === "analytics";
-  const isProfile = activeTab === "profile" || activeTab === "identity" || activeTab === "business" || activeTab === "settings" || activeTab === "partner";
+  const isProfile = activeTab === "profile" || activeTab === "identity" || activeTab === "business" || activeTab === "settings" || activeTab === "partner" || activeTab === "share";
 
   return (
     <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-bg-sidebar/95 backdrop-blur-md border-t border-border-primary pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 px-1 md:hidden select-none shadow-[0_-2px_10px_rgba(15,23,42,0.06)] dark:shadow-none">
@@ -28,7 +28,7 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
           <span className="text-[10px] tracking-tight whitespace-nowrap">Content</span>
         </button>
 
-        {/* Workspace */}
+        {/* App Hub */}
         <button
           id="mobile-nav-workspace"
           onClick={() => {
@@ -42,7 +42,7 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
           }`}
         >
           <LayoutGrid className={`w-4 h-4 ${isWorkspace ? "text-brand-text dark:text-purple-400" : ""}`} />
-          <span className="text-[10px] tracking-tight whitespace-nowrap">Workspace</span>
+          <span className="text-[10px] tracking-tight whitespace-nowrap">App Hub</span>
         </button>
 
         {/* Calendar */}

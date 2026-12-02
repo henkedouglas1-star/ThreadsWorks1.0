@@ -158,6 +158,10 @@ const urlToTab: Record<string, string> = {
   "/partner-hub": "partner",
   "/affiliate": "partner",
   "/affiliates": "partner",
+  "/share-earn": "share",
+  "/post-responder": "responder",
+  "/messenger": "messenger",
+  "/app-hub": "apps",
   "/intelligence": "engine",
   "/adaptive-intelligence": "engine",
   "/influencer": "influencer",
@@ -168,8 +172,10 @@ const urlToTab: Record<string, string> = {
 const tabToUrl: Record<string, string> = {
   engine: "/create",
   create: "/create",
-  apps: "/apps",
-  dashboard: "/apps",
+  responder: "/post-responder",
+  messenger: "/messenger",
+  apps: "/app-hub",
+  dashboard: "/app-hub",
   profile: "/profile",
   identity: "/profile",
   business: "/profile",
@@ -184,6 +190,7 @@ const tabToUrl: Record<string, string> = {
   intelligence: "/create",
   strategy: "/create",
   partner: "/partner-hub",
+  share: "/share-earn",
   influencer: "/influencers"
 };
 
@@ -191,6 +198,18 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   engine: {
     title: "AI Threads Writer Workspace | ThreadsWorks",
     description: "Draft Meta Threads posts, multi-part threads, and opening hooks calibrated to your Creator Profile."
+  },
+  responder: {
+    title: "Post Responder | ThreadsWorks",
+    description: "Reply to Threads posts and screenshots in your authentic voice."
+  },
+  messenger: {
+    title: "Messenger | ThreadsWorks",
+    description: "Draft authentic DMs and buyer conversations inside ThreadsWorks."
+  },
+  apps: {
+    title: "App Hub — ContentPaysUs Creator OS | ThreadsWorks",
+    description: "Everything you need to build your creator business in one unified App Hub."
   },
   calendar: {
     title: "Threads Content Calendar & Scheduling | ThreadsWorks",
@@ -211,6 +230,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   partner: {
     title: "ThreadsWorks Partner Hub",
     description: "Manage your ThreadsWorks affiliate link, referrals, and commissions."
+  },
+  share: {
+    title: "Share & Earn — ThreadsWorks Partner Program",
+    description: "Share your personal ThreadsWorks referral link and earn recurring affiliate commissions."
   },
   influencer: {
     title: "Influencer Intelligence | ThreadsWorks",
@@ -1191,7 +1214,7 @@ function MainApp() {
     } else if (currentPath.startsWith("/applications/")) {
       const appId = currentPath.replace("/applications/", "").trim();
       content = <ContentPaysUsAppDetail appId={appId} onNavigate={handlePublicNavigate} />;
-    } else if (currentPath === "/how-to-start") {
+    } else if (currentPath === "/how-to-start" || currentPath === "/start") {
       content = (
         <ContentPaysUsHowToStart
           onNavigate={handlePublicNavigate}
@@ -1329,13 +1352,20 @@ function MainApp() {
               <p className="text-xs text-text-muted mt-4 font-medium">Loading workspace...</p>
             </div>
           }>
-            {(activeTab === "engine" || activeTab === "create") && (
+            {(activeTab === "engine" || activeTab === "create" || activeTab === "responder" || activeTab === "messenger") && (
               <div className="animate-fade-in">
                 <ContentEngineView 
                   profile={profile} 
                   onNavigateToTab={setActiveTab} 
                   onRefreshProfile={handleRefreshProfile}
                   subscriptionStatus={subscriptionStatus}
+                  initialEngineMode={
+                    activeTab === "responder"
+                      ? "responder"
+                      : activeTab === "messenger"
+                      ? "messenger"
+                      : "create"
+                  }
                 />
               </div>
             )}
@@ -1353,7 +1383,7 @@ function MainApp() {
               </div>
             )}
 
-            {(activeTab === "profile" || activeTab === "identity" || activeTab === "business" || activeTab === "settings" || activeTab === "partner") && (
+            {(activeTab === "profile" || activeTab === "identity" || activeTab === "business" || activeTab === "settings" || activeTab === "partner" || activeTab === "share") && (
               <div className="animate-fade-in">
                 <ProfileView 
                   profile={profile} 
@@ -1363,6 +1393,8 @@ function MainApp() {
                   initialSubTab={
                     activeTab === "partner" 
                       ? "partner" 
+                      : activeTab === "share"
+                      ? "share"
                       : activeTab === "business" 
                       ? "business" 
                       : activeTab === "settings" 
