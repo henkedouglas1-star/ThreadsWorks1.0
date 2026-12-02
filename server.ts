@@ -4,7 +4,7 @@ import { readMembershipAccess } from "./server/membershipAccessService";
 import { createBulkScheduleRouter } from "./server/bulkScheduleRouter";
 import { createPostArtRouter } from "./server/postArtRouter";
 import { MAX_CONTENT_BATCH_SIZE, DEFAULT_CONTENT_BATCH_SIZE, CONTENT_BATCH_TARGET_MS } from "./contentBatchConfig";
-import { computeAdaptiveChunkSize, computeBatchExecutionProfile, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, executeChunkWithSplitRecovery, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo, GenerationFailureDiagnostics } from "./server/contentBatchContract";
+import { computeAdaptiveChunkSize, computeBatchExecutionProfile, planDurableWaveChunks, PreparedJobContextCache, buildCompactReviewAssignment, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, executeChunkWithSplitRecovery, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo, GenerationFailureDiagnostics } from "./server/contentBatchContract";
 import { buildGatedWriteContext, resolveWritingLengthPlan, resolveEffectivePostCount, extractExplicitPostCount } from "./server/writeContextGate";
 import { planSmallBatchAiDecideParts, buildRollingLedger, planBatchSlots, buildCompactExclusionSummary, detectFormulaicOpener, checkDraftNovelty } from "./server/writeDiversityEngine";
 import { composeBatchWriterSystemInstruction, composeReviewerSystemInstruction, composeSingleWriteSystemInstruction } from "./server/writePromptComposer";
@@ -6796,6 +6796,35 @@ function buildIncrementalPreviewPosts(acceptedDrafts: any[], category: string): 
   });
 }
 
+interface PreparedDurableJobContext {
+  resolvedContext: any;
+  snapshot: any;
+  contentRequest: string;
+  gated: any;
+  writingPlan: any;
+  characterLimit: number;
+  partCount: number | null | undefined;
+  ctaPreferences: any;
+  ctaOff: boolean;
+  destinations: any[];
+  allowedUrls: string[];
+  allowPartialResults: boolean;
+  diversityLedger: any;
+  slotPlan: any[];
+  executionProfile: ReturnType<typeof computeBatchExecutionProfile>;
+  chunkSize: number;
+  chunkCount: number;
+  generationContract: any;
+  systemInstruction: string;
+  reviewerSystemInstruction: string;
+  staticSettings: Record<string, unknown>;
+}
+
+const preparedDurableJobContextCache = new PreparedJobContextCache<PreparedDurableJobContext>({
+  ttlMs: 10 * 60 * 1000,
+  maxEntries: 200
+});
+
 async function executeDurableGenerationStep(params: {
   job: ContentGenerationJobRecord;
   leaseOwner: string;
@@ -6832,91 +6861,173 @@ async function executeDurableGenerationStep(params: {
         errorCode: (f.errorCode as any) || "NETWORK_ERROR"
       }))
     : [];
+  const stageTimings = {
+    waveCount: state.stageTimings?.waveCount ?? 0,
+    parallelWaves: state.stageTimings?.parallelWaves ?? 0,
+    contextCacheHits: state.stageTimings?.contextCacheHits ?? 0,
+    resolveContextMs: state.stageTimings?.resolveContextMs ?? 0,
+    writerMs: state.stageTimings?.writerMs ?? 0,
+    reviewMs: state.stageTimings?.reviewMs ?? 0,
+    repairMs: state.stageTimings?.repairMs ?? 0,
+    checkpointMs: state.stageTimings?.checkpointMs ?? 0
+  };
 
   try {
     const effectiveTabId = state.effectiveTabId || body.selectedSavedTabId || body.savedTabId || body.savedTab?.id;
-    const tCtx = Date.now();
-    const [resolvedContext, snapshot] = await Promise.all([
-      resolveCreatorContextForGeneration(serverDb, activeUserId, effectiveTabId, body),
-      getOrBuildGenerationIntelligenceSnapshot(serverDb, activeUserId, effectiveTabId)
-    ]);
-    const resolveContextMs = Date.now() - tCtx;
-
-    const contentRequest = resolveBatchRequest(body);
     const postCount = state.postCount;
-    const gated = buildGatedWriteContext(resolvedContext, body, contentRequest);
-    const writingPlan = gated.writingPlan;
-    const characterLimit = gated.directives.characterLimit;
-    const partCount = gated.directives.partCount;
-    const ctaPreferences = gated.directives.ctaPreferences;
-    const ctaOff = gated.directives.ctaOff;
-    const destinations = gated.directives.destinations;
-    const allowedUrls = gated.allowedUrls;
-    const allowPartialResults = body.allowPartialResults === true || postCount >= 4;
+    const tCtx = Date.now();
+    let prepared = preparedDurableJobContextCache.get(jobId);
+    let resolveContextMs = 0;
+    if (prepared) {
+      stageTimings.contextCacheHits++;
+    } else {
+      const [resolvedContext, snapshot] = await Promise.all([
+        resolveCreatorContextForGeneration(serverDb, activeUserId, effectiveTabId, body),
+        getOrBuildGenerationIntelligenceSnapshot(serverDb, activeUserId, effectiveTabId)
+      ]);
+      resolveContextMs = Date.now() - tCtx;
+      stageTimings.resolveContextMs += resolveContextMs;
 
-    const diversityLedger = buildRollingLedger(
+      const contentRequest = resolveBatchRequest(body);
+      const gated = buildGatedWriteContext(resolvedContext, body, contentRequest);
+      const writingPlan = gated.writingPlan;
+      const characterLimit = gated.directives.characterLimit;
+      const partCount = gated.directives.partCount;
+      const ctaPreferences = gated.directives.ctaPreferences;
+      const ctaOff = gated.directives.ctaOff;
+      const destinations = gated.directives.destinations;
+      const allowedUrls = gated.allowedUrls;
+      const allowPartialResults = body.allowPartialResults === true || postCount >= 4;
+
+      const diversityLedger = buildRollingLedger(
+        snapshot,
+        Array.isArray(body.recentLibraryPosts) ? body.recentLibraryPosts : [],
+        Array.isArray(body.previousHooks) ? body.previousHooks : [],
+        Array.isArray(body.previousAngles) ? body.previousAngles : []
+      );
+      const initialSlotPlan = planBatchSlots({
+        count: postCount,
+        ledger: diversityLedger,
+        partCount,
+        requestedAngle: gated.directives.activeStrategicAngle,
+        writingPlan,
+        randomSeed: state.randomSeed
+      });
+      const slotPlan = partCount == null
+        ? planSmallBatchAiDecideParts(initialSlotPlan, writingPlan)
+        : initialSlotPlan;
+
+      const parallelEnabled = postCount >= 4 && process.env.CONTENT_BATCH_PARALLEL_ENABLED !== "false";
+      const baseChunkSize = computeAdaptiveChunkSize(postCount, writingPlan, slotPlan);
+      const executionProfile = computeBatchExecutionProfile(postCount, baseChunkSize, parallelEnabled);
+      const chunkSize = state.chunkSize || executionProfile.chunkSize;
+      const chunkCount = Math.ceil(postCount / chunkSize);
+
+      const baseContract = createUniversalGenerationContract({
+        generationMode: postCount === 1 ? "single" : "batch",
+        requestedBatchSize: postCount,
+        writingPlan,
+        characterLimit,
+        ctaOff,
+        businessRelevance: gated.businessRelevance,
+        slotPlan
+      });
+      const generationContract = {
+        ...baseContract,
+        chunkSize,
+        chunkCount
+      };
+      const systemInstruction = composeBatchWriterSystemInstruction(gated);
+      const reviewerSystemInstruction = composeReviewerSystemInstruction();
+      const staticSettings = {
+        category,
+        totalPosts: postCount,
+        characterLimit,
+        partCount: partCount || "auto",
+        sentencesPerPart: gated.directives.sentencesPerPart,
+        writingPlan,
+        angle: gated.directives.activeStrategicAngle,
+        ctaPreferences,
+        activeCta: gated.directives.activeCta,
+        destinations
+      };
+
+      prepared = {
+        resolvedContext,
+        snapshot,
+        contentRequest,
+        gated,
+        writingPlan,
+        characterLimit,
+        partCount,
+        ctaPreferences,
+        ctaOff,
+        destinations,
+        allowedUrls,
+        allowPartialResults,
+        diversityLedger,
+        slotPlan,
+        executionProfile,
+        chunkSize,
+        chunkCount,
+        generationContract,
+        systemInstruction,
+        reviewerSystemInstruction,
+        staticSettings
+      };
+      preparedDurableJobContextCache.set(jobId, prepared);
+    }
+
+    const {
       snapshot,
-      Array.isArray(body.recentLibraryPosts) ? body.recentLibraryPosts : [],
-      Array.isArray(body.previousHooks) ? body.previousHooks : [],
-      Array.isArray(body.previousAngles) ? body.previousAngles : []
-    );
-    const initialSlotPlan = planBatchSlots({
-      count: postCount,
-      ledger: diversityLedger,
-      partCount,
-      requestedAngle: gated.directives.activeStrategicAngle,
+      contentRequest,
+      gated,
       writingPlan,
-      randomSeed: state.randomSeed
-    });
-    const slotPlan = partCount == null
-      ? planSmallBatchAiDecideParts(initialSlotPlan, writingPlan)
-      : initialSlotPlan;
+      characterLimit,
+      partCount,
+      ctaOff,
+      destinations,
+      allowedUrls,
+      allowPartialResults,
+      diversityLedger,
+      slotPlan,
+      executionProfile,
+      chunkSize,
+      chunkCount,
+      generationContract,
+      systemInstruction,
+      reviewerSystemInstruction,
+      staticSettings
+    } = prepared;
 
-    const parallelEnabled = postCount >= 4 && process.env.CONTENT_BATCH_PARALLEL_ENABLED !== "false";
-    const baseChunkSize = computeAdaptiveChunkSize(postCount, writingPlan, slotPlan);
-    const executionProfile = computeBatchExecutionProfile(postCount, baseChunkSize, parallelEnabled);
-    const chunkSize = state.chunkSize || executionProfile.chunkSize;
-    const chunkCount = Math.ceil(postCount / chunkSize);
     diagWritingPlan = writingPlan;
     diagSlotPlan = slotPlan;
     diagChunkSize = chunkSize;
     diagChunkCount = chunkCount;
 
-    const baseContract = createUniversalGenerationContract({
-      generationMode: postCount === 1 ? "single" : "batch",
-      requestedBatchSize: postCount,
-      writingPlan,
-      characterLimit,
-      ctaOff,
-      businessRelevance: gated.businessRelevance,
-      slotPlan
-    });
-    const generationContract = {
-      ...baseContract,
-      chunkSize,
-      chunkCount
-    };
-
     const offset = state.nextOffset;
     if (offset < postCount) {
-      const currentChunkNum = Math.floor(offset / chunkSize) + 1;
-      const expected = Math.min(chunkSize, postCount - offset);
-      const slotNumbers = Array.from({ length: expected }, (_, i) => offset + i + 1);
-      const chunkPlannedParts = slotNumbers.reduce(
-        (sum, slotNum) => sum + (slotPlan[slotNum - 1]?.targetParts ?? writingPlan.recommendedParts),
-        0
+      const waveChunks = planDurableWaveChunks(
+        offset,
+        postCount,
+        chunkSize,
+        executionProfile.durableWaveConcurrency
       );
+      stageTimings.waveCount++;
+      if (waveChunks.length > 1) {
+        stageTimings.parallelWaves++;
+      }
 
       const ai = getAI();
       const chunkDeadline = Date.now() + executionProfile.chunkStepBudgetMs;
-      const ensureChunkTime = () => {
+      const ensureChunkTime = (chunkLabel?: string) => {
         if (isAborted() || Date.now() >= chunkDeadline) {
           diagTimeoutSource = isAborted() ? "client_aborted" : "chunk_step_deadline";
           throw new GenerationPipelineError(
             "NETWORK_ERROR",
             isAborted()
               ? "Generation request was cancelled before completion."
-              : `Chunk ${currentChunkNum} of ${chunkCount} exceeded its per-step execution budget. Please retry.`,
+              : `${chunkLabel || "Generation wave"} exceeded its per-step execution budget. Please retry.`,
             { httpStatus: 504, retryable: true }
           );
         }
@@ -6946,21 +7057,6 @@ async function executeDurableGenerationStep(params: {
         }
       };
 
-      const systemInstruction = composeBatchWriterSystemInstruction(gated);
-      const reviewerSystemInstruction = composeReviewerSystemInstruction();
-      const staticSettings = {
-        category,
-        totalPosts: postCount,
-        characterLimit,
-        partCount: partCount || "auto",
-        sentencesPerPart: gated.directives.sentencesPerPart,
-        writingPlan,
-        angle: gated.directives.activeStrategicAngle,
-        ctaPreferences,
-        activeCta: gated.directives.activeCta,
-        destinations
-      };
-
       const buildAssignment = (slots: number[], priorDrafts: any[]) => ({
         contentRequest,
         facts: gated.factsPayload,
@@ -6978,16 +7074,26 @@ async function executeDurableGenerationStep(params: {
         exclusionHistory: buildCompactExclusionSummary(priorDrafts, diversityLedger)
       });
 
-      const buildReviewAssignment = (slots: number[], priorDrafts: any[]) => ({
-        contentRequest,
-        facts: gated.factsPayload,
-        settings: {
-          ...staticSettings,
-          postNumbers: [slots[0], slots[slots.length - 1]],
-          lockedOpening: slots[0] === 1 ? gated.directives.lockedOpeningHook : null
-        },
-        exclusionHistory: buildCompactExclusionSummary(priorDrafts, diversityLedger)
-      });
+      const buildReviewAssignment = (slots: number[], priorDrafts: any[]) => {
+        const priorHooks = [
+          ...priorDrafts.map((d: any) => String(d?.hook || "")).filter(Boolean),
+          ...(Array.isArray(diversityLedger?.recentHooks) ? diversityLedger.recentHooks : [])
+        ];
+        return buildCompactReviewAssignment({
+          contentRequest,
+          facts: gated.factsPayload,
+          slots,
+          characterLimit,
+          partCount,
+          minParts: writingPlan.minParts,
+          maxParts: writingPlan.maxParts,
+          ctaOff,
+          activeCta: gated.directives.activeCta,
+          businessRelevance: gated.businessRelevance,
+          lockedOpening: slots[0] === 1 ? gated.directives.lockedOpeningHook : null,
+          priorHooks
+        });
+      };
 
       const reviewCandidateDrafts = async (
         draftsToReview: Array<{ slotNumber: number; draft: any }>,
@@ -6996,50 +7102,55 @@ async function executeDurableGenerationStep(params: {
         ensureChunkTime();
         diagCurrentStage = "editorial_review";
         modelCallCount++;
-        const slots = draftsToReview.map(d => d.slotNumber);
-        const assignment = buildReviewAssignment(slots, acceptedPrior);
-        const review = await callGenerateContentWithRetry(ai, {
-          model: THREADSWORKS_MODELS.FLASH_LITE_35,
-          optimizationTaskId: "REVIEW_CONTENT_BATCH",
-          optimizationComplexity: "LEVEL_1_LIGHT",
-          strictContentGeneration: true,
-          timeoutMs: executionProfile.durableReviewCallTimeoutMs,
-          deadlineAtMs: chunkDeadline,
-          contents: JSON.stringify({
-            assignment,
-            drafts: draftsToReview.map(({ slotNumber, draft }) => ({
-              slotNumber,
-              title: draft.title,
-              hook: draft.hook,
-              threadParts: draft.threadParts,
-              cta: draft.cta,
-              ctaDecision: draft.ctaDecision
-            }))
-          }),
-          config: {
-            maxOutputTokens: 2500,
-            responseMimeType: "application/json",
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-            httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.durableReviewCallTimeoutMs, chunkDeadline - Date.now())) },
-            systemInstruction: reviewerSystemInstruction,
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  slotNumber: { type: Type.INTEGER },
-                  passed: { type: Type.BOOLEAN },
-                  defects: { type: Type.ARRAY, items: { type: Type.STRING } }
-                },
-                required: ["slotNumber", "passed", "defects"]
+        const tRev = Date.now();
+        try {
+          const slots = draftsToReview.map(d => d.slotNumber);
+          const assignment = buildReviewAssignment(slots, acceptedPrior);
+          const review = await callGenerateContentWithRetry(ai, {
+            model: THREADSWORKS_MODELS.FLASH_LITE_35,
+            optimizationTaskId: "REVIEW_CONTENT_BATCH",
+            optimizationComplexity: "LEVEL_1_LIGHT",
+            strictContentGeneration: true,
+            timeoutMs: executionProfile.durableReviewCallTimeoutMs,
+            deadlineAtMs: chunkDeadline,
+            contents: JSON.stringify({
+              assignment,
+              drafts: draftsToReview.map(({ slotNumber, draft }) => ({
+                slotNumber,
+                title: draft.title,
+                hook: draft.hook,
+                threadParts: draft.threadParts,
+                cta: draft.cta,
+                ctaDecision: draft.ctaDecision
+              }))
+            }),
+            config: {
+              maxOutputTokens: 2500,
+              responseMimeType: "application/json",
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.durableReviewCallTimeoutMs, chunkDeadline - Date.now())) },
+              systemInstruction: reviewerSystemInstruction,
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    slotNumber: { type: Type.INTEGER },
+                    passed: { type: Type.BOOLEAN },
+                    defects: { type: Type.ARRAY, items: { type: Type.STRING } }
+                  },
+                  required: ["slotNumber", "passed", "defects"]
+                }
               }
             }
+          });
+          if (review.isSimulated) {
+            throw new GenerationPipelineError("PROVIDER_ERROR", "AI review is unavailable.", { httpStatus: 503, retryable: true });
           }
-        });
-        if (review.isSimulated) {
-          throw new GenerationPipelineError("PROVIDER_ERROR", "AI review is unavailable.", { httpStatus: 503, retryable: true });
+          return parseModelJsonOrThrow(review.text, "Editorial review");
+        } finally {
+          stageTimings.reviewMs += Date.now() - tRev;
         }
-        return parseModelJsonOrThrow(review.text, "Editorial review");
       };
 
       const generateRawChunk = async (
@@ -7052,87 +7163,60 @@ async function executeDurableGenerationStep(params: {
         ensureChunkTime();
         diagCurrentStage = expectedCount === 1 ? "writer_single_slot" : "writer_chunk";
         modelCallCount++;
-        const assignment = buildAssignment(slots, priorDrafts);
-        const perCallTimeoutMs =
-          expectedCount === 1
-            ? executionProfile.durableSingleSlotCallTimeoutMs
-            : executionProfile.durableWriterCallTimeoutMs;
-        const response = await callGenerateContentWithRetry(ai, {
-          model: THREADSWORKS_MODELS.FLASH_36,
-          optimizationTaskId: "GENERATE_POSTS_BATCH",
-          optimizationComplexity: "LEVEL_2_STANDARD",
-          strictContentGeneration: true,
-          timeoutMs: perCallTimeoutMs,
-          deadlineAtMs: chunkDeadline,
-          contents: JSON.stringify({
-            ...assignment,
-            expectedCount,
-            schemaRetryFeedback: schemaRetryFeedback || undefined
-          }),
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            maxOutputTokens: Math.min(12000, Math.max(5500, plannedParts * 550 + 2200)),
-            httpOptions: { timeout: Math.max(1000, Math.min(perCallTimeoutMs, chunkDeadline - Date.now())) },
-            responseSchema: { type: Type.ARRAY, items: draftObjectSchema }
-          }
-        });
-        if (response.isSimulated) {
-          throw new GenerationPipelineError("PROVIDER_ERROR", "AI generation is unavailable; no simulated drafts were created.", {
-            httpStatus: 503,
-            retryable: true
+        const tWrite = Date.now();
+        try {
+          const assignment = buildAssignment(slots, priorDrafts);
+          const perCallTimeoutMs =
+            expectedCount === 1
+              ? executionProfile.durableSingleSlotCallTimeoutMs
+              : executionProfile.durableWriterCallTimeoutMs;
+          const response = await callGenerateContentWithRetry(ai, {
+            model: THREADSWORKS_MODELS.FLASH_36,
+            optimizationTaskId: "GENERATE_POSTS_BATCH",
+            optimizationComplexity: "LEVEL_2_STANDARD",
+            strictContentGeneration: true,
+            timeoutMs: perCallTimeoutMs,
+            deadlineAtMs: chunkDeadline,
+            contents: JSON.stringify({
+              ...assignment,
+              expectedCount,
+              schemaRetryFeedback: schemaRetryFeedback || undefined
+            }),
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              maxOutputTokens: Math.min(12000, Math.max(5500, plannedParts * 550 + 2200)),
+              httpOptions: { timeout: Math.max(1000, Math.min(perCallTimeoutMs, chunkDeadline - Date.now())) },
+              responseSchema: { type: Type.ARRAY, items: draftObjectSchema }
+            }
           });
+          if (response.isSimulated) {
+            throw new GenerationPipelineError("PROVIDER_ERROR", "AI generation is unavailable; no simulated drafts were created.", {
+              httpStatus: 503,
+              retryable: true
+            });
+          }
+          return parseModelJsonOrThrow(response.text, "Batch writer");
+        } finally {
+          stageTimings.writerMs += Date.now() - tWrite;
         }
-        return parseModelJsonOrThrow(response.text, "Batch writer");
       };
 
-      try {
-        const chunkResult = await executeChunkWithSplitRecovery({
-          runChunk: opts => writeValidatedChunk(opts),
-          slotNumbers,
-          priorAcceptedDrafts: generatedPosts,
-          allowPartialChunk: allowPartialResults,
-          validation: {
-            characterLimit,
-            partCount,
-            minParts: writingPlan.minParts,
-            maxParts: writingPlan.maxParts,
-            exactSentencesPerPart: writingPlan.sentencesMode === "explicit" ? writingPlan.recommendedSentencesPerPart : undefined,
-            maxSentencesPerPart: writingPlan.sentencesMode === "auto" ? writingPlan.maxSentencesPerPart : undefined,
-            checkInternalRepetition: true,
-            allowedUrls,
-            sourceTexts: gated.groundingSourceTexts,
-            lockedHook: offset === 0 ? (gated.directives.lockedOpeningHook || undefined) : undefined,
-            ctaOff,
-            enforceGroundedness: true,
-            enforceNovelty: true,
-            diversityLedger,
-            topicText: contentRequest
-          },
-          generateChunk: async schemaRetryFeedback =>
-            generateRawChunk(slotNumbers, expected, chunkPlannedParts, generatedPosts, schemaRetryFeedback),
-          generateSingleSlot: async (slotNumber, acceptedDrafts, schemaRetryFeedback) => {
-            const singlePlannedParts = slotPlan[slotNumber - 1]?.targetParts ?? writingPlan.recommendedParts;
-            return generateRawChunk([slotNumber], 1, singlePlannedParts, acceptedDrafts, schemaRetryFeedback);
-          },
-          canAttemptSplitRecovery: () =>
-            !isAborted() && chunkDeadline - Date.now() > executionProfile.minSplitRecoveryRemainingMs,
-          onSplitRecovery: (failedSlotNums, cause) => {
-            diagCurrentStage = "single_slot_split_recovery";
-            diagTimeoutSource = cause.code === "NETWORK_ERROR" ? "gemini_upstream_deadline" : "provider_transient";
-            console.warn(
-              `[Generator V3 Durable] ${requestId} job=${jobId} chunk [${failedSlotNums.join(",")}] hit ${cause.code} (${cause.httpStatus}); splitting into single-slot calls.`
-            );
-          },
-          reviewDrafts: reviewCandidateDrafts,
-          repairDraft: async ({ slotNumber, draft, defects, acceptedDrafts }) => {
-            ensureChunkTime();
-            diagCurrentStage = "draft_repair";
-            modelCallCount++;
-            repairAttempts++;
-            const assignment = buildAssignment([slotNumber], acceptedDrafts);
-            const assignedSlot = slotPlan[slotNumber - 1];
-            const repairDirective = `TARGETED SINGLE-DRAFT REPAIR REQUIRED for Post ${slotNumber}${assignedSlot ? ` (Lens: ${assignedSlot.lensLabel})` : ""}.
+      const repairSingleDraftCall = async ({ slotNumber, draft, defects, acceptedDrafts }: {
+        slotNumber: number;
+        draft: any;
+        defects: string[];
+        acceptedDrafts: any[];
+      }) => {
+        ensureChunkTime();
+        diagCurrentStage = "draft_repair";
+        modelCallCount++;
+        repairAttempts++;
+        const tRepair = Date.now();
+        try {
+          const assignment = buildAssignment([slotNumber], acceptedDrafts);
+          const assignedSlot = slotPlan[slotNumber - 1];
+          const repairDirective = `TARGETED SINGLE-DRAFT REPAIR REQUIRED for Post ${slotNumber}${assignedSlot ? ` (Lens: ${assignedSlot.lensLabel})` : ""}.
 Fix EVERY defect listed below without inventing customers, testimonials, support interactions, or unverified metrics:
 - Defects: ${defects.join("; ")}
 - If repetition or formulaic phrasing was flagged, pivot cleanly to the assigned lens (${assignedSlot?.lensLabel || "fresh angle"}) with a completely new opening and closing sentence.
@@ -7142,110 +7226,248 @@ Fix EVERY defect listed below without inventing customers, testimonials, support
 - Ensure hook matches the exact beginning of threadParts[0].
 - Follow the writing length plan strictly: ${writingPlan.pacingGuidance}
 Return ONLY a single JSON draft object matching the schema.`;
-            const response = await callGenerateContentWithRetry(ai, {
-              model: THREADSWORKS_MODELS.FLASH_36,
-              optimizationTaskId: "REPAIR_POST",
-              optimizationComplexity: "LEVEL_2_STANDARD",
-              strictContentGeneration: true,
-              timeoutMs: executionProfile.durableRepairCallTimeoutMs,
-              deadlineAtMs: chunkDeadline,
-              contents: JSON.stringify({
-                ...assignment,
-                targetSlotNumber: slotNumber,
-                failedDraft: draft,
-                defects,
-                repairDirective
-              }),
-              config: {
-                systemInstruction,
-                responseMimeType: "application/json",
-                maxOutputTokens: 5500,
-                httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.durableRepairCallTimeoutMs, chunkDeadline - Date.now())) },
-                responseSchema: draftObjectSchema
-              }
-            });
-            if (response.isSimulated) {
-              throw new GenerationPipelineError("PROVIDER_ERROR", "AI repair is unavailable.", { httpStatus: 503, retryable: true });
+          const response = await callGenerateContentWithRetry(ai, {
+            model: THREADSWORKS_MODELS.FLASH_36,
+            optimizationTaskId: "REPAIR_POST",
+            optimizationComplexity: "LEVEL_2_STANDARD",
+            strictContentGeneration: true,
+            timeoutMs: executionProfile.durableRepairCallTimeoutMs,
+            deadlineAtMs: chunkDeadline,
+            contents: JSON.stringify({
+              ...assignment,
+              targetSlotNumber: slotNumber,
+              failedDraft: draft,
+              defects,
+              repairDirective
+            }),
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              maxOutputTokens: 5500,
+              httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.durableRepairCallTimeoutMs, chunkDeadline - Date.now())) },
+              responseSchema: draftObjectSchema
             }
-            return parseModelJsonOrThrow(response.text, `Draft ${slotNumber} repair`);
-          },
-          replaceDraft: async ({ slotNumber, failedDraft, defects, acceptedDrafts }) => {
-            ensureChunkTime();
-            diagCurrentStage = "draft_replacement";
-            modelCallCount++;
-            replacementAttempts++;
-            const assignment = buildAssignment([slotNumber], acceptedDrafts);
-            const assignedSlot = slotPlan[slotNumber - 1];
-            const replacementDirective = `FRESH REPLACEMENT DRAFT REQUIRED for Post ${slotNumber}${assignedSlot ? ` (Lens: ${assignedSlot.lensLabel})` : ""}.
+          });
+          if (response.isSimulated) {
+            throw new GenerationPipelineError("PROVIDER_ERROR", "AI repair is unavailable.", { httpStatus: 503, retryable: true });
+          }
+          return parseModelJsonOrThrow(response.text, `Draft ${slotNumber} repair`);
+        } finally {
+          stageTimings.repairMs += Date.now() - tRepair;
+        }
+      };
+
+      const replaceSingleDraftCall = async ({ slotNumber, failedDraft, defects, acceptedDrafts }: {
+        slotNumber: number;
+        failedDraft: any;
+        defects: string[];
+        acceptedDrafts: any[];
+      }) => {
+        ensureChunkTime();
+        diagCurrentStage = "draft_replacement";
+        modelCallCount++;
+        replacementAttempts++;
+        const tReplace = Date.now();
+        try {
+          const assignment = buildAssignment([slotNumber], acceptedDrafts);
+          const assignedSlot = slotPlan[slotNumber - 1];
+          const replacementDirective = `FRESH REPLACEMENT DRAFT REQUIRED for Post ${slotNumber}${assignedSlot ? ` (Lens: ${assignedSlot.lensLabel})` : ""}.
 Discard the previous failed draft completely. Write ONE brand-new, grounded Threads draft for Post ${slotNumber} using a fresh angle and opening that is completely distinct from exclusionHistory.
 Avoid the previous failure mode(s): ${defects.join("; ")}.
 Never compress a rich idea into a shallow 1-part stub and never pad with filler. Strictly honor all epistemic grounding rules, business relevance policy (${gated.businessRelevance}), CTA preferences${ctaOff ? " (CTA is OFF: cta must be '', ctaDecision must be 'omit', no links)" : ""}, the ${characterLimit}-character limit per part, and the writing length plan (${writingPlan.pacingGuidance}).
 Return ONLY a single JSON draft object matching the schema.`;
-            const response = await callGenerateContentWithRetry(ai, {
-              model: THREADSWORKS_MODELS.FLASH_36,
-              optimizationTaskId: "GENERATE_POSTS_BATCH",
-              optimizationComplexity: "LEVEL_2_STANDARD",
-              strictContentGeneration: true,
-              timeoutMs: executionProfile.durableRepairCallTimeoutMs,
-              deadlineAtMs: chunkDeadline,
-              contents: JSON.stringify({
-                ...assignment,
-                targetSlotNumber: slotNumber,
-                rejectedDraftSummary: failedDraft ? { title: failedDraft.title, hook: failedDraft.hook } : null,
-                avoidDefects: defects,
-                replacementDirective
-              }),
-              config: {
-                systemInstruction,
-                responseMimeType: "application/json",
-                maxOutputTokens: 5500,
-                httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.durableRepairCallTimeoutMs, chunkDeadline - Date.now())) },
-                responseSchema: draftObjectSchema
-              }
-            });
-            if (response.isSimulated) {
-              throw new GenerationPipelineError("PROVIDER_ERROR", "AI replacement generation is unavailable.", { httpStatus: 503, retryable: true });
+          const response = await callGenerateContentWithRetry(ai, {
+            model: THREADSWORKS_MODELS.FLASH_36,
+            optimizationTaskId: "GENERATE_POSTS_BATCH",
+            optimizationComplexity: "LEVEL_2_STANDARD",
+            strictContentGeneration: true,
+            timeoutMs: executionProfile.durableRepairCallTimeoutMs,
+            deadlineAtMs: chunkDeadline,
+            contents: JSON.stringify({
+              ...assignment,
+              targetSlotNumber: slotNumber,
+              rejectedDraftSummary: failedDraft ? { title: failedDraft.title, hook: failedDraft.hook } : null,
+              avoidDefects: defects,
+              replacementDirective
+            }),
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              maxOutputTokens: 5500,
+              httpOptions: { timeout: Math.max(1000, Math.min(executionProfile.durableRepairCallTimeoutMs, chunkDeadline - Date.now())) },
+              responseSchema: draftObjectSchema
             }
-            return parseModelJsonOrThrow(response.text, `Draft ${slotNumber} replacement`);
-          }
-        });
-
-        const taggedChunk = chunkResult.acceptedDrafts.map((draft, idx) => ({
-          ...draft,
-          lens: slotPlan[offset + idx]?.lensId || draft.lens
-        }));
-        generatedPosts.push(...taggedChunk);
-        failedSlots.push(...chunkResult.failedSlots);
-        completedChunks++;
-      } catch (chunkErr: any) {
-        const failure = chunkErr instanceof GenerationPipelineError ? chunkErr : classifyProviderOrNetworkError(chunkErr);
-        const canRecordPartialChunkFailure =
-          allowPartialResults &&
-          !isAborted() &&
-          Boolean(failure) &&
-          (failure!.code === "NETWORK_ERROR" || failure!.code === "PROVIDER_ERROR") &&
-          (offset + expected < postCount || generatedPosts.length > 0);
-        if (!canRecordPartialChunkFailure) {
-          throw chunkErr;
-        }
-        for (const slotNumber of slotNumbers) {
-          failedSlots.push({
-            slotNumber,
-            reasons: [failure!.message || "Generation interrupted before this draft could be validated."],
-            errorCode: failure!.code
           });
+          if (response.isSimulated) {
+            throw new GenerationPipelineError("PROVIDER_ERROR", "AI replacement generation is unavailable.", { httpStatus: 503, retryable: true });
+          }
+          return parseModelJsonOrThrow(response.text, `Draft ${slotNumber} replacement`);
+        } finally {
+          stageTimings.repairMs += Date.now() - tReplace;
         }
-        completedChunks++;
+      };
+
+      const priorSnapshot = [...generatedPosts];
+      const waveOutcomes = await Promise.all(
+        waveChunks.map(async (chunkSpec) => {
+          const { offset: chunkOffset, slotNumbers } = chunkSpec;
+          const expected = slotNumbers.length;
+          const chunkPlannedParts = slotNumbers.reduce(
+            (sum, slotNum) => sum + (slotPlan[slotNum - 1]?.targetParts ?? writingPlan.recommendedParts),
+            0
+          );
+          try {
+            const chunkResult = await executeChunkWithSplitRecovery({
+              runChunk: opts => writeValidatedChunk(opts),
+              slotNumbers,
+              priorAcceptedDrafts: priorSnapshot,
+              allowPartialChunk: allowPartialResults,
+              validation: {
+                characterLimit,
+                partCount,
+                minParts: writingPlan.minParts,
+                maxParts: writingPlan.maxParts,
+                exactSentencesPerPart: writingPlan.sentencesMode === "explicit" ? writingPlan.recommendedSentencesPerPart : undefined,
+                maxSentencesPerPart: writingPlan.sentencesMode === "auto" ? writingPlan.maxSentencesPerPart : undefined,
+                checkInternalRepetition: true,
+                allowedUrls,
+                sourceTexts: gated.groundingSourceTexts,
+                lockedHook: chunkOffset === 0 ? (gated.directives.lockedOpeningHook || undefined) : undefined,
+                ctaOff,
+                enforceGroundedness: true,
+                enforceNovelty: true,
+                diversityLedger,
+                topicText: contentRequest
+              },
+              generateChunk: async schemaRetryFeedback =>
+                generateRawChunk(slotNumbers, expected, chunkPlannedParts, priorSnapshot, schemaRetryFeedback),
+              generateSingleSlot: async (slotNumber, acceptedDrafts, schemaRetryFeedback) => {
+                const singlePlannedParts = slotPlan[slotNumber - 1]?.targetParts ?? writingPlan.recommendedParts;
+                return generateRawChunk([slotNumber], 1, singlePlannedParts, acceptedDrafts, schemaRetryFeedback);
+              },
+              canAttemptSplitRecovery: () =>
+                !isAborted() && chunkDeadline - Date.now() > executionProfile.minSplitRecoveryRemainingMs,
+              onSplitRecovery: (failedSlotNums, cause) => {
+                diagCurrentStage = "single_slot_split_recovery";
+                diagTimeoutSource = cause.code === "NETWORK_ERROR" ? "gemini_upstream_deadline" : "provider_transient";
+                console.warn(
+                  `[Generator V3 Durable] ${requestId} job=${jobId} chunk [${failedSlotNums.join(",")}] hit ${cause.code} (${cause.httpStatus}); splitting into single-slot calls.`
+                );
+              },
+              reviewDrafts: reviewCandidateDrafts,
+              repairDraft: repairSingleDraftCall,
+              replaceDraft: replaceSingleDraftCall
+            });
+            return { chunkSpec, ok: true as const, chunkResult };
+          } catch (chunkErr: any) {
+            return { chunkSpec, ok: false as const, chunkErr };
+          }
+        })
+      );
+
+      // Merge wave outcomes in strict ascending slot order with cross-wave duplicate protection
+      for (let wIdx = 0; wIdx < waveOutcomes.length; wIdx++) {
+        const outcome = waveOutcomes[wIdx];
+        const { chunkSpec } = outcome;
+        if (outcome.ok) {
+          const taggedChunk = outcome.chunkResult.acceptedDrafts.map((draft, idx) => ({
+            ...draft,
+            lens: slotPlan[chunkSpec.offset + idx]?.lensId || draft.lens
+          }));
+
+          // For parallel trailing chunk(s) in the same wave, verify zero deterministic hook/body collision
+          // against drafts accepted by earlier sibling chunk(s) in this wave.
+          if (wIdx > 0 && taggedChunk.length > 0 && generatedPosts.length > priorSnapshot.length) {
+            for (let dIdx = 0; dIdx < taggedChunk.length; dIdx++) {
+              let draft = taggedChunk[dIdx];
+              const slotNum = chunkSpec.slotNumbers[dIdx] ?? (chunkSpec.offset + dIdx + 1);
+              const novelty = checkDraftNovelty(draft, {
+                slotNumber: slotNum,
+                acceptedDrafts: generatedPosts,
+                ledger: diversityLedger,
+                topicText: contentRequest
+              });
+              if (!novelty.passed && !isAborted() && chunkDeadline - Date.now() > 8_000) {
+                try {
+                  const repairedRaw = await repairSingleDraftCall({
+                    slotNumber: slotNum,
+                    draft,
+                    defects: novelty.defects,
+                    acceptedDrafts: generatedPosts
+                  });
+                  const repairedCandidate = Array.isArray(repairedRaw) ? repairedRaw[0] : repairedRaw;
+                  const validated = validateSingleDraft(repairedCandidate, {
+                    characterLimit,
+                    partCount,
+                    minParts: writingPlan.minParts,
+                    maxParts: writingPlan.maxParts,
+                    exactSentencesPerPart: writingPlan.sentencesMode === "explicit" ? writingPlan.recommendedSentencesPerPart : undefined,
+                    maxSentencesPerPart: writingPlan.sentencesMode === "auto" ? writingPlan.maxSentencesPerPart : undefined,
+                    checkInternalRepetition: true,
+                    allowedUrls,
+                    sourceTexts: gated.groundingSourceTexts,
+                    ctaOff,
+                    enforceGroundedness: true,
+                    enforceNovelty: true,
+                    diversityLedger,
+                    topicText: contentRequest,
+                    slotNumber: slotNum,
+                    priorHooks: generatedPosts.map((d: any) => d.hook),
+                    acceptedDrafts: generatedPosts
+                  });
+                  const rev = await reviewCandidateDrafts([{ slotNumber: slotNum, draft: validated }], generatedPosts);
+                  const revArr = Array.isArray(rev) ? rev : [];
+                  const match = revArr.find((r: any) => Number(r?.slotNumber) === slotNum);
+                  if (match?.passed) {
+                    draft = { ...validated, lens: slotPlan[slotNum - 1]?.lensId || validated.lens };
+                  }
+                } catch {
+                  // Keep already-validated draft if optional cross-wave repair hits budget/transient error
+                }
+              }
+              generatedPosts.push(draft);
+            }
+          } else {
+            generatedPosts.push(...taggedChunk);
+          }
+
+          failedSlots.push(...outcome.chunkResult.failedSlots);
+          completedChunks++;
+        } else {
+          const chunkErr = outcome.chunkErr;
+          const failure = chunkErr instanceof GenerationPipelineError ? chunkErr : classifyProviderOrNetworkError(chunkErr);
+          const remainingAfterWave = chunkSpec.offset + chunkSpec.slotNumbers.length < postCount;
+          const canRecordPartialChunkFailure =
+            allowPartialResults &&
+            !isAborted() &&
+            Boolean(failure) &&
+            (failure!.code === "NETWORK_ERROR" || failure!.code === "PROVIDER_ERROR") &&
+            (remainingAfterWave || generatedPosts.length > 0 || waveOutcomes.some((o) => o.ok && o.chunkResult.acceptedDrafts.length > 0));
+          if (!canRecordPartialChunkFailure) {
+            throw chunkErr;
+          }
+          for (const slotNumber of chunkSpec.slotNumbers) {
+            failedSlots.push({
+              slotNumber,
+              reasons: [failure!.message || "Generation interrupted before this draft could be validated."],
+              errorCode: failure!.code
+            });
+          }
+          completedChunks++;
+        }
       }
 
-      const nextOffset = offset + expected;
+      const lastWaveChunk = waveChunks[waveChunks.length - 1];
+      const nextOffset = lastWaveChunk.offset + lastWaveChunk.slotNumbers.length;
       if (job.abortController.signal.aborted) {
+        preparedDurableJobContextCache.delete(jobId);
         await contentGenerationJobStore.releaseAdvanceLease(jobId, leaseOwner);
         return { httpStatus: 200, payload: contentGenerationJobStore.toPublicResponse(job) as unknown as Record<string, unknown> };
       }
 
       // If more chunks remain, checkpoint durably to Firestore and return 202 with incremental partialPosts!
       if (nextOffset < postCount) {
+        const tCheckpoint = Date.now();
         const previewPosts = buildIncrementalPreviewPosts(generatedPosts, category);
         const checkpointed = await contentGenerationJobStore.checkpointAdvanceStep(jobId, leaseOwner, {
           nextOffset,
@@ -7257,9 +7479,11 @@ Return ONLY a single JSON draft object matching the schema.`;
           repairAttempts,
           replacementAttempts,
           stage: failedSlots.length > 0 ? "recovering" : "generating",
-          currentChunk: currentChunkNum,
-          totalChunks: chunkCount
+          currentChunk: lastWaveChunk.chunkNumber,
+          totalChunks: chunkCount,
+          stageTimings
         });
+        stageTimings.checkpointMs += Date.now() - tCheckpoint;
         return {
           httpStatus: 202,
           payload: contentGenerationJobStore.toPublicResponse(checkpointed || job) as unknown as Record<string, unknown>
@@ -7367,6 +7591,7 @@ Return ONLY a single JSON draft object matching the schema.`;
         replacementAttempts,
         failedSlotCount: failedSlots.length,
         validationOutcome: isPartial ? "partial" : "complete",
+        stageTimings,
         totalDurationMs
       })
     );
@@ -7392,14 +7617,22 @@ Return ONLY a single JSON draft object matching the schema.`;
       linkReports,
       timings: {
         limitGuardMs: state.limitGuardMs,
-        resolveContextMs,
+        resolveContextMs: stageTimings.resolveContextMs,
+        writerMs: stageTimings.writerMs,
+        reviewMs: stageTimings.reviewMs,
+        repairMs: stageTimings.repairMs,
+        checkpointMs: stageTimings.checkpointMs,
         commitMs,
         stepDurationMs: Date.now() - stepStartTime,
         totalMs: totalDurationMs,
+        waveCount: stageTimings.waveCount,
+        parallelWaves: stageTimings.parallelWaves,
+        contextCacheHits: stageTimings.contextCacheHits,
         durableChunked: true
       }
     };
 
+    preparedDurableJobContextCache.delete(jobId);
     await contentGenerationJobStore.completeJob(jobId, finalPayload);
     const completed = contentGenerationJobStore.getJob(jobId) || job;
     return {
@@ -7407,6 +7640,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       payload: contentGenerationJobStore.toPublicResponse(completed) as unknown as Record<string, unknown>
     };
   } catch (err: any) {
+    preparedDurableJobContextCache.delete(jobId);
     const unreleasedHandle = contentGenerationJobStore.consumeLimitHandle(jobId);
     if (unreleasedHandle) {
       await releaseReservation(serverDb, activeUserId, unreleasedHandle).catch(() => {});
@@ -7799,6 +8033,7 @@ app.post("/api/generate-posts-jobs/:jobId/cancel", async (req, res) => {
     return res.status(403).json({ error: "Forbidden", errorCode: "REQUEST_ERROR", retryable: false });
   }
 
+  preparedDurableJobContextCache.delete(jobId);
   const { cancelled, limitHandle } = await contentGenerationJobStore.cancelJobAsync(jobId);
   if (limitHandle) {
     await releaseReservation(serverDb, job.ownerUserId, limitHandle).catch(() => {});

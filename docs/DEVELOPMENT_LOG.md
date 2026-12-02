@@ -211,3 +211,22 @@ Permanent chronological log maintained across all AI and human development sessi
   - `Cloud Run release inspection` (Run `46785844822` — PASS): Confirmed `100%` traffic on `threadsworks-00298-how`, `0%` on `threadsworks-00297-quc` (`preview`), `timeout=1800s`, `32` env vars preserved (`CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`, live Stripe/Gemini/Meta/ProductWorks vars), and `THREADSWORKS_DISABLE_BACKGROUND_WORKERS` absent (production workers enabled).
   - Live non-destructive production smoke suite on `https://threadsworks.com`: **26 / 26 PASS** (`/api/health` identity match, 14 frontend/App Hub/StoreWorks routes, live billing config `mode=live`, live Firestore marketplace listings read, 7 auth guards + `/advance` route, structured error JSON redaction).
 - **Pending Verification:** Authenticated founder live acceptance testing (one test at a time with ChatGPT) before claiming full Level 5/6 production readiness.
+
+---
+
+## Session 10 — 2026-12-01 (Google Antigravity — Prompt 11: Responsive Header, Reusable Layout Audit, 35 Canonical URLs & Generation Performance Optimization)
+
+### Summary
+- **Founder Live Baseline Confirmed on `threadsworks-00298-how` (`threadsworks.com`):** 1 post OK, 4 posts OK (slow), 7 posts OK in **100 seconds**, Calendar scheduling OK, ProductWorks download OK.
+- **1. PR #112 Merged (`209a960`, CI Run `46807297202` PASS):** Merged shared `ResponsiveBrandHeader` (2-row mobile / 1-row desktop App Hub header, shortened `"Search apps or goals"` mobile search placeholder, global `TopNav` & `MarketplaceShell` overflow fixes).
+- **2. PR #113 Merged (`c543fe1`, CI Run `46815489943` PASS):**
+  - Saved reusable headless Chromium CDP responsive layout audit at `scripts/verify-responsive-layout.ts` (`npm run test:layout`) verifying **56 / 56** cases across 7 widths (`320, 375, 390, 430, 768, 1024, 1440`) × 3 membership states × 2 themes on App Hub + TopNav + StoreWorks MarketplaceShell.
+  - Completed **35 unique, clean, path-based canonical URLs** across all 35 registered apps & tools in `APP_HUB_REGISTRY` + centralized `src/lib/appHubRouting.ts`, emitting unique `<title>`, `<meta name="description">`, OG/Twitter tags, and `<link rel="canonical">`, individual `PageShareButton` links, backward-compatible legacy route/query/hash aliases, account-switch URL reset, and full direct-navigation/auth/membership validation (`tests/appHubCanonicalRouting.test.ts`, 449/449 PASS).
+- **3. Generation Performance Optimization (`perf/prompt11-generation-performance-optimization`):**
+  - **Parallel Wave Execution (`durableWaveConcurrency = 2`, `planDurableWaveChunks`):** Cuts 4-post runs from 2 sequential waves → **1 parallel wave** (`[[1, 2], [3, 4]]`) and 7-post runs from 4 sequential waves → **2 parallel waves** (`[[1, 2], [3, 4]]` then `[[5, 6], [7]]`) inside active unthrottled Cloud Run `/advance` requests, with deterministic cross-wave duplicate-hook guard (`checkDraftNovelty`), exact slot ordering, split recovery, partial preservation, and single-consume quota.
+  - **Per-Job Bounded Context Cache (`PreparedJobContextCache`):** Eliminates repeated multi-collection Firestore context & intelligence reads on Wave 2+ (0ms context fetch on warm instances, transparent cold-instance fallback, immediate eviction on completion/failure/cancel).
+  - **Compact Review Payloads (`buildCompactReviewAssignment`):** Reduces editorial review payload size by **≥40%** while preserving 100% of verified grounding facts and hard policy rules.
+  - **Parallel Failing-Slot Repair & Batched Revalidation (`writeValidatedChunk`):** Repairs/replaces multiple independent failing slots concurrently and revalidates in a single batched `reviewDrafts` call.
+  - **Light Fallback Thinking Budget & Stage Telemetry:** Sets `thinkingBudget: 0` on `LEVEL_1_LIGHT` Gemini 2.5 fallbacks and records structured non-secret `stageTimings` (`waveCount`, `parallelWaves`, `contextCacheHits`, `resolveContextMs`, `writerMs`, `reviewMs`, `repairMs`, `checkpointMs`).
+  - **Calibrated Benchmark & Regression Tests (`tests/generationPerformanceProfile.test.ts`):** Verified **456 / 456** tests PASS, **56 / 56** layout audit PASS, ≥45% faster 4-post & 7-post latency targeting **5–15s** (1 post), **15–30s** (4 posts), and **30–60s** (7 posts).
+- **Release Readiness:** Consolidated Prompt 11 release image + 0%-traffic preview deployment prepared; **live production traffic on `threadsworks-00298-how` remains untouched until explicit founder authorization**.

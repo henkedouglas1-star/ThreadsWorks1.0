@@ -30,6 +30,17 @@ export interface ContentGenerationJobFailure {
 
 export type ContentGenerationStepMode = "durable_chunked" | "background";
 
+export interface ContentGenerationStageTimings {
+  waveCount: number;
+  parallelWaves: number;
+  contextCacheHits: number;
+  resolveContextMs: number;
+  writerMs: number;
+  reviewMs: number;
+  repairMs: number;
+  checkpointMs: number;
+}
+
 export interface ContentGenerationExecutionState {
   stepMode: "durable_chunked";
   body: Record<string, unknown>;
@@ -50,6 +61,7 @@ export interface ContentGenerationExecutionState {
   completedChunks: number;
   leaseOwner: string | null;
   leaseExpiresAt: number;
+  stageTimings?: ContentGenerationStageTimings;
 }
 
 export interface ContentGenerationJobRecord {
@@ -578,6 +590,7 @@ export class ContentGenerationJobStore {
       stage: string;
       currentChunk: number;
       totalChunks: number;
+      stageTimings?: ContentGenerationStageTimings;
     }
   ): Promise<ContentGenerationJobRecord | null> {
     const job = this.jobs.get(jobId);
@@ -605,6 +618,7 @@ export class ContentGenerationJobStore {
       modelCallCount: update.modelCallCount,
       repairAttempts: update.repairAttempts,
       replacementAttempts: update.replacementAttempts,
+      ...(update.stageTimings ? { stageTimings: { ...update.stageTimings } } : {}),
       leaseOwner: job.executionState.leaseOwner === leaseOwner ? null : job.executionState.leaseOwner,
       leaseExpiresAt: job.executionState.leaseOwner === leaseOwner ? 0 : job.executionState.leaseExpiresAt,
     };
