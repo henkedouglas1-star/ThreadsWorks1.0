@@ -191,4 +191,23 @@ Permanent chronological log maintained across all AI and human development sessi
   - Upgraded `ContentPaysUsUnifiedWorkspace.tsx` to fetch server-authoritative entitlements via `fetchCommerceEntitlements()` (Founder `isOwner` and Bundle subscribers never see locks or upgrade nagging), host in-hub `PartnerHubView`, `PostResponder` (preserving screenshot support), `TheMessenger`, and consolidated `AppHubSettingsPanel` (Account, Meta Threads connection via `useOptionalThreadsConnection()`, Light/Dark appearance via `useOptionalTheme()`, Membership summary, Sign Out), and open StoreWorks directly at `/marketplace`.
   - Removed duplicate legacy Command Center grids & `creatorAppsList` from `DashboardView.tsx`, renamed `Workspace` → `App Hub` and `How To Start` → `Start` across `TopNav.tsx`, `MobileBottomNav.tsx`, and `MarketplaceShell.tsx`, preserved all legacy routes (`/workspace`, `/apps`, `/dashboard`, `/partner`, `/how-to-start`, `/marketplace`) alongside canonical routes (`/app-hub`, `/start`, `/share-earn`, `/post-responder`, `/messenger`), and replaced all user-facing `"Manuscripts"` wording with `"Posts"` (`DashboardView.tsx`, `LegalModals.tsx`).
 - **Validation (Level 1–2):** `npm run lint` PASS (0 errors), `npm run test:auth` **23/23 PASS**, `npm run test:voice` **13/13 PASS**, `THREADSWORKS_TEST_OFFLINE=1 npm test` **441 / 441 PASS** (including 9 comprehensive tests in `tests/appHub.test.ts`), `npm run build` + `node --check dist/server.cjs` PASS (2,456 modules, 16 static SEO pages).
-- **Consolidated Release Preparation:** After merging Prompt 09 to `main`, executing live `Cloud Run release inspection`, building one consolidated immutable container image (`Cloud Run release image`) covering Prompts 07 + 08 + 09, and deploying zero-traffic preview verification without modifying live production traffic.
+- **Consolidated Release Preparation:** Merged as **PR #110** (`7e21a24`). Consolidated immutable image (`46784399500`, `sha256:669ddab6...`) and zero-traffic preview (`46785173555`, `threadsworks-00297-quc`, 16/16 smoke PASS) executed cleanly.
+
+---
+
+## Session 9 — 2026-12-01 (Google Antigravity — Prompt 10: Consolidated Production Release)
+
+### Release Execution Summary
+- **Authorization:** Founder-authorized consolidated production release containing Prompts 07 (PR #107), 08 (PR #109), and 09 (PR #110).
+- **Source Commit (`main`):** `7e21a24152a1e6c88757247f3d02ace2a95644fa`
+- **Immutable Image Digest (Zero Rebuild):**
+  - OCI Index: `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed@sha256:669ddab61d6304c194aeee1ff3a676268b07e180c338169f9ec824715aa2dc6b`
+  - Resolved `linux/amd64` Active Revision Digest: `sha256:ffc3f3c62e696d81fe5487467cfe49339179e3efa8de0ebb4410e70f9ea0ed1d`
+- **Promotion Workflow (`Cloud Run production promote and rollback`, Run `46785679891` — PASS in 35s):**
+  - Input: `action=promote`, `target_revision=threadsworks-00297-quc`, `confirm_action=PROMOTE_TO_PRODUCTION`
+  - Promoted to active production revision **`threadsworks-00298-how`** (`100%` normal production traffic on `https://threadsworks.com`, `timeout=1800s`, `--remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS`).
+  - Preserved previous production revision **`threadsworks-00290-rl4`** as instant rollback target (`action=rollback`, `target_revision=threadsworks-00290-rl4`, `confirm_action=ROLLBACK_PRODUCTION`).
+- **Post-Promotion Verification:**
+  - `Cloud Run release inspection` (Run `46785844822` — PASS): Confirmed `100%` traffic on `threadsworks-00298-how`, `0%` on `threadsworks-00297-quc` (`preview`), `timeout=1800s`, `32` env vars preserved (`CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`, live Stripe/Gemini/Meta/ProductWorks vars), and `THREADSWORKS_DISABLE_BACKGROUND_WORKERS` absent (production workers enabled).
+  - Live non-destructive production smoke suite on `https://threadsworks.com`: **26 / 26 PASS** (`/api/health` identity match, 14 frontend/App Hub/StoreWorks routes, live billing config `mode=live`, live Firestore marketplace listings read, 7 auth guards + `/advance` route, structured error JSON redaction).
+- **Pending Verification:** Authenticated founder live acceptance testing (one test at a time with ChatGPT) before claiming full Level 5/6 production readiness.

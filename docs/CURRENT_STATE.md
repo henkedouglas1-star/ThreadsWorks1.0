@@ -1,15 +1,16 @@
 # ThreadsWorks & ContentPaysUs — Current State
 
-**Last Updated:** 2026-12-01 (End of Session 8 — Prompt 09: Unified App Hub & Application Experience)  
-**Latest Validated Code:** `feat/unified-app-hub` (merging to `main`, containing Prompts 07 + 08 + 09) | Last Published Container Artifact: `main` @ `a3e3b43` (`threadsworks-00296-nur`; consolidated Prompts 07+08+09 immutable image build executes immediately after merge)  
+**Last Updated:** 2026-12-01 (End of Session 9 — Prompt 10: Consolidated Production Release Live on `threadsworks.com`)  
+**Production Release Source Commit:** `main` @ `7e21a24152a1e6c88757247f3d02ace2a95644fa` (consolidated Prompts 07 + 08 + 09)  
 **Google Cloud Project:** `studio-6594275665-9cb0f`  
 **Firestore Named Database:** `ai-studio-threadsworks-b76f7533-a28e-409a-9ce3-3b12bcbfbf3d`  
-**Production Target (Unchanged, 100% traffic):** `threadsworks.com` — Cloud Run `threadsworks` (`us-west1`), verified live via `Cloud Run release inspection`  
-**Active Preview Target (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET` preserved)
+**Active Production Revision (100% traffic):** **`threadsworks-00298-how`** (`https://threadsworks.com`, `us-west1`, `timeout=1800s`, background workers enabled, `CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`)  
+**Previous Production Revision (Rollback Target):** **`threadsworks-00290-rl4`**  
+**Active Preview Revision (0% production traffic, tag `preview`):** **`threadsworks-00297-quc`** (`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`)
 
 ---
 
-## 1. Consolidated `main` Verification & Published Release Artifact
+## 1. Consolidated `main` Verification & Live Production Artifact
 
 | Check | Status | Details |
 | --- | --- | --- |
@@ -17,37 +18,35 @@
 | Auth Regression Lock (`npm run test:auth`) | **PASS** | **23 / 23** tests passed |
 | Voice-to-Text Regression (`npm run test:voice`) | **PASS** | **13 / 13** tests passed |
 | Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **441 / 441** tests passed, 0 failed (includes 9 Prompt 09 App Hub tests, 9 Prompt 08 StoreWorks connected marketplace tests, and 5 PR #107 durable chunked generation tests) |
-| Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite 2,456 modules (`FreeMarketplace` 90.16 kB / 18.13 kB gzip); 16 static SEO pages + `dist/server.cjs` verified |
-| Consolidated Release Image (`cloud-run-build.yml`) | **QUEUED ON MERGE** | Single immutable container image containing Prompts 07 + 08 + 09 built immediately after Prompt 09 merges to `main` |
-| Zero-Traffic Preview (`cloud-run-preview-deploy.yml`) | **READY** | Deployed with 0% prod traffic after consolidated image build; production traffic remains untouched |
-| Production Promotion Workflow (`cloud-run-production-promote.yml`) | **READY (NOT EXECUTED)** | Prepared for founder-approved promotion; production traffic NOT modified without explicit authorization |
+| Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite 2,456 modules; 16 static SEO pages + `dist/server.cjs` verified |
+| Consolidated Release Image (`cloud-run-build.yml`, Run `46784399500` @ `7e21a24`) | **PUBLISHED** | OCI Index: `sha256:669ddab61d6304c194aeee1ff3a676268b07e180c338169f9ec824715aa2dc6b` (`linux/amd64`: `sha256:ffc3f3c62e696d81fe5487467cfe49339179e3efa8de0ebb4410e70f9ea0ed1d`) |
+| Zero-Traffic Preview (`cloud-run-preview-deploy.yml`, Run `46785173555`) | **PASS (16/16 SMOKE)** | `threadsworks-00297-quc` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (`0%` prod traffic) |
+| Production Promotion (`cloud-run-production-promote.yml`, Run `46785679891`) | **PASS (LIVE)** | Zero-rebuild promotion of `threadsworks-00297-quc` digest → **`threadsworks-00298-how`** (`100%` prod traffic, workers re-enabled, `timeout=1800s`) |
+| Post-Promotion Inspection (`cloud-run-release-inspection.yml`, Run `46785844822`) | **PASS** | Verified `100%` traffic on `threadsworks-00298-how`, `32` env vars preserved (`CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`), `THREADSWORKS_DISABLE_BACKGROUND_WORKERS` absent |
+| Live Non-Destructive Production Smoke Tests (`https://threadsworks.com`) | **PASS (26/26)** | Health identity (`threadsworks-00298-how` / `7e21a24`), 14 HTML routes (App Hub + legacy + StoreWorks), live Stripe billing config (`mode=live`, 5 plans), live Firestore marketplace read, 7 auth guards, `/advance` route, structured JSON error redaction |
+| Authenticated Live Production Acceptance Tests (Level 5 / Level 6) | **PENDING FOUNDER QA** | Founder to run authenticated live tests one at a time (1/4/7-post generation, 4-part scheduling, StoreWorks import/publish/promo, Unified App Hub, founder entitlement) |
 
 ---
 
-## 2. Live Infrastructure & Preview Verification State (2026-12-01, Run `46774202755`)
+## 2. Live Production Infrastructure State (2026-12-01, Run `46785844822`)
 
-### Active Preview Revision (`threadsworks-00296-nur`, `us-west1`)
-- **Preview URL:** `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (`tag: preview`, **`0%` production traffic**, `Ready=True`)
-- **Resolved Image Digest (Cryptographically Verified Child of `sha256:70ea4320...`):** `sha256:58b6ff3f54b1d06f67ce8e483b9b3d0a3b35a10ee6b83ba1132860af60e42fcf`
-- **Runtime Identity (`/api/health`):** `200 OK`, `service: "threadsworks"`, `revision: "threadsworks-00296-nur"`, `commitSha: "a3e3b43aba76c5c85960b5f7f4e620b3ee44daa6"`, `region: "us-west1"`, `X-Request-Id` present
+### Active Production Revision (`threadsworks-00298-how`, `us-west1`)
+- **Production URL:** `https://threadsworks.com` (**`100%` traffic**, `Ready=True`, tag: `prod-candidate`)
+- **Verified Image Digest:** OCI Index `sha256:669ddab61d6304c194aeee1ff3a676268b07e180c338169f9ec824715aa2dc6b` → active `linux/amd64` digest `sha256:ffc3f3c62e696d81fe5487467cfe49339179e3efa8de0ebb4410e70f9ea0ed1d` (exact digest promoted without container rebuild)
+- **Runtime Identity (`/api/health`):** `200 OK`, `service: "threadsworks"`, `revision: "threadsworks-00298-how"`, `commitSha: "7e21a24152a1e6c88757247f3d02ace2a95644fa"`, `region: "us-west1"`, `X-Request-Id` present
 - **Request Timeout:** **`1800s`** | **Runtime SA (Preserved):** `509495617419-compute@developer.gserviceaccount.com`
-- **Env Vars Preserved:** **`33`** (`CONTENTPAYS_FOUNDER_EMAIL=SET`, **`CONTENTPAYS_FOUNDER_UID=SET`**, all prior West1 vars preserved verbatim + `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1` + `THREADSWORKS_COMMIT_SHA=a3e3b43aba76c5c85960b5f7f4e620b3ee44daa6`)
-- **Phase 2 Preview Safety Guard:** `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1` disables both startup and periodic (`30s`/`60s`) background sweeps so preview cannot independently publish scheduled posts or claim ProductWorks jobs. Preview still shares West1 Firestore & live Stripe credentials — **do NOT submit real Stripe payments or destructive mutations on the preview URL.**
-- **Phase 4 Smoke Suite (`scripts/verify-preview-release.mjs`):** **16 / 16 PASS** + direct live `POST /api/generate-posts-jobs/job_12345678_smoke/advance` returned HTTP 404 structured JSON (`"Generation job not found"`), confirming the durable chunked `/advance` endpoint is mounted and serving on `threadsworks-00296-nur`.
-- **Not Yet Verified (Requires Authenticated Founder Browser Session):** Live authenticated 1, 4, and 7-post durable chunked Gemini generation with incremental post streaming (`KI-013` / Task #332), live 1/4-part thread scheduling (`KI-012` / Task #331), and ProductWorks live job execution/sweep.
-
-### Live Production Revision (`threadsworks-00290-rl4`, `us-west1` — Unchanged Rollback Target)
-- **Serving Revision:** `threadsworks-00290-rl4` (**`100%` traffic**, `sha256:48c00b1b...`, `timeout=300s`, legacy pre-PR #97 `/api/health`)
-- **Env Vars Status:** `CONTENTPAYS_FOUNDER_EMAIL=SET` and `CONTENTPAYS_FOUNDER_UID=SET` (preserved across preview deployments); `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` intentionally unset until Tasks/Scheduler/IAM verified; `BRAVE_SEARCH_API_KEY` remains unset (DemandWorks).
+- **Env Vars Preserved (32 active vars, zero secret values exposed):** `CONTENTPAYS_FOUNDER_EMAIL=SET`, **`CONTENTPAYS_FOUNDER_UID=SET`**, `GEMINI_API_KEY=SET`, `THREADS_APP_ID=SET`, `THREADS_APP_SECRET=SET`, `STRIPE_SECRET_KEY=SET`, `STRIPE_WEBHOOK_SECRET=SET`, `MEMBERSHIP_STRIPE_MODE=SET` (`mode=live`), `MEMBERSHIP_CHECKOUT_ENABLED=SET`, `PRODUCTWORKS_TASKS_*=SET`, `PRODUCTWORKS_WORKER_*=SET`, `THREADSWORKS_COMMIT_SHA=SET`.
+- **Background Workers:** **`THREADSWORKS_DISABLE_BACKGROUND_WORKERS` removed** — production background workers are enabled. During revision transitions, scheduled post publishing is fenced via atomic Firestore transactions (`claimScheduledPostTransaction` + `verifyBeforeExternalPublish`) and ProductWorks workers are fenced via transactional leases + `dispatchGeneration`. Note: `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` remains intentionally unset until Cloud Tasks/Scheduler/IAM are verified in GCP Console (`KI-006`).
+- **Instant Rollback Target:** **`threadsworks-00290-rl4`** (`Cloud Run production promote and rollback` → `action=rollback`, `target_revision=threadsworks-00290-rl4`, `confirm_action=ROLLBACK_PRODUCTION`).
 
 ### IAM & Hosting Summary
 - **Hosting Routing (`KI-001`):** `threadsworks.com` maps directly to West1 Cloud Run (`web.app` returns `404`); `firebase.json` stale `us-west2` rewrite remains untouched — do not run `firebase deploy --only hosting`.
-- **Deployer SA (`contentpaysus-deployer`):** Confirmed `PERMISSION_DENIED` on `gcloud logging read` (`logging.logEntries.list` missing — raw Cloud Logging entries around `2026-12-01T23:28:11.647Z` could not be fetched from CI), `firebaseauth.users.get`, `firebaseauth.configs.get`, `run.services.setIamPolicy`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, and `resourcemanager.projects.getIamPolicy`.
+- **Deployer SA (`contentpaysus-deployer`):** Lacks `logging.logEntries.list` (so raw Cloud Run container startup logs remain viewable in GCP Console Cloud Logging), `firebaseauth.users.get`, `firebaseauth.configs.get`, `run.services.setIamPolicy`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, and `resourcemanager.projects.getIamPolicy`.
 
 ---
 
 ## 3. Pull Request Status
 
-- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100** (Tasks #331 & #332 phase 1), **#101**, **#102**, **#103**, **#104**, **#105**, **#106**, **#107** (Permanent durable chunked 7-post generation fix)
+- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100**, **#101**, **#102**, **#103**, **#104**, **#105**, **#106**, **#107** (Prompt 07 durable chunked 7-post generation), **#108**, **#109** (Prompt 08 StoreWorks Connected Marketplace), **#110** (Prompt 09 Unified App Hub)
 - **Closed as Superseded:** PRs **#86**, **#89**, **#91**, **#92**
-- **Remaining Open Draft PRs:** **#87** (`productworks/intelligence-recovery`) and **#88** (`productworks/handoff-recovery`)
+- **Remaining Open Draft PRs:** **#87** (`productworks/intelligence-recovery`) and **#88** (`productworks/handoff-recovery`) — untouched
