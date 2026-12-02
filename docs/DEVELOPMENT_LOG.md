@@ -128,3 +128,36 @@ Permanent chronological log maintained across all AI and human development sessi
   - **Phase 3 Owner UID Check:** Authoritative `testIamPermissions` confirmed `contentpaysus-deployer` lacks `firebaseauth.users.get` and `firebaseauth.configs.get` (`granted=[]`); `CONTENTPAYS_FOUNDER_UID` was not guessed and requires a single founder Console update.
   - **Phase 4 Smoke Verification:** **16 / 16 PASS** (health & runtime identity, frontend routes, auth guards, billing catalog, structured error redaction, scheduling route auth, generation job validation, ProductWorks status & worker auth, StoreWorks marketplace live Firestore read, and unchanged production `/api/health`).
 - **Deployment Status:** Preview live and smoke-verified (L4 unauthenticated/read-only PASS); production traffic untouched (100% on `threadsworks-00290-rl4`). Ready for founder `CONTENTPAYS_FOUNDER_UID` + authenticated preview QA → founder-approved production promotion.
+
+---
+
+## Session 6 — 2026-12-01 (Google Antigravity — Permanent Resolution of Live 7-Post Generation Timeout)
+
+### Triggering Live Preview Failure
+- **Error:** `HTTP 504`, `TimeoutError`, `Stage: network_request`, `"No server response after 260 seconds"` at `2026-12-01T23:28:11.647Z` on `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`.
+- **Cloud Logging IAM Finding:** `contentpaysus-deployer` lacks `logging.logEntries.list` (`PERMISSION_DENIED` on `gcloud logging read`), so raw Cloud Logging entries for `2026-12-01T23:28:11.647Z` could not be fetched from CI and remain viewable only in GCP Console Cloud Logging.
+
+### Root Cause Analysis (Code & Cloud Run Lifecycle Trace)
+1. **Primary Root Cause — Cloud Run Request-Based CPU Throttling Starvation:** `POST /api/generate-posts-jobs` returned `202 Accepted` immediately while running the entire 7-post `executeBatchGenerationCore` in an unawaited post-response `void (async () => ...)()` closure. Under Cloud Run's default request-based CPU allocation (`cpu-throttling: true`), Cloud Run throttles CPU to near-0% the instant the `202` response finishes, starving all 4 chunks between tiny 5ms `GET` poll requests until the client hit its 260s timer.
+2. **Secondary Root Cause — Multi-Instance Stale In-Memory Cache Split-Brain:** `ContentGenerationJobStore.getJobAsync()` returned cached in-memory `status: "running"` records forever without refreshing from Firestore when Instance B served `GET` polls for a job running on Instance A.
+3. **Tertiary Root Causes — Uncheckpointed Monolithic Execution, Hidden Partial Progress & Rigid 260s Client Kill-Switch:** Chunks were never durably checkpointed to Firestore, `contentGenerationClient.ts` ignored `partialPosts` during polling, and `ContentEngineView.tsx` enforced a rigid 260s global `AbortController` kill-switch that aborted actively progressing jobs and masked underlying server diagnostics.
+
+### Permanent Architectural Fix (`PR #107` — `main` @ `a3e3b43aba76c5c85960b5f7f4e620b3ee44daa6`)
+- **`server/contentBatchContract.ts`:** Added per-chunk durable step budgets (`chunkStepBudgetMs`: 55s for 1-post / 75s for 2-post chunks, `durableWriterCallTimeoutMs`, `durableSingleSlotCallTimeoutMs`, `durableReviewCallTimeoutMs`, `durableRepairCallTimeoutMs`).
+- **`server/contentGenerationJobs.ts`:** Added `stepMode: "durable_chunked" | "background"`, server-only Firestore-persisted `executionState` (stripped from `toPublicResponse()`), synchronous `persistJobNow()` before `202`, fresh cross-instance Firestore reads in `getJobAsync()`, transactional `acquireAdvanceLease(jobId, owner, 90_000)`, `checkpointAdvanceStep()`, `releaseAdvanceLease()`, `cancelJobAsync()`, and single-consume `consumeLimitHandle()` across memory + Firestore.
+- **`server.ts`:** Eliminated post-`202` fire-and-forget generation. `POST /api/generate-posts-jobs` validates, deduplicates via `idempotencyKey`, reserves quota once, persists durable execution state, and immediately returns `202 Accepted` (`stepMode: "durable_chunked"`). Added `POST /api/generate-posts-jobs/:jobId/advance` + `executeDurableGenerationStep()`, executing exactly **one chunk (`<= 2` posts)** per active unthrottled Cloud Run HTTP request with Creator Context, `writeValidatedChunk`, editorial review/repair/replacement, split recovery, atomic Firestore checkpointing, incremental `partialPosts`, and single-commit/single-release quota accounting.
+- **`src/lib/contentGenerationClient.ts` & `src/components/ContentEngineView.tsx`:** Implemented `driveDurableChunkedJob()` advancing one chunk at a time (`stepTimeoutMs: 95_000`), streaming `meta.partialPosts` live into the feed after every chunk, reconnecting via `GET` on transient 504/network drops without duplicating quota or losing saved drafts, resuming `durable_chunked` jobs across refreshes, and replacing the rigid 260s global kill-switch with progress-aware stall detection (`180s` stall limit + `timeoutSource: "durable_step_stall"` diagnostics).
+- **`tests/durableChunkedGeneration.test.ts`:** Added 5 regression tests covering 1, 4, and 7-post durable chunked runs, cross-instance lease/cache freshness, single-consume quota, transient 504 mid-batch recovery, refresh resume with partial failure, stall diagnostics, and server route invariants.
+
+### Validation & Release Evidence
+- **Local Validation (`THREADSWORKS_TEST_OFFLINE=1 npm run validate && node --check dist/server.cjs`):** **PASS** (`tsc --noEmit` 0 errors, `test:auth` 23/23, `test:voice` 13/13, `npm test` **425 / 425 PASS**, Vite + 16 prerendered pages + `dist/server.cjs` verified).
+- **GitHub Actions CI:** PR #107 (`46773013492`) **PASS (1m30s)**; `push` to `main` (`46773324500`) **PASS**.
+- **Published Release Image (`Cloud Run release image`, Run `46773328458` — PASS):**
+  - OCI Index: `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed@sha256:70ea43201a4024f23a3ba07ff7e7eb6c5e01de6df8ec2ddf7be053c194c18efb`
+  - Resolved `linux/amd64` child: `sha256:58b6ff3f54b1d06f67ce8e483b9b3d0a3b35a10ee6b83ba1132860af60e42fcf`
+- **Zero-Traffic Preview Deploy (`Cloud Run preview deploy`, Run `46774202755` — PASS in 1m7s):**
+  - **Preview URL:** `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (`tag: preview`, **`0%` production traffic**)
+  - **Preview Revision:** **`threadsworks-00296-nur`** (`Ready=True`, `timeout=1800s`, 33 env vars preserved including **`CONTENTPAYS_FOUNDER_EMAIL=SET` & `CONTENTPAYS_FOUNDER_UID=SET`**, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`)
+  - **Production Rollback Target (Unchanged, 100% traffic):** **`threadsworks-00290-rl4`**
+  - **Live Verification:** **16 / 16** smoke checks PASS + direct live `GET /api/health` (`revision: threadsworks-00296-nur`, `commitSha: a3e3b43aba76c5c85960b5f7f4e620b3ee44daa6`) + direct live `POST /api/generate-posts-jobs/job_12345678_smoke/advance` (`404` structured JSON, confirming `/advance` route live).
+- **Remaining Verification:** Authenticated founder live test of 1, 4, and 7-post generation (and 1/4-part scheduling) on `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, followed by founder-approved production promotion (`target_revision: threadsworks-00296-nur`).

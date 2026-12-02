@@ -1,7 +1,7 @@
 # ThreadsWorks & ContentPaysUs — Known Issues Register
 
 **Last Updated:** 2026-12-01  
-**Baseline Commit:** `main` @ `a82d319` (PRs #96, #97, #98, #93, #95 consolidated)
+**Baseline Commit:** `main` @ `a3e3b43` (PR #107 — Permanent durable chunked 7-post generation fix deployed to preview `threadsworks-00296-nur`)
 
 Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` = active core app bug/gap, `P2` = architectural debt).
 
@@ -15,14 +15,13 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 - **Residual Risk:** `firebase.json` still rewrites `/api/**` to nonexistent/GAS-sandbox service `ais-dev-wqabw2zr6tsvgudvy34ugu` in `us-west2`. Do not run `firebase deploy --only hosting` until `firebase.json` is updated to target `threadsworks` (`us-west1`) or stripped of unused hosting rewrites.
 - **Status:** Live traffic verified safe; `firebase.json` cleanup deferred to dedicated PR per no-change constraint.
 
-### KI-006: Remaining Live Cloud Run Runtime & IAM Gaps (Preview Revision `threadsworks-00292-rud` Deployed)
+### KI-006: Remaining Live Cloud Run Runtime & IAM Gaps (Preview Revision `threadsworks-00296-nur` Deployed)
 - **Location:** GCP Project `studio-6594275665-9cb0f` (`us-west1`)
-- **Verified Findings (2026-12-01, Inspection Run `46747415784` & Preview Deploy Run `46761282870`):**
-  1. **Preview deployed (0% prod traffic) while production remains on rollback baseline:** `threadsworks-00292-rud` (`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, `timeout=1800s`, `sha256:69f9e08c...` → `linux/amd64` `sha256:45b5fcb7...`) passed 16/16 non-destructive smoke checks; live production remains unchanged on `threadsworks-00290-rl4` (`100%` traffic, `timeout=300s`) awaiting founder authenticated preview QA & production promotion approval.
-  2. **Missing env vars:** `CONTENTPAYS_FOUNDER_UID` is **MISSING** (confirmed via `testIamPermissions` that `contentpaysus-deployer` lacks `firebaseauth.users.get`, so founder must set it once), `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` is intentionally unset until Tasks/Scheduler/IAM are verified, `BRAVE_SEARCH_API_KEY` is **MISSING**. All prior 30 env vars are plain values (`secretRef=0`).
-  3. **Firebase Auth preview domain:** `contentpaysus-deployer` lacks `firebaseauth.configs.get`, so founder must confirm `preview---threadsworks-w6rbim5tsa-uw.a.run.app` is listed under Firebase Console → Authentication → Settings → Authorized domains for Google Sign-In (email/password sign-in works without it).
-  4. **IAM audit gaps:** `contentpaysus-deployer` lacks `firebaseauth.users.get`, `firebaseauth.configs.get`, `logging.logEntries.list`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`, and `run.services.setIamPolicy`, so Cloud Tasks queue policy, Cloud Scheduler OIDC flags, and runtime SA roles (`roles/firebaseauth.viewer`, `roles/datastore.user`, `cloudtasks.tasks.create/get`, `roles/run.invoker`) must be confirmed in GCP Console by the founder.
-- **Status:** Preview live & smoke-verified (16/16); remaining items require founder GCP/Firebase Console actions and authenticated preview sign-off before production promotion.
+- **Verified Findings (2026-12-01, Inspection Run `46747415784` & Preview Deploy Run `46774202755`):**
+  1. **Preview deployed (0% prod traffic) while production remains on rollback baseline:** `threadsworks-00296-nur` (`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, `timeout=1800s`, `sha256:70ea4320...` → `linux/amd64` `sha256:58b6ff3f...`) passed 16/16 non-destructive smoke checks + live `/advance` route verification; live production remains unchanged on `threadsworks-00290-rl4` (`100%` traffic, `timeout=300s`) awaiting founder authenticated preview QA & production promotion approval.
+  2. **Env var status:** `CONTENTPAYS_FOUNDER_EMAIL=SET` and **`CONTENTPAYS_FOUNDER_UID=SET`** (configured by founder and preserved across preview deploys; 33 env vars preserved). `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` remains intentionally unset until Tasks/Scheduler/IAM are verified; `BRAVE_SEARCH_API_KEY` remains unset (DemandWorks). Prior West1 secrets are plain env vars (`secretRef=0`; Secret Manager migration recommended post-rollout).
+  3. **IAM audit & Cloud Logging gaps:** `contentpaysus-deployer` lacks `logging.logEntries.list` (`PERMISSION_DENIED` on `gcloud logging read`), `firebaseauth.users.get`, `firebaseauth.configs.get`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`, and `run.services.setIamPolicy`, so Cloud Logging inspection, Cloud Tasks queue policy, Cloud Scheduler OIDC flags, and runtime SA roles must be confirmed in GCP Console by the founder.
+- **Status:** Preview live & smoke-verified (16/16); awaiting authenticated founder preview QA before production promotion.
 
 ---
 
@@ -48,7 +47,7 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 
 ---
 
-## Resolved on `main` (Verified Locally & in GitHub CI — Live Rollout Pending)
+## Resolved on `main` (Verified Locally, in GitHub CI & Deployed to Preview — Authenticated Live QA & Prod Rollout Pending)
 
 | ID | Summary | Resolved By |
 | --- | --- | --- |
@@ -57,5 +56,5 @@ Issues are tracked by severity (`P0` = production/infrastructure blocker, `P1` =
 | **KI-004** | Membership inconsistencies in `postArtRouter.ts`, `generationLimitService.ts`, and legacy `stripeCheckoutHandler.ts` / `stripePortalHandler.ts` | Merged **PR #97** (`ac9c852`) & **PR #98** (`29cf7ca`) |
 | **KI-005** | CI validation on `push` to `main` and dual-region (`us-west1` + `us-west2`) non-secret Cloud Run inspection | Merged **PR #97** (`ac9c852`) |
 | **KI-011** | Open PR fragmentation (merged #96, #97, #98, #93, #95; verified & closed superseded #86, #89, #91, #92; only draft #87/#88 remain open) | Consolidated on `main` @ `91d326b` |
-| **KI-012 (Task #331)** | Four-part thread scheduling 409 conflict: expanded `isLocalOnlyId()` for ephemeral `attention-`/`trust-`/`sales-`/`manual-`/`best_post_`/`post_v3_` IDs, added `isSingleScheduleEligible()` for unscheduled/reschedulable drafts while preserving ownership/published/canceled guards, and added transactional `clientRequestId` idempotency to prevent duplicates on retries | Branch `fix/tasks-331-332-scheduling-and-7post-generation` (`tests/tasks331And332Regression.test.ts`; live rollout L4/L5 pending) |
-| **KI-013 (Task #332)** | Seven-post generation HTTP 504 `DEADLINE_EXCEEDED`: capped 4/7-post chunks at <= 2 posts/call (`[2,2,2,1]`, concurrency 2) via `computeBatchExecutionProfile`, added per-attempt `deadlineAtMs` clamping in `geminiClient`, added automatic single-slot split recovery (`executeChunkWithSplitRecovery`) & prefetched chunk preservation, wired expired-job reservation release, and surfaced structured `diagnostics` (`stage`, `timeoutSource`, `requestId`) | Branch `fix/tasks-331-332-scheduling-and-7post-generation` (`tests/tasks331And332Regression.test.ts`; live rollout L4/L5 pending) |
+| **KI-012 (Task #331)** | Four-part thread scheduling 409 conflict: expanded `isLocalOnlyId()` for ephemeral `attention-`/`trust-`/`sales-`/`manual-`/`best_post_`/`post_v3_` IDs, added `isSingleScheduleEligible()` for unscheduled/reschedulable drafts while preserving ownership/published/canceled guards, and added transactional `clientRequestId` idempotency to prevent duplicates on retries | Merged **PR #100** (`bd92cb0`, live on Preview `threadsworks-00296-nur`; authenticated L4/L5 QA pending) |
+| **KI-013 (Task #332)** | Seven-post generation HTTP 504 (`TimeoutError`, `Stage: network_request`, `"No server response after 260 seconds"` at `2026-12-01T23:28:11.647Z`): Phase 1 (**PR #100**) shrunk chunks to `[2,2,2,1]` + split recovery, but live preview still failed at 260s because (1) Cloud Run's default request-based CPU throttling throttled post-`202` unawaited `void (async () => ...)()` work to near-0% CPU between tiny `GET` polls, (2) `getJobAsync()` cached stale in-memory `"running"` records across multi-instance Cloud Run without refreshing from Firestore, (3) chunks were uncheckpointed and partial posts weren't streamed to UI, and (4) a rigid 260s client `AbortController` killed active jobs. **Permanent Fix (PR #107 `a3e3b43`):** Replaced post-`202` fire-and-forget background work with Cloud-Run-native durable chunked execution (`POST /api/generate-posts-jobs` persists durable execution state & returns `202` immediately; `POST /api/generate-posts-jobs/:jobId/advance` executes exactly one `<=2`-post chunk per active unthrottled HTTP request with transactional Firestore lease protection, checkpointing, single-consume quota, cross-instance fresh `getJobAsync` reads, incremental `partialPosts` streaming to UI, transient 504 reconnect recovery, and progress-aware stall diagnostics). | Merged **PR #107** (`a3e3b43`, 425/425 tests PASS, deployed to Preview `threadsworks-00296-nur`; authenticated L4/L5 QA pending) |
