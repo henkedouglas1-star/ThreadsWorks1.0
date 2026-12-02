@@ -236,3 +236,30 @@ Permanent chronological log maintained across all AI and human development sessi
   - **Production Promotion (`46820039000` — PASS in 29s):** Promoted `threadsworks-00300-zul` → **`threadsworks-00301-biq`** (`100%` production traffic on `https://threadsworks.com`, `timeout=1800s`, background workers re-enabled, instant rollback preserved on **`threadsworks-00298-how`**).
   - **Post-Promotion Inspection (`46820160090` — PASS):** Confirmed `100%` traffic on `threadsworks-00301-biq`, `timeoutSeconds=1800`, all `32` env vars preserved (`CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`), `THREADSWORKS_DISABLE_BACKGROUND_WORKERS` absent.
   - **Live Non-Destructive Production Smoke Suite (`https://threadsworks.com`):** **44 / 44 PASS** (`/api/health` identity match, 31 HTML routes including canonical URLs across all 5 OS sections, live Stripe billing `mode=live` 5 plans, live Firestore marketplace read `items=4`, 7 auth guards, generation request validation, `/advance` route mounted, structured redacted JSON errors).
+
+---
+
+## Session 11 — 2026-12-01 (Google Antigravity — Prompt 12: Intelligent Scheduling & Approved Success Roadmap V2.0)
+
+### Summary
+- **Root Cause Audit (3 Reported Production Bugs — `KI-016`):**
+  1. *Auto-schedule after generation only saved drafts:* `ContentEngineView.tsx` enforced a hidden blocking `"Preview available slots"` check, ran scheduling solely on the client after generation finished (invisible to durable job recovery), and aborted all scheduling whenever a 20-minute boundary ticked during a 30–100s generation run (`slot.scheduledFor !== approvedPreview.times[index]`).
+  2. *Schedule All to Calendar appeared stale/nonfunctional:* `BulkSchedulePanel.tsx` never synced `selected` when drafts updated, rejected local-only IDs instead of resolving them, rejected Confirm on preview drift, and hid outside `stageFilter === "Draft"`; `AddAllToCalendarModal.tsx` ran N sequential HTTP calls, rendered gap-mode success inside the red error banner, and disabled its main submit button in gap mode; `ContentEngineView.tsx` displayed total batch length instead of remaining unscheduled count.
+  3. *Daily Content Plan disconnected:* `DailyPlannerWorkspace.tsx` was a 39-line static read-only grid unaware of real Firestore reservations, membership daily limits, published/unavailable states, live refresh, or any Schedule All action.
+- **Unified Server-Authoritative Scheduling Engine (`server/unifiedSchedulingService.ts`, `server/bulkScheduleRouter.ts`, `ADR-008`):**
+  - Consolidated all scheduling (`auto_fill`, `bulk`, `weekly`) and live availability (`GET /api/posts/bulk-schedule/availability`) into one transactional engine using 20-minute gap slots (06:00–23:40 local time), DST-safe IANA timezone math (Spring Forward & Fall Back verified), server-authoritative membership limits (`Free` 5/day vs `Pro`/`ContentPaysBundle`/`Founder` up to Meta Threads 250/day ceiling), atomic `bulk_schedule_guards/{uid}` contention, idempotent `batchReceipts` replay, multipart thread preservation as single units, atomic persistent doc creation for generated/local drafts, and clean overflow draft saving with explicit explanations.
+  - Connected automatic scheduling directly into durable generation (`POST /api/generate-posts-jobs` + `executeDurableGenerationStep` finalization + `ContentGenerationExecutionState.autoSchedule`) with non-blocking error recovery so generated posts are never lost and browser-closed/refreshed runs recover both posts and scheduling outcomes.
+  - Added privacy-safe scheduling telemetry (`[SCHEDULING_TELEMETRY]` + `users/{uid}/telemetry/scheduling_metrics`) ready for Prompt 14 (First Sale Engine & Creator Success Score).
+  - Reconciled legacy `"1-post-per-hour"` docs against actual Meta Threads 250/day API ceiling and 20-minute gap slots (`docs/DECISIONS.md` ADR-008, `docs/ARCHITECTURE.md`).
+- **Frontend Consolidation (`src/lib/schedulingClient.ts`, `ContentEngineView.tsx`, `AddAllToCalendarModal.tsx`, `DailyPlannerWorkspace.tsx`, `BulkSchedulePanel.tsx`, `ContentLibraryWorkspace.tsx`, `CalendarView.tsx`):**
+  - Removed blocking preview gate and fragile client scheduling loop; added non-blocking live availability pill, Light/Dark mobile-responsive Auto-Schedule Completion Summary (`"7 posts created. 5 scheduled. 2 saved as drafts."`, scheduled times, overflow reasons, View Calendar, View Remaining Drafts, Retry), live `CONTENT_UPDATED_EVENT` refresh, and working Schedule All across Content Engine, Content Library, Daily Plan, and Weekly Plan.
+- **Permanent Roadmap V2.0 Saved:** Created `docs/SUCCESS_ROADMAP.md` (Prompts 12–31, product strategy, mission, 11 principles, `MASTER_BACKLOG.md` mapping) and referenced it in `AGENTS.md` and `docs/NEXT_SESSION.md`.
+- **Validation Performed (Level 1 + Level 2):**
+  - `npm run lint`: **PASS** (`tsc --noEmit` 0 errors)
+  - `npm run test:auth`: **23 / 23 PASS**
+  - `npm run test:voice`: **13 / 13 PASS**
+  - `THREADSWORKS_TEST_OFFLINE=1 npm test`: **470 / 470 PASS** (including **14 / 14** new regression tests in `tests/intelligentScheduling.test.ts`, plus all Prompt 11 performance & legacy scheduling tests preserved)
+  - `npm run build && node --check dist/server.cjs`: **PASS** (2,457 Vite modules, 16 SEO pages, `dist/server.cjs` verified)
+  - `npm run test:layout`: **56 / 56 PASS** (headless Chromium CDP across 7 widths × 3 membership states × 2 themes)
+- **Production Safety:** Live production **`threadsworks-00301-biq`** remains untouched at 100% traffic (`https://threadsworks.com`) and preserved as the rollback target pending explicit founder authorization after preview verification.
+

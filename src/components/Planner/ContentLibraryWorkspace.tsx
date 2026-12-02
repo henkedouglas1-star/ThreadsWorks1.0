@@ -673,7 +673,16 @@ export default function ContentLibraryWorkspace({
         )}
       </div>
 
-      {stageFilter === "Draft" && <BulkSchedulePanel key={userId} records={records} visible={filteredRecords} userId={userId} profile={profile} subscriptionStatus={subscriptionStatus} />}
+      {(stageFilter === "Draft" || stageFilter === "Ready" || stageFilter === "Planned" || stageFilter === "unfinished" || stageFilter === "all") && (
+        <BulkSchedulePanel
+          key={userId}
+          records={records}
+          visible={filteredRecords}
+          userId={userId}
+          profile={profile}
+          subscriptionStatus={subscriptionStatus}
+        />
+      )}
       {/* Empty State */}
       {filteredRecords.length === 0 ? (
         <div className="rounded-2xl border border-border-primary bg-bg-card p-10 text-center space-y-3">
