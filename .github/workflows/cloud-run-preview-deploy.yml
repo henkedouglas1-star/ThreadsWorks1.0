@@ -111,13 +111,18 @@ jobs:
           runs = json.loads(runs_raw).get("workflow_runs", [])
           passing = [r for r in runs if r.get("head_sha") == source_commit and r.get("conclusion") == "success"]
           if not passing:
-              # Fallback when GitHub's head_sha secondary index lags behind primary workflow runs list
+              # Fallback when GitHub's secondary head_sha/status query indexes lag behind primary runs list
               recent_raw = subprocess.check_output(
-                  ["gh", "api", f"repos/{gh_repo}/actions/workflows/threadsworks-validation.yml/runs?status=completed&per_page=50"],
+                  ["gh", "api", f"repos/{gh_repo}/actions/workflows/threadsworks-validation.yml/runs?per_page=50"],
                   text=True,
               )
               recent_runs = json.loads(recent_raw).get("workflow_runs", [])
-              passing = [r for r in recent_runs if r.get("head_sha") == source_commit and r.get("conclusion") == "success"]
+              passing = [
+                  r for r in recent_runs
+                  if r.get("head_sha") == source_commit
+                  and r.get("status") == "completed"
+                  and r.get("conclusion") == "success"
+              ]
           if not passing:
               sys.exit(f"No passing ThreadsWorks validation CI run found for source_commit {source_commit}.")
           print(f"Verified passing CI run #{passing[0]['id']} ({passing[0]['event']}) for {source_commit}.")
