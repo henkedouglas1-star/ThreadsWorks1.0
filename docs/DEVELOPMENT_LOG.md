@@ -263,3 +263,32 @@ Permanent chronological log maintained across all AI and human development sessi
   - `npm run test:layout`: **56 / 56 PASS** (headless Chromium CDP across 7 widths × 3 membership states × 2 themes)
 - **Production Safety:** Live production **`threadsworks-00301-biq`** remains untouched at 100% traffic (`https://threadsworks.com`) and preserved as the rollback target pending explicit founder authorization after preview verification.
 
+---
+
+## Session 12 — 2026-12-02 (Google Antigravity — Prompt 12 Pre-Promotion Hardening, Zero-Rebuild Production Release & Roadmap Sync)
+
+### Summary
+- **Pre-Promotion Safety Audit & Hardening (`PR #117` — `main` @ `f5f2655ac4927b95e62eadf08b9d9dbb3f3cb09c`):**
+  - Before promoting initial preview `threadsworks-00303-rol` (`77946b1`), an independent safety audit identified 4 gaps; promotion was held and all 4 were closed in **PR #117** (`f5f2655`):
+    1. **Rolling 24-Hour Multipart Publish-Unit Ceiling:** Enforced Meta Threads' 250 publish-units / rolling 24h limit across both published and scheduled posts (counting multipart thread replies as individual publish units) consistently across single-post and bulk/auto-fill scheduling in `server/unifiedSchedulingService.ts` and `server/bulkScheduleRouter.ts`.
+    2. **Durable Finalization & Scheduling Resume:** Added `checkpointFinalizationProgress()` in `server/contentGenerationJobs.ts` and `server.ts` so interrupted runs after generation completion resume quota commit + auto-scheduling cleanly without duplicating drafts, reservations, or generation charges.
+    3. **Measured vs Estimated Telemetry Separation:** Strictly separated measured scheduling execution time (`measuredSchedulingDurationMsTotal`, `measuredWorkflowSecondsSaved: null`) from heuristic time-savings estimates (`estimatedWorkflowSecondsSavedTotal`, `timeSavingsBasis: "estimate"`).
+    4. **Roadmap Alignment Guard:** Verified `docs/SUCCESS_ROADMAP.md` aligns with founder-approved order (Prompt 15 = First Sale Engine & Success Score) and added regression coverage (`tests/intelligentScheduling.test.ts` **18 / 18 PASS**; full offline suite **474 / 474 PASS**; `npm run test:layout` **56 / 56 PASS**; CI Runs `46932037878`, `46932426600`, `46932641548` PASS).
+- **CI Provenance Lookup Resilience (`PR #118` `09bbefa`, `PR #119` `a60922d`):**
+  - Fixed `.github/workflows/cloud-run-preview-deploy.yml` CI provenance verification to fall back from GitHub's secondary `?head_sha=` / `?status=completed` filtered REST index (which experienced index lag) to unfiltered `/runs?per_page=50` with exact Python `head_sha` + `status == "completed"` + `conclusion == "success"` matching.
+- **Hardened Release Artifact & Preview Verification:**
+  - **Immutable Image (`cloud-run-build.yml`, Run `46932292582` @ `f5f2655`):** OCI `sha256:f88552e58c3c8f94b5ee31dbfac5bf8192832dad06777f7c3e17aa39f8f0359d` → `linux/amd64` `sha256:88f088c0fcff681fc3310b3b64e9f9523317194275ce9e63f800c61d7f125813`.
+  - **Zero-Traffic Preview (`cloud-run-preview-deploy.yml`, Run `46933558864` — PASS in 56s):** **`threadsworks-00304-xuq`** (`0%` traffic, **16 / 16** smoke PASS).
+- **Zero-Rebuild Production Promotion (Founder-Authorized):**
+  - **Workflow Run:** `cloud-run-production-promote.yml` Run **`46933813345`** (`action=promote`, `target_revision=threadsworks-00304-xuq`, `confirm_action=PROMOTE_TO_PRODUCTION`) — **PASS in 28s** with zero container rebuild.
+  - **Active Production Revision (`100%` traffic):** **`threadsworks-00305-fer`** (`https://threadsworks.com`, tag `prod-candidate`, commit `f5f2655ac4927b95e62eadf08b9d9dbb3f3cb09c`).
+  - **Previous Production / Instant Rollback Revision:** **`threadsworks-00301-biq`**.
+- **Post-Promotion Verification:**
+  - **Release Inspection (`cloud-run-release-inspection.yml`, Run `46933873065` — PASS in 27s):** Confirmed `100%` traffic on `threadsworks-00305-fer`, `0%` on `threadsworks-00304-xuq` (`preview`), `timeoutSeconds=1800`, all **32 production env vars preserved** (`CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`, live Stripe/Gemini/Meta/ProductWorks vars), and `THREADSWORKS_DISABLE_BACKGROUND_WORKERS` absent (production background workers enabled).
+  - **Live Non-Destructive Production Smoke Tests (`https://threadsworks.com`):** **34 / 34 PASS** (`scripts/verify-preview-release.mjs` 15/15 live production checks + 18 HTML & canonical routes + 3 additional scheduling/marketplace/shared-intelligence auth guards = all expected `200`/`401`/`400` responses with live Stripe `mode=live` 5 plans, live Firestore marketplace `items=5`, and redacted JSON errors).
+- **Permanent Documentation & Approved Roadmap Sync:**
+  - Aligned `docs/SUCCESS_ROADMAP.md` (without reordering the approved sequence) to confirm: **Prompt 13** Marketplace Improvements, **Prompt 14** Shared Intelligence & Memory, **Prompt 15** First Sale Engine & Success Score, **Prompt 16** OfferWorks & SalesWorks, and **Prompt 17** Paid Marketplace & DeliveryWorks.
+  - Updated `docs/CURRENT_STATE.md`, `docs/NEXT_SESSION.md`, `docs/COMPLETED_TASKS.md`, `docs/KNOWN_ISSUES.md`, and `docs/DEVELOPMENT_LOG.md`.
+- **Next Gate:** Awaiting authenticated Level 5/6 founder QA on `https://threadsworks.com` and complete founder development instructions before starting Prompt 13.
+
+
