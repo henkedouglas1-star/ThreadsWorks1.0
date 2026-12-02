@@ -102,7 +102,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   });
 
   // =========================================================================
-  router.use("/marketplace/me", marketplaceRoutes(db, bucketName, "creator"));
+  router.use("/marketplace/me", marketplaceRoutes(db, bucketName, "creator", { auth }));
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
   // =========================================================================

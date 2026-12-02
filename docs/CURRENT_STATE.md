@@ -1,11 +1,11 @@
 # ThreadsWorks & ContentPaysUs — Current State
 
-**Last Updated:** 2026-12-01 (End of Session 6 — Permanent Durable Chunked 7-Post Generation Fix & Preview Release)  
-**Verified Release Code Commit:** `main` @ `a3e3b43aba76c5c85960b5f7f4e620b3ee44daa6` (PR #107 — Cloud-Run-native durable chunked `/advance` generation + incremental UI streaming)  
+**Last Updated:** 2026-12-01 (End of Session 7 — Prompt 08: Connected Digital Marketplace)  
+**Latest Validated Code:** `feat/connected-digital-marketplace` (merging to `main`) | Last Published Container Artifact: `main` @ `a3e3b43` (`threadsworks-00296-nur`, consolidated release image deferred until after Prompt 09 per founder release strategy)  
 **Google Cloud Project:** `studio-6594275665-9cb0f`  
 **Firestore Named Database:** `ai-studio-threadsworks-b76f7533-a28e-409a-9ce3-3b12bcbfbf3d`  
 **Production Target (Unchanged, 100% traffic):** `threadsworks.com` — Cloud Run `threadsworks` (`us-west1`), revision **`threadsworks-00290-rl4`** (rollback target)  
-**Active Preview Target (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** — revision **`threadsworks-00296-nur`** (tag `preview`, `timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET` preserved)
+**Active Preview Target (0% production traffic, Founder Option A):** **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** — revision **`threadsworks-00296-nur`** (`timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET` preserved)
 
 ---
 
@@ -16,12 +16,11 @@
 | TypeScript (`npm run lint`) | **PASS** | `tsc --noEmit` — 0 errors |
 | Auth Regression Lock (`npm run test:auth`) | **PASS** | **23 / 23** tests passed |
 | Voice-to-Text Regression (`npm run test:voice`) | **PASS** | **13 / 13** tests passed |
-| Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **425 / 425** tests passed, 0 failed (includes `tests/durableChunkedGeneration.test.ts`) |
-| Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite bundle; 16 static SEO pages + `dist/server.cjs` verified |
-| GitHub Actions `push` CI on `a3e3b43` (run `46773324500`) | **PASS** | `ThreadsWorks validation` passed |
-| Published Release Image (`cloud-run-build.yml`, run `46773328458`) | **PUBLISHED** | OCI Index: `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed@sha256:70ea43201a4024f23a3ba07ff7e7eb6c5e01de6df8ec2ddf7be053c194c18efb` (`linux/amd64` child manifest: `sha256:58b6ff3f54b1d06f67ce8e483b9b3d0a3b35a10ee6b83ba1132860af60e42fcf`) |
-| Automated Zero-Traffic Preview Deploy (`cloud-run-preview-deploy.yml`, run `46774202755`) | **PASS (16/16 SMOKE + `/advance` LIVE)** | Deployed `threadsworks-00296-nur` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (0% prod traffic; `threadsworks-00290-rl4` unchanged at 100%; `POST /api/generate-posts-jobs/:jobId/advance` live & verified) |
-| Production Promotion Workflow (`cloud-run-production-promote.yml`) | **READY (NOT EXECUTED)** | Requires explicit founder approval (`environment: production` + `PROMOTE_TO_PRODUCTION` / `ROLLBACK_PRODUCTION`); zero container rebuild |
+| Automated Test Suite (`THREADSWORKS_TEST_OFFLINE=1 npm test`) | **PASS** | **432 / 432** tests passed, 0 failed (includes 9 end-to-end StoreWorks connected marketplace tests & 5 PR #107 durable chunked generation tests) |
+| Production Build (`npm run build` + `node --check dist/server.cjs`) | **PASS** | Vite 2,450 modules (`FreeMarketplace` 90.17 kB / 18.13 kB gzip); 16 static SEO pages + `dist/server.cjs` verified |
+| Latest Published Release Image (`cloud-run-build.yml`, run `46773328458` @ `a3e3b43`) | **PUBLISHED** | OCI Index: `sha256:70ea4320...` (`linux/amd64`: `sha256:58b6ff3f...`) — consolidated build for Prompts 07 + 08 + 09 queued after Prompt 09 |
+| Zero-Traffic Preview (`cloud-run-preview-deploy.yml`, run `46774202755`) | **PASS (16/16 SMOKE)** | `threadsworks-00296-nur` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (0% prod traffic; `threadsworks-00290-rl4` unchanged at 100%) |
+| Production Promotion Workflow (`cloud-run-production-promote.yml`) | **READY (NOT EXECUTED)** | Queued for single consolidated production release after Prompt 09; mandatory production acceptance test = live 1, 4, and 7-post generation |
 
 ---
 

@@ -289,6 +289,16 @@ export function FinishStageView({
               <Download className="h-4 w-4" aria-hidden="true" />
               <span>Download Product</span>
             </button>
+
+            {hasCompletedContent && (
+              <a
+                href={`/marketplace/publish?importProduct=${encodeURIComponent(product.id)}`}
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold shadow-xs transition-colors"
+              >
+                <Store className="h-4 w-4" aria-hidden="true" />
+                <span>Publish to Marketplace</span>
+              </a>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 pt-1">

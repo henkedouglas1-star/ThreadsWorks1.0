@@ -383,9 +383,13 @@ export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string
             <Store className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
             StoreWorks Product Catalog & Pricing
           </h3>
-          <div className="my-3 flex flex-wrap gap-2"><a className={BTN_PRIMARY} href="/marketplace/publish">Post a free product</a><a className={BTN_SECONDARY} href="/marketplace">Browse marketplace</a></div>
+          <div className="my-3 flex flex-wrap gap-2">
+            <a className={BTN_PRIMARY} href="/marketplace/publish?source=productworks">Import from ProductWorks</a>
+            <a className={BTN_SECONDARY} href="/marketplace/my-products">My Products Dashboard</a>
+            <a className={BTN_SECONDARY} href="/marketplace">Browse Marketplace</a>
+          </div>
           <p className="text-xs text-slate-600 dark:text-zinc-400">
-            Configure creator product listings, bundles, pricing tiers, and discount codes.
+            Publish free digital products directly from ProductWorks, manage your creator storefront, and prepare future catalog pricing.
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
@@ -477,7 +481,16 @@ export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string
                 </div>
               </div>
               <div className="flex items-center justify-end gap-3">
-                <a className="text-xs font-semibold underline" href={`/marketplace/publish?draft=${encodeURIComponent(item.id)}`}>Post a free edition</a>
+                <a
+                  className="text-xs font-semibold text-violet-700 dark:text-violet-400 underline"
+                  href={
+                    item.sourceProductId
+                      ? `/marketplace/publish?importProduct=${encodeURIComponent(item.sourceProductId)}`
+                      : `/marketplace/publish?source=upload`
+                  }
+                >
+                  {item.sourceProductId ? "Import to Marketplace" : "Post free edition"}
+                </a>
                 <button
                   type="button"
                   onClick={() => beginEditListing(item)}

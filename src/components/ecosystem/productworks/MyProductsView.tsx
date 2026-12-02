@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   Plus,
   RefreshCw,
+  Store,
   Trash2,
   Wand2
 } from "lucide-react";
@@ -355,6 +356,16 @@ export function MyProductsView({
                               <Download className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>{exportingId === prod.id ? "Exporting PDF…" : "Download PDF"}</span>
                             </button>
+                            {canExport && (
+                              <a
+                                href={`/marketplace/publish?importProduct=${encodeURIComponent(prod.id)}`}
+                                onClick={() => setOpenMenuId(null)}
+                                className="w-full min-h-[40px] px-3 text-left text-xs sm:text-sm font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 inline-flex items-center gap-2 cursor-pointer"
+                              >
+                                <Store className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Publish to Marketplace</span>
+                              </a>
+                            )}
                             <button
                               type="button"
                               disabled={knowledgeBusy || !prod.knowledgeUnits?.length}
