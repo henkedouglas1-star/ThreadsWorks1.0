@@ -62,7 +62,7 @@ export default function ThreadsWorksLogo({
   // Size mapping
   const sizeStyles = {
     xs: { symbol: "h-6 w-6", text: "text-base", subtitle: "text-[8px]" },
-    sm: { symbol: "h-8 w-8", text: "text-lg", subtitle: "text-[9px]" },
+    sm: { symbol: "h-7 w-7 sm:h-8 sm:w-8", text: "text-base sm:text-lg", subtitle: "text-[8px] sm:text-[9px]" },
     md: { symbol: "h-10 w-10", text: "text-xl", subtitle: "text-[10px]" },
     lg: { symbol: "h-14 w-14", text: "text-2xl sm:text-3xl", subtitle: "text-[11px]" },
     xl: { symbol: "h-20 w-20 sm:h-24 sm:w-24", text: "text-3xl sm:text-4xl md:text-5xl", subtitle: "text-[10px] sm:text-xs" }
@@ -198,21 +198,21 @@ export default function ThreadsWorksLogo({
   return (
     <div 
       onClick={onClick} 
-      className={`inline-flex flex-col items-center sm:items-start ${onClick ? "cursor-pointer group" : ""} ${className}`}
+      className={`inline-flex flex-col items-start min-w-0 max-w-full ${onClick ? "cursor-pointer group" : ""} ${className}`}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         {/* Symbol */}
-        <div className="relative flex items-center justify-center">
+        <div className="relative flex items-center justify-center shrink-0">
           {SymbolSVG}
         </div>
 
         {/* Wordmark: Threads (High-Contrast Ink/White) + Works (Deep/Luminous Violet Gradient) */}
-        <div className="flex flex-col text-left">
-          <div className={`font-sans font-black tracking-tight leading-none text-slate-900 dark:text-white ${sizeStyles.text}`}>
+        <div className="flex flex-col text-left min-w-0">
+          <div className={`font-sans font-black tracking-tight leading-none whitespace-nowrap text-slate-900 dark:text-white ${sizeStyles.text}`}>
             Threads<span className="bg-gradient-to-r from-purple-700 via-violet-600 to-indigo-700 dark:from-purple-400 dark:via-fuchsia-300 dark:to-indigo-300 bg-clip-text text-transparent">Works</span>
           </div>
           {!showTagline && (
-            <span className={`font-mono font-bold tracking-[0.25em] text-brand-text-strong dark:text-purple-300/85 uppercase mt-0.5 ${sizeStyles.subtitle}`}>
+            <span className={`font-mono font-bold tracking-[0.2em] sm:tracking-[0.25em] whitespace-nowrap text-brand-text-strong dark:text-purple-300/85 uppercase mt-0.5 ${sizeStyles.subtitle}`}>
               CREATOR OS
             </span>
           )}

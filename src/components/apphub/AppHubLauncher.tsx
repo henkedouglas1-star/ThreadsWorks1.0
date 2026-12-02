@@ -34,6 +34,10 @@ import type { AppHubUserPreferences } from "../../lib/appHubPreferences";
 import type { CommerceEntitlementsSummary } from "../../types/commerce";
 import { AppHubIconTile } from "./AppHubIconTile";
 import { AppHubDetailSheet } from "./AppHubDetailSheet";
+import {
+  ResponsiveBrandHeader,
+  useResponsiveViewportPlaceholder
+} from "../shared/ResponsiveBrandHeader";
 
 interface AppHubLauncherProps {
   entitlements: CommerceEntitlementsSummary | null;
@@ -64,6 +68,11 @@ export function AppHubLauncher({
   const { connected: threadsConnected } = useOptionalThreadsConnection();
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectEntry, setInspectEntry] = useState<AppHubEntry | null>(null);
+  const searchPlaceholder = useResponsiveViewportPlaceholder(
+    "Search apps or goals",
+    'Search apps or goals (e.g. "Create a product")',
+    1024
+  );
 
   const inventory = useMemo(() => getAppHubInventoryStats(), []);
   const membership = useMemo(
@@ -117,87 +126,96 @@ export function AppHubLauncher({
 
   return (
     <div className="space-y-6 text-left max-w-full overflow-x-hidden">
-      {/* Compact Creator OS Header */}
-      <header className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 p-4 sm:p-5 shadow-xs dark:shadow-none space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          {/* Brand + Small Creator OS label */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <ThreadsWorksLogo variant="full" size="sm" showTagline={false} />
-            <span className="rounded-full bg-brand-surface border border-brand-border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-text-strong shrink-0">
+      {/* Compact Creator OS Header (Two-Row Mobile / Single-Row Desktop) */}
+      <header className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 p-3.5 sm:p-5 shadow-xs dark:shadow-none space-y-4 min-w-0 max-w-full">
+        <ResponsiveBrandHeader
+          testId="apphub-header"
+          brand={<ThreadsWorksLogo variant="full" size="sm" showTagline={false} />}
+          brandAccessory={
+            <span className="rounded-full bg-brand-surface border border-brand-border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-text-strong whitespace-nowrap">
               Creator OS
             </span>
-          </div>
+          }
+          badges={
+            <>
+              {/* Mobile-visible Creator OS pill sits cleanly on Row 2 with membership badges */}
+              <span className="md:hidden inline-flex min-h-[30px] items-center rounded-full bg-brand-surface border border-brand-border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-text-strong whitespace-nowrap">
+                Creator OS
+              </span>
 
-          {/* Compact Utility Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Compact Meta Connection Status */}
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title={threadsConnected ? "Meta Threads connected" : "Connect Meta Threads in Settings"}
-              className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-zinc-300 hover:border-violet-400/60 transition cursor-pointer"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  threadsConnected ? "bg-emerald-500" : "bg-slate-400 dark:bg-zinc-600"
+              {/* Compact Membership Status Shortcut (Row 2 on mobile, inline before controls on desktop) */}
+              <button
+                type="button"
+                id="apphub-membership-badge"
+                onClick={onOpenMemberships}
+                aria-label="Open Memberships"
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                  membership.isPremium
+                    ? "border-brand-border bg-brand-surface text-brand-text-strong"
+                    : "border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-800 dark:text-zinc-200 hover:border-violet-400"
                 }`}
-              />
-              <span>{threadsConnected ? "Threads Connected" : "Threads Offline"}</span>
-            </button>
+              >
+                {membership.isOwner ? (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <Crown className="h-3.5 w-3.5 shrink-0 text-brand-text" aria-hidden="true" />
+                )}
+                <span>{membership.label}</span>
+              </button>
 
-            {/* Compact Membership Status Shortcut (no upgrade nagging for active/founder accounts) */}
-            <button
-              type="button"
-              onClick={onOpenMemberships}
-              aria-label="Open Memberships"
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                membership.isPremium
-                  ? "border-brand-border bg-brand-surface text-brand-text-strong"
-                  : "border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-slate-800 dark:text-zinc-200 hover:border-violet-400"
-              }`}
-            >
-              {membership.isOwner ? (
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              ) : (
-                <Crown className="h-3.5 w-3.5 text-brand-text" aria-hidden="true" />
-              )}
-              <span>{membership.label}</span>
-            </button>
+              {/* Compact Meta Connection Status */}
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                title={threadsConnected ? "Meta Threads connected" : "Connect Meta Threads in Settings"}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-zinc-300 hover:border-violet-400/60 whitespace-nowrap transition cursor-pointer"
+              >
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    threadsConnected ? "bg-emerald-500" : "bg-slate-400 dark:bg-zinc-600"
+                  }`}
+                />
+                <span>{threadsConnected ? "Threads Connected" : "Threads Offline"}</span>
+              </button>
+            </>
+          }
+          actions={
+            <>
+              {/* Direct Light / Dark Mode Toggle */}
+              <button
+                type="button"
+                id="apphub-theme-toggle"
+                onClick={toggleTheme}
+                title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition cursor-pointer"
+              >
+                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
 
-            {/* Direct Light / Dark Mode Toggle */}
-            <button
-              type="button"
-              id="apphub-theme-toggle"
-              onClick={toggleTheme}
-              title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition cursor-pointer"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            {/* Settings Shortcut */}
-            <button
-              type="button"
-              id="apphub-settings-btn"
-              onClick={onOpenSettings}
-              title="App Hub Settings"
-              aria-label="Open Settings"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition cursor-pointer"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+              {/* Settings Shortcut */}
+              <button
+                type="button"
+                id="apphub-settings-btn"
+                onClick={onOpenSettings}
+                title="App Hub Settings"
+                aria-label="Open Settings"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition cursor-pointer"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </>
+          }
+        />
 
         {/* App Hub Heading + Global Search */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="flex items-baseline gap-2.5">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 min-w-0">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
                 App Hub
               </h1>
-              <span className="text-xs font-medium text-slate-500 dark:text-zinc-400 tabular-nums">
+              <span className="text-xs font-medium text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
                 {inventory.totalEntries} tools &amp; apps
               </span>
             </div>
@@ -206,12 +224,12 @@ export function AppHubLauncher({
             </p>
           </div>
 
-          <div className="relative w-full md:max-w-md">
+          <div className="relative w-full md:w-[320px] lg:w-[400px] md:shrink-0 min-w-0">
             <label htmlFor="apphub-search-input" className="sr-only">
               Search applications, tools, or creator outcomes
             </label>
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-zinc-500"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 dark:text-zinc-500"
               aria-hidden="true"
             />
             <input
@@ -219,8 +237,8 @@ export function AppHubLauncher({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder='Search apps or goals (e.g. "Create a product", "Reply to posts")…'
-              className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 pl-10 pr-9 py-2 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 transition"
+              placeholder={searchPlaceholder}
+              className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 pl-9 pr-8 py-2 text-[13px] sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 transition"
             />
             {isSearching && (
               <button
