@@ -1,12 +1,13 @@
 # ThreadsWorks & ContentPaysUs — Deployment & Operations Runbook
 
-**Last Updated:** 2026-12-01 (Verified via Preview Deploy Run `46774202755`, Release Build Run `46773328458` & Inspection Run `46747415784`)  
+**Last Updated:** 2026-12-01 (Verified via Production Promotion Run `46785679891`, Post-Promote Inspection Run `46785844822`, Preview Deploy Run `46785173555`, and Release Build Run `46784399500`)  
 **Single Source of Truth:** GitHub (`henkedouglas1-star/ThreadsWorks1.0`, `main` branch)  
 **Google Cloud Project:** `studio-6594275665-9cb0f`  
-**Production Service (Unchanged, 100% traffic):** `threadsworks` (`us-west1`, `threadsworks.com` → `https://threadsworks-w6rbim5tsa-uw.a.run.app`, active revision **`threadsworks-00290-rl4`**, rollback target)  
-**Active Preview Revision (0% production traffic, Founder Option A):** **`threadsworks-00296-nur`** → **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`tag: preview`, `timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET`)  
+**Active Production Service (100% traffic):** `threadsworks` (`us-west1`, `https://threadsworks.com`, active revision **`threadsworks-00298-how`**, `timeout=1800s`, background workers enabled, `CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`)  
+**Previous Production Revision (Rollback Target):** **`threadsworks-00290-rl4`**  
+**Active Preview Revision (0% production traffic, Founder Option A):** **`threadsworks-00297-quc`** → **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`tag: preview`, `timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`)  
 **Artifact Registry:** `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed`  
-**Latest Verified Release Digest (`a3e3b43`):** OCI Index `sha256:70ea43201a4024f23a3ba07ff7e7eb6c5e01de6df8ec2ddf7be053c194c18efb` (`linux/amd64` child manifest: `sha256:58b6ff3f54b1d06f67ce8e483b9b3d0a3b35a10ee6b83ba1132860af60e42fcf`)
+**Live Consolidated Release Digest (`7e21a24`):** OCI Index `sha256:669ddab61d6304c194aeee1ff3a676268b07e180c338169f9ec824715aa2dc6b` (`linux/amd64` active revision digest: `sha256:ffc3f3c62e696d81fe5487467cfe49339179e3efa8de0ebb4410e70f9ea0ed1d`)
 
 Cross-references preserved in repo:
 - `docs/OWNER_MEMBERSHIP_CLOUD_RUN.md`
