@@ -1,12 +1,12 @@
 # ThreadsWorks & ContentPaysUs — Deployment & Operations Runbook
 
-**Last Updated:** 2026-12-01 (Verified via Preview Deploy Run `46761282870`, Inspection Run `46747415784` & Release Build Run `46745752910`)  
+**Last Updated:** 2026-12-01 (Verified via Preview Deploy Run `46774202755`, Release Build Run `46773328458` & Inspection Run `46747415784`)  
 **Single Source of Truth:** GitHub (`henkedouglas1-star/ThreadsWorks1.0`, `main` branch)  
 **Google Cloud Project:** `studio-6594275665-9cb0f`  
 **Production Service (Unchanged, 100% traffic):** `threadsworks` (`us-west1`, `threadsworks.com` → `https://threadsworks-w6rbim5tsa-uw.a.run.app`, active revision **`threadsworks-00290-rl4`**, rollback target)  
-**Active Preview Revision (0% production traffic, Founder Option A):** **`threadsworks-00292-rud`** → **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`tag: preview`, `timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`)  
+**Active Preview Revision (0% production traffic, Founder Option A):** **`threadsworks-00296-nur`** → **`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`** (`tag: preview`, `timeout=1800s`, `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`, `CONTENTPAYS_FOUNDER_UID=SET`)  
 **Artifact Registry:** `us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed`  
-**Latest Verified Release Digest (`bd92cb0`):** OCI Index `sha256:69f9e08c55aaaedd13859fa7487cbb1edbabe43043e6e8be7a78c1922e1914c6` (`linux/amd64` child manifest: `sha256:45b5fcb7444cbe875687398d4c8a44a078ec62fb124ba8804715962df28d246c`)
+**Latest Verified Release Digest (`a3e3b43`):** OCI Index `sha256:70ea43201a4024f23a3ba07ff7e7eb6c5e01de6df8ec2ddf7be053c194c18efb` (`linux/amd64` child manifest: `sha256:58b6ff3f54b1d06f67ce8e483b9b3d0a3b35a10ee6b83ba1132860af60e42fcf`)
 
 Cross-references preserved in repo:
 - `docs/OWNER_MEMBERSHIP_CLOUD_RUN.md`
@@ -69,7 +69,7 @@ Google Antigravity (feature branch)
 ### Owner Entitlement & Universal Commerce (Stripe)
 | Variable | Scope | Secret? | Purpose |
 | --- | --- | --- | --- |
-| `CONTENTPAYS_FOUNDER_UID` | Server (West1 & Preview) | No | Authoritative Firebase Auth UID for verified owner (`henkedouglas1@gmail.com`) — currently **MISSING** on West1! |
+| `CONTENTPAYS_FOUNDER_UID` | Server (West1 & Preview) | No | Authoritative Firebase Auth UID for verified owner (`henkedouglas1@gmail.com`) — **SET** & preserved on West1 |
 | `CONTENTPAYS_FOUNDER_EMAIL` | Server (West1 & Preview) | No | `henkedouglas1@gmail.com` (**SET** on West1) |
 | `STRIPE_SECRET_KEY` | Server | **Yes** | Stripe secret key (`sk_live_...` in West1, `sk_test_...` in Preview) |
 | `STRIPE_WEBHOOK_SECRET` | Server | **Yes** | Stripe webhook signing secret |
@@ -104,43 +104,40 @@ Google Antigravity (feature branch)
 
 ## 3. Verified Deployer Capabilities & Remaining Manual GCP Configuration
 
-Verified via `Cloud Run release inspection` (run `46747415784`) and `Cloud Run preview deploy` (run `46761282870`):
+Verified via `Cloud Run release inspection` (run `46747415784`) and `Cloud Run preview deploy` (run `46774202755`):
 - **GitHub Actions Deployer SA (`contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com`):**
   - **GRANTED:** `run.services.get`, `run.services.list`, `run.services.create`, `run.services.update`, `run.services.getIamPolicy`, `run.revisions.get`, `iam.serviceAccounts.actAs` on `509495617419-compute@developer.gserviceaccount.com`, Artifact Registry push & manifest inspection.
   - **MISSING:** `firebaseauth.users.get`, `firebaseauth.configs.get`, `logging.logEntries.list`, `run.services.setIamPolicy`, `cloudtasks.queues.list`, `cloudscheduler.jobs.list`, `resourcemanager.projects.getIamPolicy`.
-  - **Automated Pipeline Status:** Zero-traffic tagged preview deployment (`--no-traffic --tag=preview --timeout=1800`) is **LIVE & AUTOMATED** via `.github/workflows/cloud-run-preview-deploy.yml` (Run `46761282870` **PASS**, **16/16** smoke checks). Manual-approval production promotion and instant rollback are ready in `.github/workflows/cloud-run-production-promote.yml`.
+  - **Automated Pipeline Status:** Zero-traffic tagged preview deployment (`--no-traffic --tag=preview --timeout=1800`) is **LIVE & AUTOMATED** via `.github/workflows/cloud-run-preview-deploy.yml` (Run `46774202755` **PASS**, **16/16** smoke checks + live `/advance` route verified, `CONTENTPAYS_FOUNDER_UID=SET` preserved). Manual-approval production promotion and instant rollback are ready in `.github/workflows/cloud-run-production-promote.yml`.
 
 ### Remaining Founder Manual Actions
-1. **Owner Entitlement Env Var & IAM (Single Required Owner Setup Action):**
-   - Because `contentpaysus-deployer` lacks `firebaseauth.users.get`, copy the Firebase **User UID** for `henkedouglas1@gmail.com` from Firebase Console → **Authentication → Users** (`studio-6594275665-9cb0f`) and set `CONTENTPAYS_FOUNDER_UID` on `threadsworks` (`us-west1`). (`CONTENTPAYS_FOUNDER_EMAIL` and all billing vars are already preserved.)
-   - Confirm runtime SA `509495617419-compute@developer.gserviceaccount.com` has `roles/firebaseauth.viewer` (`firebaseauth.users.get`) in `studio-6594275665-9cb0f`.
-2. **Firebase Auth Preview Authorized Domain (For Google Sign-In on Preview):**
-   - In Firebase Console → **Authentication → Settings → Authorized domains**, add `preview---threadsworks-w6rbim5tsa-uw.a.run.app` (and `threadsworks-w6rbim5tsa-uw.a.run.app`). Email/password sign-in works without this step.
-3. **ProductWorks Cloud Tasks, Scheduler & Durable Dispatch (West1):**
-   - Request timeout is already upgraded to **`1800s`** on preview revision `threadsworks-00292-rud` (and carried forward on production promotion).
+1. **Owner Entitlement Status (Configured & Preserved):**
+   - `CONTENTPAYS_FOUNDER_EMAIL=SET` and `CONTENTPAYS_FOUNDER_UID=SET` are both preserved on preview revision `threadsworks-00296-nur` (33 env vars preserved). No further founder UID changes are needed; keep `509495617419-compute@developer.gserviceaccount.com` assigned `roles/firebaseauth.viewer`.
+2. **ProductWorks Cloud Tasks, Scheduler & Durable Dispatch (West1):**
+   - Request timeout is already upgraded to **`1800s`** on preview revision `threadsworks-00296-nur` (and carried forward on production promotion).
    - Keep `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH` unset until you confirm in GCP Console: Cloud Tasks queue exists with bounded retries (`--max-attempts=12 --min-backoff=10s --max-backoff=300s --max-doublings=5`), runtime SA has `cloudtasks.tasks.create`, `cloudtasks.tasks.get`, `iam.serviceAccounts.actAs`, `roles/datastore.user`, OIDC SA has `roles/run.invoker`, and Cloud Scheduler sweep job targets `POST https://threadsworks-w6rbim5tsa-uw.a.run.app/api/productworks/worker/sweep` with matching OIDC flags.
-4. **GitHub `production` Environment Protection (Recommended Hardening):**
+3. **GitHub `production` Environment Protection (Recommended Hardening):**
    - In GitHub Repo → **Settings → Environments → `production`**, enable **Required reviewers** and add yourself so `Cloud Run production promote and rollback` requires a GitHub approval click in addition to typing `PROMOTE_TO_PRODUCTION`.
-5. **Firestore Indexes & Rules:**
+4. **Firestore Indexes & Rules:**
    - Deploy `firestore.indexes.json` and `firestore.rules` to named DB `ai-studio-threadsworks-b76f7533-a28e-409a-9ce3-3b12bcbfbf3d` via:
      ```bash
      firebase deploy --only firestore:rules,firestore:indexes --project studio-6594275665-9cb0f
      ```
-6. **Firebase Hosting Cleanup (`KI-001`):**
+5. **Firebase Hosting Cleanup (`KI-001`):**
    - Confirmed `threadsworks.com` maps directly to Cloud Run `threadsworks` (`us-west1`) (NOT Firebase Hosting). Do NOT run `firebase deploy --only hosting` until `firebase.json` lines 52–59 are updated away from `ais-dev-wqabw2zr6tsvgudvy34ugu`.
-7. **Secret Manager Hardening (Post-Rollout Hygiene):**
+6. **Secret Manager Hardening (Post-Rollout Hygiene):**
    - Migrate sensitive plain env vars on West1 (`GEMINI_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `THREADS_APP_SECRET`, `PRODUCTWORKS_WORKER_SECRET`) from plain env (`secretRef=0`) to Secret Manager references.
 
 ---
 
 ## 4. Release Checklist
 
-- [x] Feature branch rebased/merged cleanly onto latest `main` (`bd92cb0`)
-- [x] `THREADSWORKS_TEST_OFFLINE=1 npm run validate` passes (lint + auth + voice + 420/420 tests + build)
-- [x] `Cloud Run release image` workflow run on `main` succeeded (`46745752910` → `sha256:69f9e08c...`)
-- [x] `Cloud Run preview deploy` workflow run on `main` succeeded (`46761282870` → `threadsworks-00292-rud` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, 0% prod traffic, **16/16** smoke checks PASS; rollback target recorded: `threadsworks-00290-rl4`)
-- [ ] Founder sets `CONTENTPAYS_FOUNDER_UID` + authorizes preview domain (for Google Sign-In) and verifies authenticated Level 4 flows on Preview
-- [ ] Founder triggers `Cloud Run production promote and rollback` (`action=promote`, `target_revision=threadsworks-00292-rud`, `confirm_action=PROMOTE_TO_PRODUCTION`)
+- [x] Feature branch rebased/merged cleanly onto latest `main` (`a3e3b43` — PR #107)
+- [x] `THREADSWORKS_TEST_OFFLINE=1 npm run validate` passes (lint + auth + voice + 425/425 tests + build)
+- [x] `Cloud Run release image` workflow run on `main` succeeded (`46773328458` → `sha256:70ea4320...` / `linux/amd64` `sha256:58b6ff3f...`)
+- [x] `Cloud Run preview deploy` workflow run on `main` succeeded (`46774202755` → `threadsworks-00296-nur` at `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, 0% prod traffic, **16/16** smoke checks PASS + live `/advance` route verified; `CONTENTPAYS_FOUNDER_UID=SET` preserved; rollback target unchanged: `threadsworks-00290-rl4`)
+- [ ] Founder verifies authenticated Level 4 flows on Preview (1, 4, and 7-post durable chunked generation + incremental posts streaming, 1/4-part scheduling, Owner Bundle membership)
+- [ ] Founder triggers `Cloud Run production promote and rollback` (`action=promote`, `target_revision=threadsworks-00296-nur`, `confirm_action=PROMOTE_TO_PRODUCTION`)
 - [ ] Post-promotion live `https://threadsworks.com/api/health` + Level 5 customer checks verified
 - [ ] Record promotion in `docs/DEVELOPMENT_LOG.md`
 
