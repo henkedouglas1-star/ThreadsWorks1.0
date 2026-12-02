@@ -5,10 +5,15 @@ import { ENTITLED_PRO_UIDS, ENTITLED_PRO_EMAILS } from "./generationLimitService
 import { readMembershipAccess } from "./membershipAccessService";
 import { getRequestId, logStructuredError } from "./structuredLogger";
 import {
+  ROLLING_PLATFORM_WINDOW_MS,
+  THREADS_DAILY_API_PUBLISH_LIMIT,
   UnifiedScheduleError,
+  canFitRollingPlatformPublishLimit,
+  countPublishUnitsForPost,
   executeUnifiedSchedule,
   getCalendarAvailability,
   normalizeUnifiedIdempotencyKey,
+  type PlatformPublishUnitEvent,
 } from "./unifiedSchedulingService";
 
 class ScheduleConflict extends Error {}
@@ -304,9 +309,13 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const subs = await tx.get(db.collection("stripe_subscriptions").where("userId","==",uid).where("status","in",["active","trialing"]).limit(1));
         const membership = await readMembershipAccess(db, uid, tx);
         const pro = membership.isOwner || ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
-        const current = await tx.get(db.collection("posts").where("userId","==",uid).where("status","==","Scheduled"));
+        const [current, currentPublished] = await Promise.all([
+          tx.get(db.collection("posts").where("userId","==",uid).where("status","==","Scheduled")),
+          tx.get(db.collection("posts").where("userId","==",uid).where("status","==","Published")),
+        ]);
         const occupied = new Set<number>();
         const occupiedIntervals = new Set<string>();
+        const rollingPlatformEvents: PlatformPublishUnitEvent[] = [];
         const intervalKey = (date: Date) => {
           const [hour, minute] = slotClock.format(date).split(":").map(Number);
           return `${day(date)}:${hour}:${Math.floor(minute / 20)}`;
@@ -314,17 +323,29 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
         const counts = new Map<string, number>();
         for (const doc of current.docs) {
           if (single && doc.id === slots[0].id) continue;
-          const time = iso(doc.data().scheduledFor);
+          const docData = doc.data();
+          if (docData?.isPublished || docData?.isCanceled || docData?.isCancelled || docData?.cancelRequested) continue;
+          const time = iso(docData.scheduledFor);
           if (!time) continue;
           const date = new Date(time);
           occupied.add(Math.floor(date.getTime()/60000));
           occupiedIntervals.add(intervalKey(date));
           const key = day(date);
           counts.set(key,(counts.get(key)||0)+1);
+          rollingPlatformEvents.push({ ms: date.getTime(), publishUnits: countPublishUnitsForPost(docData) });
+        }
+        const now = new Date();
+        for (const doc of currentPublished.docs) {
+          const docData = doc.data();
+          const pubTime = iso(docData?.publishedAt || docData?.scheduledFor || docData?.updatedAt);
+          if (!pubTime) continue;
+          const pubMs = Date.parse(pubTime);
+          if (Number.isFinite(pubMs) && pubMs >= now.getTime() - ROLLING_PLATFORM_WINDOW_MS) {
+            rollingPlatformEvents.push({ ms: pubMs, publishUnits: countPublishUnitsForPost(docData) });
+          }
         }
         const refs = slots.map(s=>db.collection("posts").doc(s.id));
         const drafts = new Map((await tx.getAll(...refs)).map(snapshot => [snapshot.id, snapshot]));
-        const now = new Date();
         for (let i=0;i<slots.length;i++) {
           const slot = slots[i], data = drafts.get(slot.id)?.data(), key = day(slot.date);
           if (single ? (!newRef && !isSingleScheduleEligible(data, uid)) : !isBulkScheduleEligible(data, uid, slot.updatedAt, key, weekly)) throw new ScheduleConflict("A draft changed or is unavailable. Refresh and preview again.");
@@ -336,7 +357,11 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
             if (hour < 6 || minute % 20 !== 0 || second !== 0 || slot.date.getUTCMilliseconds() !== 0 || occupiedIntervals.has(interval)) throw new ScheduleConflict("A calendar gap is no longer available. Preview again.");
             occupiedIntervals.add(interval);
           }
+          if (!canFitRollingPlatformPublishLimit(rollingPlatformEvents, slot.date.getTime(), parts.length, THREADS_DAILY_API_PUBLISH_LIMIT)) {
+            throw new ScheduleConflict(`Meta Threads rolling 24-hour publishing limit (${THREADS_DAILY_API_PUBLISH_LIMIT} posts/parts per 24h) would be exceeded by this ${parts.length}-part post.`);
+          }
           reserveScheduleSlot(occupied, counts, slot.minute, key, pro);
+          rollingPlatformEvents.push({ ms: slot.date.getTime(), publishUnits: parts.length });
         }
         for (let i=0;i<slots.length;i++) {
           const slot=slots[i];

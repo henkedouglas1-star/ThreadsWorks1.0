@@ -7496,6 +7496,27 @@ Return ONLY a single JSON draft object matching the schema.`;
           payload: contentGenerationJobStore.toPublicResponse(checkpointed || job) as unknown as Record<string, unknown>
         };
       }
+
+      // All AI chunks are complete: durably checkpoint nextOffset=postCount & acceptedDrafts BEFORE
+      // quota commit and auto-scheduling so any interruption/restart resumes directly in finalization
+      // with zero repeated AI calls.
+      const tFinalCheckpoint = Date.now();
+      await contentGenerationJobStore.checkpointFinalizationProgress(jobId, leaseOwner, {
+        nextOffset: postCount,
+        acceptedDrafts: generatedPosts,
+        failedSlots,
+        partialPosts: buildIncrementalPreviewPosts(generatedPosts, category),
+        completedChunks,
+        modelCallCount,
+        repairAttempts,
+        replacementAttempts,
+        stage: state.autoSchedule?.enabled ? "scheduling" : "finalizing",
+        currentChunk: chunkCount,
+        totalChunks: chunkCount,
+        stageTimings,
+        releaseLease: false
+      });
+      stageTimings.checkpointMs += Date.now() - tFinalCheckpoint;
     }
 
     // --- FINALIZATION (all chunks completed) ---
@@ -7575,11 +7596,18 @@ Return ONLY a single JSON draft object matching the schema.`;
     });
 
     let commitMs = 0;
-    const limitHandle = contentGenerationJobStore.consumeLimitHandle(jobId);
-    if (limitHandle) {
-      const tCommit = Date.now();
-      await commitGeneration(serverDb, activeUserId, limitHandle);
-      commitMs = Date.now() - tCommit;
+    if (!state.quotaCommitted) {
+      const limitHandle = contentGenerationJobStore.consumeLimitHandle(jobId);
+      if (limitHandle) {
+        const tCommit = Date.now();
+        await commitGeneration(serverDb, activeUserId, limitHandle);
+        commitMs = Date.now() - tCommit;
+      }
+      await contentGenerationJobStore.checkpointFinalizationProgress(jobId, leaseOwner, {
+        quotaCommitted: true,
+        stage: state.autoSchedule?.enabled ? "scheduling" : "finalizing",
+        releaseLease: false
+      });
     }
 
     let autoScheduleResult: UnifiedScheduleResult | null = null;
@@ -7651,6 +7679,20 @@ Return ONLY a single JSON draft object matching the schema.`;
           return post;
         });
       } catch (schedErr: any) {
+        const attemptsSoFar = state.autoScheduleAttempts || 0;
+        if (attemptsSoFar < 1 && !isAborted()) {
+          // Transient scheduling interruption: checkpoint & yield 202 so the durable /advance loop
+          // resumes directly at scheduling with zero repeated AI calls and zero duplicate quota charges.
+          const checkpointed = await contentGenerationJobStore.checkpointFinalizationProgress(jobId, leaseOwner, {
+            stage: "scheduling",
+            autoScheduleAttempts: attemptsSoFar + 1,
+            releaseLease: true
+          });
+          return {
+            httpStatus: 202,
+            payload: contentGenerationJobStore.toPublicResponse(checkpointed || job) as unknown as Record<string, unknown>
+          };
+        }
         console.warn(`[Generator V3 Durable] Auto-schedule failed non-fatally for job ${jobId}:`, schedErr?.message || schedErr);
         autoScheduleError = {
           message: schedErr?.message || "Generated posts were created, but automatic calendar scheduling did not complete. Retry scheduling from the summary panel.",
