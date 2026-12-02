@@ -10,6 +10,8 @@ import { downloadSlidePng } from "../features/funnelworks/carouselExport";
 import { downloadPlaybookPdf } from "../features/funnelworks/playbookExport";
 import { downloadCarouselZip, downloadCompanionPostsTxt, downloadStorefrontTxt, downloadCompleteProductWorksZip } from "../features/funnelworks/carouselZip";
 import { ContentPaysUsUnifiedWorkspace } from "./contentpaysus/ContentPaysUsUnifiedWorkspace";
+import PageShareButton from "./PageShareButton";
+import { resolveAppHubRoute } from "../lib/appHubRouting";
 
 interface DashboardViewProps {
   user?: { uid: string; email?: string | null; displayName?: string | null } | null;
@@ -38,12 +40,28 @@ export default function DashboardView({
     postsToCreate,
     setPostsToCreate
   } = useContentPersistence();
-  const [activeAppId, setActiveAppId] = useState<string | null>(null);
+  const [activeAppId, setActiveAppId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const resolved = resolveAppHubRoute(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash
+    );
+    return resolved?.workspaceSubTab === "create-best-post" ? "create-best-post" : null;
+  });
   const [approvedFunnelConcept, setApprovedFunnelConcept] = useState<FunnelConcept | null>(null);
   const [generatedFunnel, setGeneratedFunnel] = useState<any>(null);
   const [funnelLoading, setFunnelLoading] = useState(false);
   const [savedFunnels, setSavedFunnels] = useState<any[]>([]);
   const [funnelError, setFunnelError] = useState<string | null>(null);
+
+  const syncDashboardUrl = (nextPath: string) => {
+    if (typeof window === "undefined") return;
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, "", nextPath);
+    }
+    window.dispatchEvent(new CustomEvent("apphub-route-change", { detail: { path: nextPath } }));
+  };
 
   const loadSavedFunnels = async () => {
     const requestUid = auth.currentUser?.uid;
@@ -124,14 +142,28 @@ export default function DashboardView({
     }
   };
 
-  // Listen for canonical App Hub navigation to always return to App Hub root
+  // Listen for canonical App Hub navigation and browser Back/Forward
   useEffect(() => {
     const handleReset = () => {
       setActiveAppId(null);
     };
+    const handlePopState = () => {
+      const resolved = resolveAppHubRoute(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash
+      );
+      if (resolved?.workspaceSubTab === "create-best-post") {
+        setActiveAppId("create-best-post");
+      } else {
+        setActiveAppId(null);
+      }
+    };
     window.addEventListener("reset-workspace-root", handleReset);
+    window.addEventListener("popstate", handlePopState);
     return () => {
       window.removeEventListener("reset-workspace-root", handleReset);
+      window.removeEventListener("popstate", handlePopState);
     };
   }, []);
 
@@ -339,12 +371,23 @@ export default function DashboardView({
 
   if (activeAppId === "create-best-post") {
     return (
-      <div className="space-y-6 animate-fade-in pb-8 max-w-7xl mx-auto" id="create-best-post-app-view">
+      <div className="space-y-4 animate-fade-in pb-8 max-w-7xl mx-auto" id="create-best-post-app-view">
+        <div className="flex items-center justify-end">
+          <PageShareButton
+            url="/create-best-post"
+            title="Create Best Post | ContentPaysUs on ThreadsWorks"
+            description="Synthesize your strongest single next post calibrated to your Creator Profile."
+            label="Share Link"
+          />
+        </div>
         <CreateBestPostView
           profile={profile}
           subscriptionStatus={subscriptionStatus}
           onNavigateToTab={handleNavigate}
-          onBack={() => setActiveAppId(null)}
+          onBack={() => {
+            setActiveAppId(null);
+            syncDashboardUrl("/app-hub");
+          }}
           initialTopic={rawCreatorThought || activeIdea?.topic || activeIdea?.title || ""}
         />
       </div>
@@ -369,7 +412,10 @@ export default function DashboardView({
         onNavigateToTab={handleNavigate}
         onRefreshProfile={onRefreshProfile}
         onOpenProductWorksStudio={() => setActiveAppId("funnelworks")}
-        onOpenCreateBestPost={() => setActiveAppId("create-best-post")}
+        onOpenCreateBestPost={() => {
+          setActiveAppId("create-best-post");
+          syncDashboardUrl("/create-best-post");
+        }}
       />
     </div>
   );

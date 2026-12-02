@@ -151,6 +151,7 @@ const ECOSYSTEM_HUB_METADATA: Record<
     accent: AppHubAccent;
     requiresMembership: boolean;
     canonicalRoute: string;
+    legacyRoutes?: string[];
     action: AppHubActionTarget;
     extraKeywords: string[];
   }
@@ -162,7 +163,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "crosshair",
     accent: "teal",
     requiresMembership: false,
-    canonicalRoute: "/workspace?app=topic-sniper",
+    canonicalRoute: "/apps/topic-sniper",
+    legacyRoutes: ["/workspace?app=topic-sniper", "/topic-sniper"],
     action: { type: "ecosystem", appId: "topic-sniper" },
     extraKeywords: ["topics", "ideas", "trending", "hooks", "content ideas", "viral topics"]
   },
@@ -174,7 +176,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "user-check",
     accent: "purple",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=creatorworks",
+    canonicalRoute: "/apps/creatorworks",
+    legacyRoutes: ["/workspace?app=creatorworks"],
     action: { type: "ecosystem", appId: "creatorworks" },
     extraKeywords: ["brand", "positioning", "voice", "bio", "identity", "niche"]
   },
@@ -184,7 +187,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "package",
     accent: "indigo",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=productworks",
+    canonicalRoute: "/apps/productworks",
+    legacyRoutes: ["/workspace?app=productworks"],
     action: { type: "ecosystem", appId: "productworks" },
     extraKeywords: [
       "create a product",
@@ -205,6 +209,7 @@ const ECOSYSTEM_HUB_METADATA: Record<
     accent: "purple",
     requiresMembership: false,
     canonicalRoute: "/marketplace",
+    legacyRoutes: ["/apps/storeworks", "/workspace?app=storeworks", "/storeworks"],
     action: { type: "marketplace", path: "/marketplace" },
     extraKeywords: [
       "marketplace",
@@ -223,7 +228,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "layers",
     accent: "blue",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=funnelworks",
+    canonicalRoute: "/apps/funnelworks",
+    legacyRoutes: ["/workspace?app=funnelworks"],
     action: { type: "ecosystem", appId: "funnelworks" },
     extraKeywords: ["funnel", "landing page", "sales page", "email sequence", "lead capture", "conversion"]
   },
@@ -233,7 +239,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "tag",
     accent: "indigo",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=offerworks",
+    canonicalRoute: "/apps/offerworks",
+    legacyRoutes: ["/workspace?app=offerworks"],
     action: { type: "ecosystem", appId: "offerworks" },
     extraKeywords: ["offer", "pricing", "lead magnet", "make my first sale", "value proposition", "bonus"]
   },
@@ -243,7 +250,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "briefcase",
     accent: "teal",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=salesworks",
+    canonicalRoute: "/apps/salesworks",
+    legacyRoutes: ["/workspace?app=salesworks"],
     action: { type: "ecosystem", appId: "salesworks" },
     extraKeywords: [
       "find customers",
@@ -263,7 +271,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "send",
     accent: "blue",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=deliveryworks",
+    canonicalRoute: "/apps/deliveryworks",
+    legacyRoutes: ["/workspace?app=deliveryworks"],
     action: { type: "ecosystem", appId: "deliveryworks" },
     extraKeywords: ["deliver", "onboarding", "course hosting", "downloads", "fulfillment", "buyers"]
   },
@@ -273,7 +282,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "file-text",
     accent: "purple",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=contentworks",
+    canonicalRoute: "/apps/contentworks",
+    legacyRoutes: ["/workspace?app=contentworks"],
     action: { type: "ecosystem", appId: "contentworks" },
     extraKeywords: ["write a post", "repurpose", "newsletter", "blog", "content strategy", "multi-channel"]
   },
@@ -285,7 +295,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "at-sign",
     accent: "purple",
     requiresMembership: false,
-    canonicalRoute: "/create",
+    canonicalRoute: "/apps/threadsworks",
+    legacyRoutes: ["/workspace?app=threadsworks"],
     action: { type: "tab", tab: "engine", engineMode: "create" },
     extraKeywords: ["write a post", "threads", "schedule content", "social posts", "meta threads"]
   },
@@ -295,7 +306,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "messages-square",
     accent: "indigo",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=communityworks",
+    canonicalRoute: "/apps/communityworks",
+    legacyRoutes: ["/workspace?app=communityworks"],
     action: { type: "ecosystem", appId: "communityworks" },
     extraKeywords: ["community", "members", "group", "engagement", "discussions", "buyers and sellers"]
   },
@@ -305,7 +317,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "video",
     accent: "blue",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=meetingworks",
+    canonicalRoute: "/apps/meetingworks",
+    legacyRoutes: ["/workspace?app=meetingworks"],
     action: { type: "ecosystem", appId: "meetingworks" },
     extraKeywords: ["meetings", "discovery calls", "booking", "coaching", "calendar calls"]
   },
@@ -315,7 +328,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "award",
     accent: "teal",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=proofworks",
+    canonicalRoute: "/apps/proofworks",
+    legacyRoutes: ["/workspace?app=proofworks"],
     action: { type: "ecosystem", appId: "proofworks" },
     extraKeywords: ["testimonials", "case studies", "social proof", "reviews", "trust"]
   },
@@ -325,7 +339,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "users-round",
     accent: "indigo",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=teamworks",
+    canonicalRoute: "/apps/teamworks",
+    legacyRoutes: ["/workspace?app=teamworks"],
     action: { type: "ecosystem", appId: "teamworks" },
     extraKeywords: ["team", "collaborators", "tasks", "delegation", "operations"]
   },
@@ -335,7 +350,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "link-2",
     accent: "purple",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=affiliateworks",
+    canonicalRoute: "/apps/affiliateworks",
+    legacyRoutes: ["/workspace?app=affiliateworks"],
     action: { type: "ecosystem", appId: "affiliateworks" },
     extraKeywords: ["affiliate marketing", "referrals", "partners", "commissions", "ambassadors"]
   },
@@ -347,7 +363,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "search",
     accent: "blue",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=demandworks",
+    canonicalRoute: "/apps/demandworks",
+    legacyRoutes: ["/workspace?app=demandworks"],
     action: { type: "ecosystem", appId: "demandworks" },
     extraKeywords: ["find customers", "market research", "buyer problems", "validate idea", "interviews"]
   },
@@ -357,7 +374,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "trending-up",
     accent: "teal",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=growthworks",
+    canonicalRoute: "/apps/growthworks",
+    legacyRoutes: ["/workspace?app=growthworks"],
     action: { type: "ecosystem", appId: "growthworks" },
     extraKeywords: ["growth", "experiments", "conversion", "retention", "scale", "kpis"]
   },
@@ -367,7 +385,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "megaphone",
     accent: "indigo",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=adsworks",
+    canonicalRoute: "/apps/adsworks",
+    legacyRoutes: ["/workspace?app=adsworks"],
     action: { type: "ecosystem", appId: "adsworks" },
     extraKeywords: ["paid ads", "meta ads", "campaigns", "ad copy", "traffic", "advertising"]
   },
@@ -377,7 +396,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "dollar-sign",
     accent: "teal",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=financeworks",
+    canonicalRoute: "/apps/financeworks",
+    legacyRoutes: ["/workspace?app=financeworks"],
     action: { type: "ecosystem", appId: "financeworks" },
     extraKeywords: ["finance", "revenue", "expenses", "profit", "accounting", "income tracking"]
   },
@@ -387,7 +407,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "workflow",
     accent: "purple",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=automationworks",
+    canonicalRoute: "/apps/automationworks",
+    legacyRoutes: ["/workspace?app=automationworks"],
     action: { type: "ecosystem", appId: "automationworks" },
     extraKeywords: ["automate", "workflows", "handoffs", "triggers", "systems", "repeat"]
   },
@@ -397,7 +418,8 @@ const ECOSYSTEM_HUB_METADATA: Record<
     icon: "flask-conical",
     accent: "blue",
     requiresMembership: true,
-    canonicalRoute: "/workspace?app=projectz",
+    canonicalRoute: "/apps/projectz",
+    legacyRoutes: ["/workspace?app=projectz"],
     action: { type: "ecosystem", appId: "projectz" },
     extraKeywords: ["experimental", "ai lab", "future", "prototype", "beta", "intelligenceworks"]
   }
@@ -445,7 +467,7 @@ const QUICK_ACCESS_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/partner-hub",
-    legacyRoutes: ["/partner", "/affiliate", "/affiliates"],
+    legacyRoutes: ["/partner", "/affiliate", "/affiliates", "/workspace?tab=partner-hub"],
     action: { type: "subtab", subtab: "partner-hub" },
     keywords: [
       "partner hub",
@@ -472,6 +494,7 @@ const QUICK_ACCESS_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/share-earn",
+    legacyRoutes: ["/share"],
     action: { type: "tab", tab: "share" },
     keywords: [
       "share and earn",
@@ -494,7 +517,8 @@ const QUICK_ACCESS_ENTRIES: AppHubEntry[] = [
       "Organize launches, offers, digital products, and campaigns into persistent projects shared across every ContentPaysUs application.",
     availability: "Available",
     requiresMembership: false,
-    canonicalRoute: "/workspace#projects",
+    canonicalRoute: "/projects",
+    legacyRoutes: ["/workspace#projects", "/workspace?tab=projects"],
     action: { type: "subtab", subtab: "projects" },
     keywords: ["projects", "workspace", "campaigns", "organize", "launches"]
   },
@@ -510,8 +534,8 @@ const QUICK_ACCESS_ENTRIES: AppHubEntry[] = [
       "Free, practical creator education including 'How to Get Your First Sale' and 'How to Get Your First 1,000 Followers' with worksheets and persistent progress.",
     availability: "Available",
     requiresMembership: false,
-    canonicalRoute: "/learn",
-    legacyRoutes: ["/academy"],
+    canonicalRoute: "/academy",
+    legacyRoutes: ["/learn", "/workspace?tab=academy"],
     action: { type: "subtab", subtab: "academy" },
     keywords: ["academy", "courses", "learn", "education", "first 1000 followers", "make my first sale"]
   },
@@ -527,7 +551,8 @@ const QUICK_ACCESS_ENTRIES: AppHubEntry[] = [
       "Review and manage your centralized Shared Intelligence profile, AI Business Discovery facts, audience insights, and reusable creator assets.",
     availability: "Available",
     requiresMembership: false,
-    canonicalRoute: "/workspace#memory",
+    canonicalRoute: "/memory",
+    legacyRoutes: ["/workspace#memory", "/workspace?tab=memory", "/content-memory", "/memory-workflow"],
     action: { type: "subtab", subtab: "memory" },
     keywords: [
       "memory",
@@ -552,6 +577,7 @@ const QUICK_ACCESS_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/settings",
+    legacyRoutes: ["/workspace#settings", "/workspace?tab=settings"],
     action: { type: "subtab", subtab: "settings" },
     keywords: [
       "settings",
@@ -582,6 +608,7 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/create",
+    legacyRoutes: ["/ai-threads-post-generator", "/content-ideas", "/threads-hook-generator"],
     action: { type: "tab", tab: "engine", engineMode: "create" },
     keywords: [
       "write a post",
@@ -605,7 +632,8 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
       "Combine your Creator Profile, content library history, and performance signals to synthesize one high-leverage Threads post.",
     availability: "Available",
     requiresMembership: false,
-    canonicalRoute: "/workspace?tool=create-best-post",
+    canonicalRoute: "/create-best-post",
+    legacyRoutes: ["/workspace?tool=create-best-post", "/apps/create-best-post"],
     action: { type: "subtab", subtab: "create-best-post" },
     keywords: ["write a post", "best post", "single post", "viral post", "next post", "synthesizer"]
   },
@@ -622,6 +650,7 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/post-responder",
+    legacyRoutes: ["/workspace?tool=post-responder", "/apps/post-responder"],
     action: { type: "subtab", subtab: "post-responder" },
     keywords: [
       "reply to posts",
@@ -646,6 +675,7 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/messenger",
+    legacyRoutes: ["/workspace?tool=messenger", "/apps/messenger"],
     action: { type: "subtab", subtab: "messenger" },
     keywords: ["messenger", "dm", "direct messages", "find customers", "reply to posts", "conversations", "outreach"]
   },
@@ -662,6 +692,7 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     availability: "Available",
     requiresMembership: false,
     canonicalRoute: "/influencer",
+    legacyRoutes: ["/influencers", "/influencer-intelligence"],
     action: { type: "tab", tab: "influencer" },
     keywords: ["find customers", "influencers", "creator discovery", "outreach", "partnerships", "collaborations"]
   },
@@ -713,7 +744,8 @@ function mapEcosystemAppToHubEntry(app: EcosystemApp): AppHubEntry {
     icon: "sparkles" as AppHubIconName,
     accent: "purple" as AppHubAccent,
     requiresMembership: true,
-    canonicalRoute: `/workspace?app=${encodeURIComponent(app.id)}`,
+    canonicalRoute: `/apps/${encodeURIComponent(app.id)}`,
+    legacyRoutes: [`/workspace?app=${encodeURIComponent(app.id)}`],
     action: { type: "ecosystem" as const, appId: app.id },
     extraKeywords: []
   };
@@ -735,6 +767,7 @@ function mapEcosystemAppToHubEntry(app: EcosystemApp): AppHubEntry {
     requiresMembership: meta.requiresMembership,
     entitlementAppId: app.id,
     canonicalRoute: meta.canonicalRoute,
+    legacyRoutes: meta.legacyRoutes,
     action: meta.action,
     keywords: [
       app.name.toLowerCase(),

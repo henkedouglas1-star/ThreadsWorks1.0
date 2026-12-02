@@ -5,6 +5,11 @@ import {
   type AppHubEntry,
   type AppHubMembershipState
 } from "../../data/appHubRegistry";
+import {
+  getMetadataForAppHubEntry,
+  getShareableUrlForEntry
+} from "../../lib/appHubRouting";
+import PageShareButton from "../PageShareButton";
 import { APP_HUB_ICON_MAP, getAccentContainerClass } from "./AppHubIconTile";
 
 interface AppHubDetailSheetProps {
@@ -150,19 +155,29 @@ export function AppHubDetailSheet({
 
         {/* Actions */}
         <div className="pt-3 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2.5">
-          <button
-            type="button"
-            onClick={() => onToggleFavorite(entry.id)}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 cursor-pointer"
-          >
-            <Star
-              className={`h-3.5 w-3.5 ${
-                isFavorite ? "fill-amber-400 text-amber-500" : "text-slate-500 dark:text-zinc-400"
-              }`}
-              aria-hidden="true"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(entry.id)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 cursor-pointer"
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  isFavorite ? "fill-amber-400 text-amber-500" : "text-slate-500 dark:text-zinc-400"
+                }`}
+                aria-hidden="true"
+              />
+              <span>{isFavorite ? "Favorited" : "Favorite"}</span>
+            </button>
+            <PageShareButton
+              url={getShareableUrlForEntry(entry)}
+              title={getMetadataForAppHubEntry(entry).shareTitle}
+              description={getMetadataForAppHubEntry(entry).shareDescription}
+              label="Share"
+              ariaLabel={`Share ${entry.name}`}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 cursor-pointer"
             />
-            <span>{isFavorite ? "Favorited" : "Add to Favorites"}</span>
-          </button>
+          </div>
 
           <div className="flex items-center gap-2">
             {membershipState === "Membership Required" && (

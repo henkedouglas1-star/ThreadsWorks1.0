@@ -108,6 +108,10 @@ import {
   buildAcademyStructuredData,
   getAcademyPublicRoute
 } from "./marketing/academyRoutes";
+import {
+  getMetadataForAppHubEntry,
+  resolveAppHubRoute
+} from "./lib/appHubRouting";
 
 const urlToTab: Record<string, string> = {
   "/": "engine",
@@ -115,6 +119,8 @@ const urlToTab: Record<string, string> = {
   "/workspace": "apps",
   "/apps": "apps",
   "/dashboard": "apps",
+  "/projects": "apps",
+  "/create-best-post": "apps",
   "/content-ideas": "engine",
   "/ai-threads-post-generator": "engine",
   "/profile": "profile",
@@ -130,7 +136,7 @@ const urlToTab: Record<string, string> = {
   "/opportunity-engine": "engine",
   "/creator-profile": "profile",
   "/content-profile": "profile",
-  "/settings": "profile",
+  "/settings": "apps",
   "/calendar": "calendar",
   "/content-calendar": "calendar",
   "/threads-scheduler": "calendar",
@@ -146,10 +152,10 @@ const urlToTab: Record<string, string> = {
   "/cta-studio": "profile",
   "/threads-hook-generator": "engine",
   "/saved-content": "library",
-  "/content-memory": "engine",
-  "/memory": "engine",
-  "/memory-workflow": "engine",
-  "/memory-workflow-app": "engine",
+  "/content-memory": "apps",
+  "/memory": "apps",
+  "/memory-workflow": "apps",
+  "/memory-workflow-app": "apps",
 
   "/preview": "preview",
   "/preview-edition": "preview",
@@ -159,15 +165,29 @@ const urlToTab: Record<string, string> = {
   "/affiliate": "partner",
   "/affiliates": "partner",
   "/share-earn": "share",
+  "/share": "share",
   "/post-responder": "responder",
   "/messenger": "messenger",
   "/app-hub": "apps",
+  "/topic-sniper": "apps",
   "/intelligence": "engine",
   "/adaptive-intelligence": "engine",
   "/influencer": "influencer",
   "/influencers": "influencer",
   "/influencer-intelligence": "influencer"
 };
+
+function resolveTabForLocation(pathname: string, search = "", hash = ""): string {
+  const normalized = normalizeMarketingPath(pathname);
+  const resolved = resolveAppHubRoute(normalized, search, hash);
+  if (resolved) {
+    if (resolved.entry?.id === "partner-hub") return "partner";
+    if (resolved.entry?.id === "post-responder") return "responder";
+    if (resolved.entry?.id === "messenger") return "messenger";
+    return resolved.appTab;
+  }
+  return urlToTab[normalized] || "dashboard";
+}
 
 const tabToUrl: Record<string, string> = {
   engine: "/create",
@@ -191,7 +211,7 @@ const tabToUrl: Record<string, string> = {
   strategy: "/create",
   partner: "/partner-hub",
   share: "/share-earn",
-  influencer: "/influencers"
+  influencer: "/influencer"
 };
 
 const tabMetadata: Record<string, { title: string; description: string }> = {
@@ -369,6 +389,36 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
     }
   }
 
+  // Canonical per-application metadata for all 35 registered App Hub apps & tools
+  const resolvedHub = resolveAppHubRoute(
+    normalizedPath,
+    typeof window !== "undefined" ? window.location.search : "",
+    typeof window !== "undefined" ? window.location.hash : ""
+  );
+  if (resolvedHub?.entry) {
+    const appMeta = getMetadataForAppHubEntry(resolvedHub.entry);
+    document.title = appMeta.title;
+    upsertMetaTag("name", "description", appMeta.description);
+    upsertMetaTag("name", "robots", appMeta.robots);
+    let canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement("link");
+      canonicalLink.setAttribute("rel", "canonical");
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute("href", appMeta.canonicalUrl);
+    upsertMetaTag("property", "og:site_name", SITE_NAME);
+    upsertMetaTag("property", "og:type", "website");
+    upsertMetaTag("property", "og:title", appMeta.shareTitle);
+    upsertMetaTag("property", "og:description", appMeta.shareDescription);
+    upsertMetaTag("property", "og:url", appMeta.canonicalUrl);
+    upsertMetaTag("name", "twitter:title", appMeta.shareTitle);
+    upsertMetaTag("name", "twitter:description", appMeta.shareDescription);
+    upsertMetaTag("name", "twitter:url", appMeta.canonicalUrl);
+    clearDynamicStructuredData();
+    return;
+  }
+
   // Private or authenticated workspace route: mark noindex and remove marketing JSON-LD
   const workspaceMeta = tabMetadata[activeTab] || {
     title: "ThreadsWorks Workspace",
@@ -497,10 +547,23 @@ function MainApp() {
   const authPortalInitiatedFromPublicInfoRef = useRef<boolean>(false);
 
   const [activeTab, setActiveTabState] = useState<string>(() => {
-    const path = normalizeMarketingPath(window.location.pathname);
-    return urlToTab[path] || "dashboard";
+    if (typeof window === "undefined") return "dashboard";
+    return resolveTabForLocation(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash
+    );
   });
   const [workspaceResetKey, setWorkspaceResetKey] = useState<number>(0);
+
+  // Redirect legacy StoreWorks aliases (/apps/storeworks, /storeworks) directly to canonical /marketplace
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const norm = normalizeMarketingPath(window.location.pathname);
+    if (norm === "/apps/storeworks" || norm === "/storeworks") {
+      window.location.replace("/marketplace");
+    }
+  }, [currentPath]);
 
   const openAuthPortal = useCallback((mode: "signin" | "signup", targetNext?: string | null) => {
     authPortalInitiatedFromPublicInfoRef.current = isContentPaysUsInfoPath(
@@ -533,7 +596,7 @@ function MainApp() {
       }
     }
     setActiveTabState(tab);
-    const path = tabToUrl[tab] || "/dashboard";
+    const path = tabToUrl[tab] || "/app-hub";
     setCurrentPath(path);
     if (window.location.pathname !== path) {
       window.history.pushState(null, "", path);
@@ -553,7 +616,7 @@ function MainApp() {
     authPortalInitiatedFromPublicInfoRef.current = false;
     setAuthPortalMode(requestedAuthMode);
     setCurrentPath(normalized);
-    const mappedTab = urlToTab[normalized];
+    const mappedTab = resolveTabForLocation(normalized, search, "");
     if (mappedTab) {
       setActiveTabState(mappedTab);
     }
@@ -597,6 +660,19 @@ function MainApp() {
     applyDocumentSeo(currentPath, showingAuthenticatedWorkspace, activeTab);
   }, [currentPath, user, authPortalMode, activeTab]);
 
+  // Keep currentPath & SEO metadata live-synced when switching apps inside the unified App Hub
+  useEffect(() => {
+    const handleAppHubRouteChange = (ev: Event) => {
+      const detailPath = (ev as CustomEvent<{ path?: string }>).detail?.path;
+      const nextPath = normalizeMarketingPath(
+        detailPath || (typeof window !== "undefined" ? window.location.pathname : "/app-hub")
+      );
+      setCurrentPath(nextPath);
+    };
+    window.addEventListener("apphub-route-change", handleAppHubRouteChange);
+    return () => window.removeEventListener("apphub-route-change", handleAppHubRouteChange);
+  }, []);
+
   // Handle browser popstate events (back/forward history buttons)
   useEffect(() => {
     const handlePopState = () => {
@@ -612,7 +688,7 @@ function MainApp() {
       if (nextFromSearch) {
         pendingPostAuthRedirectRef.current = nextFromSearch;
       }
-      const tab = urlToTab[path];
+      const tab = resolveTabForLocation(path, window.location.search, window.location.hash);
       if (tab) {
         setActiveTabState(tab);
       } else if (path === "/" || path === "") {
