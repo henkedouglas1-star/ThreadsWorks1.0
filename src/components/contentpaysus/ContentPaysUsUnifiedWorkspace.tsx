@@ -53,6 +53,14 @@ import {
 } from "../../lib/appHubPreferences";
 import { fetchCommerceEntitlements } from "../../services/commerceClient";
 import type { CommerceEntitlementsSummary } from "../../types/commerce";
+import { getAppHubEntryById } from "../../data/appHubRegistry";
+import {
+  getCanonicalPathForWorkspaceState,
+  getMetadataForAppHubEntry,
+  getShareableUrlForEntry,
+  resolveAppHubRoute
+} from "../../lib/appHubRouting";
+import PageShareButton from "../PageShareButton";
 import { AppHubLauncher } from "../apphub/AppHubLauncher";
 import { AppHubSettingsPanel } from "../apphub/AppHubSettingsPanel";
 import { MembershipPanel } from "./MembershipPanel";
@@ -162,6 +170,7 @@ export function ContentPaysUsUnifiedWorkspace({
 
   const activeUidRef = useRef<string | null>(user?.uid || null);
   activeUidRef.current = user?.uid || null;
+  const lastResolvedUidRef = useRef<string | null>(null);
   const projectFetchSeqRef = useRef(0);
 
   const loadProjectsForUid = async (requestUid: string) => {
@@ -183,20 +192,83 @@ export function ContentPaysUsUnifiedWorkspace({
     }
   };
 
-  // Listen for canonical App Hub / Workspace root navigation events
+  const syncWorkspaceUrl = (
+    nextSubTab: WorkspaceSubTab,
+    nextAppId?: string | null,
+    replace = false
+  ) => {
+    if (typeof window === "undefined") return;
+    const canonicalPath = getCanonicalPathForWorkspaceState(nextSubTab, nextAppId);
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== canonicalPath) {
+      if (replace) {
+        window.history.replaceState(null, "", canonicalPath);
+      } else {
+        window.history.pushState(null, "", canonicalPath);
+      }
+    }
+    window.dispatchEvent(new CustomEvent("apphub-route-change", { detail: { path: canonicalPath } }));
+  };
+
+  const applyResolvedLocation = () => {
+    if (typeof window === "undefined") return;
+    const resolved = resolveAppHubRoute(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash
+    );
+    if (!resolved) return;
+
+    if (resolved.entry?.id === "threadsworks") {
+      onNavigateToTab("engine");
+      return;
+    }
+    if (resolved.entry?.id === "storeworks") {
+      window.location.assign("/marketplace");
+      return;
+    }
+    if (resolved.workspaceSubTab === "create-best-post" && onOpenCreateBestPost) {
+      onOpenCreateBestPost();
+      return;
+    }
+    if (resolved.workspaceSubTab === "applications" && resolved.ecosystemAppId) {
+      const found = getEcosystemAppById(resolved.ecosystemAppId);
+      if (found) {
+        setActiveSubTab("applications");
+        setActiveEcosystemAppId(found.id);
+        syncWorkspaceUrl("applications", found.id, true);
+      }
+      return;
+    }
+    if (resolved.workspaceSubTab && resolved.workspaceSubTab !== "create-best-post") {
+      setActiveEcosystemAppId(null);
+      setActiveSubTab(resolved.workspaceSubTab);
+      if (resolved.workspaceSubTab !== "hub") {
+        syncWorkspaceUrl(resolved.workspaceSubTab, null, true);
+      }
+    }
+  };
+
+  // Listen for canonical App Hub / Workspace root navigation events and browser Back/Forward
   useEffect(() => {
     const handleReset = () => {
       setActiveEcosystemAppId(null);
       setActiveSubTab("hub");
     };
+    const handlePopState = () => {
+      applyResolvedLocation();
+    };
     window.addEventListener("reset-workspace-root", handleReset);
+    window.addEventListener("popstate", handlePopState);
     return () => {
       window.removeEventListener("reset-workspace-root", handleReset);
+      window.removeEventListener("popstate", handlePopState);
     };
   }, []);
 
   // Reset ALL workspace, project, draft cache, entitlements, and personalization on UID change,
-  // while honoring explicit deep-links (?app=<id>, ?tool=..., ?tab=..., #projects, #memory).
+  // while honoring explicit canonical paths (/apps/:id, /projects, /memory, /settings, etc.)
+  // and legacy deep-links (?app=<id>, ?tool=..., ?tab=..., #projects, #memory).
   useEffect(() => {
     const requestUid = user?.uid || null;
     projectFetchSeqRef.current += 1;
@@ -222,43 +294,19 @@ export function ContentPaysUsUnifiedWorkspace({
     setHubPrefs(requestUid ? loadAppHubPreferences(requestUid) : createDefaultAppHubPreferences());
 
     if (!requestUid) {
+      lastResolvedUidRef.current = null;
       return;
     }
 
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const requestedApp = params.get("app");
-      const requestedTool = params.get("tool");
-      const requestedTab = params.get("tab");
-      const hash = window.location.hash.replace(/^#/, "");
+    const switchedAccount = Boolean(
+      lastResolvedUidRef.current && lastResolvedUidRef.current !== requestUid
+    );
+    lastResolvedUidRef.current = requestUid;
 
-      if (requestedApp === "threadsworks") {
-        onNavigateToTab("engine");
-      } else if (requestedApp) {
-        const found = getEcosystemAppById(requestedApp);
-        if (found) {
-          setActiveSubTab("applications");
-          setActiveEcosystemAppId(found.id);
-        }
-      } else if (requestedTool === "create-best-post" && onOpenCreateBestPost) {
-        onOpenCreateBestPost();
-      } else if (requestedTool === "post-responder") {
-        setActiveSubTab("post-responder");
-      } else if (requestedTool === "messenger") {
-        setActiveSubTab("messenger");
-      } else if (
-        requestedTab === "first-sale" ||
-        requestedTab === "projects" ||
-        requestedTab === "academy" ||
-        requestedTab === "memberships" ||
-        requestedTab === "memory" ||
-        requestedTab === "settings" ||
-        requestedTab === "partner-hub"
-      ) {
-        setActiveSubTab(requestedTab);
-      } else if (hash === "projects" || hash === "memory" || hash === "settings") {
-        setActiveSubTab(hash);
-      }
+    if (switchedAccount) {
+      syncWorkspaceUrl("hub", null, true);
+    } else {
+      applyResolvedLocation();
     }
 
     loadProjectsForUid(requestUid);
@@ -319,8 +367,15 @@ export function ContentPaysUsUnifiedWorkspace({
       onNavigateToTab("engine");
       return;
     }
+    if (appId === "storeworks") {
+      if (typeof window !== "undefined") {
+        window.location.assign("/marketplace");
+      }
+      return;
+    }
     setActiveSubTab("applications");
     setActiveEcosystemAppId(appId);
+    syncWorkspaceUrl("applications", appId);
   };
 
   const handleLaunchHubEntry = (entry: AppHubEntry) => {
@@ -357,6 +412,7 @@ export function ContentPaysUsUnifiedWorkspace({
       }
       setActiveEcosystemAppId(null);
       setActiveSubTab(action.subtab);
+      syncWorkspaceUrl(action.subtab, null);
       return;
     }
     if (action.type === "ecosystem") {
@@ -367,6 +423,7 @@ export function ContentPaysUsUnifiedWorkspace({
   const handleBackToHub = () => {
     setActiveEcosystemAppId(null);
     setActiveSubTab("hub");
+    syncWorkspaceUrl("hub", null);
   };
 
   const handleTransferToApp = (payload: ToolTransferPayload) => {
@@ -607,19 +664,70 @@ export function ContentPaysUsUnifiedWorkspace({
     }
   };
 
-  const renderSubViewBackBar = (label: string) => (
-    <div className="flex items-center justify-between gap-3">
-      <button
-        type="button"
-        onClick={handleBackToHub}
-        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:border-violet-400 hover:text-violet-700 dark:hover:text-violet-300 transition cursor-pointer"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Back to App Hub</span>
-      </button>
-      <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">{label}</span>
-    </div>
-  );
+  const getSharePropsForSubView = (
+    subtab: Exclude<WorkspaceSubTab, "hub" | "applications">,
+    fallbackLabel: string
+  ) => {
+    const entryIdMap: Partial<Record<Exclude<WorkspaceSubTab, "hub" | "applications">, string>> = {
+      projects: "projects",
+      memory: "memory",
+      settings: "settings",
+      "partner-hub": "partner-hub",
+      "post-responder": "post-responder",
+      messenger: "messenger",
+      academy: "academy"
+    };
+    const entryId = entryIdMap[subtab];
+    const entry = entryId ? getAppHubEntryById(entryId) : undefined;
+    if (entry) {
+      const meta = getMetadataForAppHubEntry(entry);
+      return {
+        url: getShareableUrlForEntry(entry),
+        title: meta.title,
+        description: meta.description,
+        ariaLabel: `Share ${entry.name} link`
+      };
+    }
+    const path = getCanonicalPathForWorkspaceState(subtab, null);
+    return {
+      url: path,
+      title: `${fallbackLabel} | ThreadsWorks & ContentPaysUs`,
+      description: `Open ${fallbackLabel} inside the ContentPaysUs Creator OS.`,
+      ariaLabel: `Share ${fallbackLabel} link`
+    };
+  };
+
+  const renderSubViewBackBar = (
+    label: string,
+    subtab: Exclude<WorkspaceSubTab, "hub" | "applications">
+  ) => {
+    const shareProps = getSharePropsForSubView(subtab, label);
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={handleBackToHub}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:border-violet-400 hover:text-violet-700 dark:hover:text-violet-300 transition cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Back to App Hub</span>
+        </button>
+        <div className="flex items-center gap-2.5">
+          <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">{label}</span>
+          <PageShareButton
+            url={shareProps.url}
+            title={shareProps.title}
+            description={shareProps.description}
+            label="Share"
+            ariaLabel={shareProps.ariaLabel}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  const activeHubEntry = activeAppObj ? getAppHubEntryById(activeAppObj.id) : undefined;
+  const activeHubMeta = activeHubEntry ? getMetadataForAppHubEntry(activeHubEntry) : null;
 
   return (
     <div className="cpu-public-site space-y-5 animate-fade-in text-left">
@@ -691,9 +799,21 @@ export function ContentPaysUsUnifiedWorkspace({
           activeProjectsCount={activeProjectsCount}
           preferences={hubPrefs}
           onLaunchEntry={handleLaunchHubEntry}
-          onOpenFirstSaleEngine={() => setActiveSubTab("first-sale")}
-          onOpenMemberships={() => setActiveSubTab("memberships")}
-          onOpenSettings={() => setActiveSubTab("settings")}
+          onOpenFirstSaleEngine={() => {
+            setActiveEcosystemAppId(null);
+            setActiveSubTab("first-sale");
+            syncWorkspaceUrl("first-sale", null);
+          }}
+          onOpenMemberships={() => {
+            setActiveEcosystemAppId(null);
+            setActiveSubTab("memberships");
+            syncWorkspaceUrl("memberships", null);
+          }}
+          onOpenSettings={() => {
+            setActiveEcosystemAppId(null);
+            setActiveSubTab("settings");
+            syncWorkspaceUrl("settings", null);
+          }}
           onToggleFavorite={handleToggleFavorite}
           onToggleSection={handleToggleSection}
         />
@@ -724,6 +844,15 @@ export function ContentPaysUsUnifiedWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {activeHubEntry && activeHubMeta && (
+                <PageShareButton
+                  url={getShareableUrlForEntry(activeHubEntry)}
+                  title={activeHubMeta.title}
+                  description={activeHubMeta.description}
+                  label="Share Link"
+                  ariaLabel={`Share ${activeAppObj.name} link`}
+                />
+              )}
               {activeAppObj.connectedAppIds.slice(0, 3).map((connId) => {
                 const conn = getEcosystemAppById(connId);
                 if (!conn) return null;
@@ -786,7 +915,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: FIRST SALE ENGINE */}
       {activeSubTab === "first-sale" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("First Sale Engine")}
+          {renderSubViewBackBar("First Sale Engine", "first-sale")}
           <FirstSaleEnginePanel
             onLaunchApp={handleLaunchApp}
             onLaunchThreadsWorks={() => onNavigateToTab("engine")}
@@ -797,7 +926,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: PARTNER HUB (Centralized Affiliate Dashboard) */}
       {activeSubTab === "partner-hub" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("Partner Hub")}
+          {renderSubViewBackBar("Partner Hub", "partner-hub")}
           <PartnerHubView userEmail={profile?.email || user?.email} />
         </div>
       )}
@@ -805,7 +934,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: POST RESPONDER (Direct Access, Preserving Screenshot/Image Support) */}
       {activeSubTab === "post-responder" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("Post Responder")}
+          {renderSubViewBackBar("Post Responder", "post-responder")}
           <PostResponder />
         </div>
       )}
@@ -813,7 +942,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: MESSENGER (Direct Access) */}
       {activeSubTab === "messenger" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("Messenger")}
+          {renderSubViewBackBar("Messenger", "messenger")}
           <TheMessenger profile={profile} subscriptionStatus={subscriptionStatus} />
         </div>
       )}
@@ -821,7 +950,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: CONTENTPAYSUS ACADEMY */}
       {activeSubTab === "academy" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("ContentPaysUs Academy")}
+          {renderSubViewBackBar("ContentPaysUs Academy", "academy")}
           <ContentPaysUsAcademyView
             embeddedInWorkspace
             isAuthenticated={Boolean(user?.uid)}
@@ -829,7 +958,9 @@ export function ContentPaysUsUnifiedWorkspace({
             onLaunchApp={handleLaunchApp}
             onNavigateWorkspaceTab={(tab) => {
               if (tab === "projects") {
+                setActiveEcosystemAppId(null);
                 setActiveSubTab("projects");
+                syncWorkspaceUrl("projects", null);
                 return;
               }
               onNavigateToTab(tab);
@@ -841,7 +972,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: MEMBERSHIPS */}
       {activeSubTab === "memberships" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("Memberships")}
+          {renderSubViewBackBar("Memberships", "memberships")}
           <MembershipPanel key={user?.uid} onOpenThreadsWorksPricing={() => onNavigateToTab("pricing")} />
         </div>
       )}
@@ -849,7 +980,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: SHARED INTELLIGENCE MEMORY */}
       {activeSubTab === "memory" && (
         <div className="space-y-6">
-          {renderSubViewBackBar("Memory & Shared Intelligence")}
+          {renderSubViewBackBar("Memory & Shared Intelligence", "memory")}
           <BusinessDiscoveryCard compact onProfileSynced={() => onRefreshProfile()} />
           <SharedIntelligenceMemoryPanel />
         </div>
@@ -858,7 +989,7 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: SHARED PROJECTS */}
       {activeSubTab === "projects" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("Shared Creator Projects")}
+          {renderSubViewBackBar("Shared Creator Projects", "projects")}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-extrabold text-slate-950 dark:text-white">Shared Creator Projects</h2>
@@ -1172,14 +1303,18 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* SUB-VIEW: CONSOLIDATED SETTINGS */}
       {activeSubTab === "settings" && (
         <div className="space-y-5">
-          {renderSubViewBackBar("Settings")}
+          {renderSubViewBackBar("Settings", "settings")}
           <AppHubSettingsPanel
             user={user}
             profile={profile}
             subscriptionStatus={subscriptionStatus}
             entitlements={entitlements}
             onNavigateToProfile={() => onNavigateToTab("profile")}
-            onOpenMemberships={() => setActiveSubTab("memberships")}
+            onOpenMemberships={() => {
+              setActiveEcosystemAppId(null);
+              setActiveSubTab("memberships");
+              syncWorkspaceUrl("memberships", null);
+            }}
           />
         </div>
       )}
