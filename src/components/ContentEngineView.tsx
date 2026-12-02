@@ -54,6 +54,11 @@ import { repairAndSanitizePost, sanitizeSentenceSpacing, cleanTopicString } from
 import { usePersistentDraft } from "../utils/usePersistentDraft";
 import { useVoiceToText } from "../hooks/useVoiceToText";
 import { VoiceInputStatusPanel, VoiceToTextButton } from "./VoiceToTextButton";
+import {
+  buildThreadsPromotionBrief,
+  clearPendingMarketplacePromotion,
+  readPendingMarketplacePromotion
+} from "../lib/marketplacePromoHandoff";
 
 interface FormattedTextProps {
   content: string;
@@ -397,6 +402,41 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       setContentDestinations(profile.contentDestinations);
     }
   }, [profile?.customInstruction, profile?.ctaPreferences, profile?.contentDestinations, customInstruction, effectiveUserId]);
+
+  // Hydrate promotional product context handed off from StoreWorks Marketplace (never auto-publishes)
+  useEffect(() => {
+    const pendingPromo = readPendingMarketplacePromotion();
+    if (!pendingPromo) return;
+    const brief = buildThreadsPromotionBrief(pendingPromo);
+    setSubWorkspace("generator");
+    setContentEngineMode("create");
+    setActiveCategory("sales");
+    setRawCreatorThought(brief.rawThought);
+    setActiveIdea({
+      id: pendingPromo.listingId || undefined,
+      title: brief.ideaTitle,
+      summary: brief.ideaSummary,
+      originalIdea: pendingPromo.publicUrl,
+      pillarTitle: "StoreWorks Product Launch"
+    });
+    setActiveCta({
+      message: brief.ctaMessage,
+      linkUrl: brief.ctaLinkUrl,
+      angle: "StoreWorks Free Product Promotion"
+    });
+    clearPendingMarketplacePromotion();
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("promoteListing")) {
+          url.searchParams.delete("promoteListing");
+          window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+        }
+      } catch {
+        // Ignore URL cleanup errors
+      }
+    }
+  }, [setActiveCategory, setRawCreatorThought, setActiveIdea, setActiveCta]);
 
   // AI Content Pillars State
   const [pillars, setPillars] = useState<ContentPillar[]>(profile?.contentPillars || []);

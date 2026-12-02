@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import { installAuthNavigationDiagnostics } from './lib/authDiagnostics';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { ThemeProvider } from './context/ThemeContext.tsx';
 import './index.css';
 
 const Marketplace = React.lazy(() => import("./components/storeworks/FreeMarketplace"));
@@ -13,7 +14,21 @@ installAuthNavigationDiagnostics();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      {marketplacePath ? <React.Suspense fallback={<p>Loading marketplace…</p>}><Marketplace /></React.Suspense> : <App />}
+      {marketplacePath ? (
+        <ThemeProvider>
+          <React.Suspense
+            fallback={
+              <div className="min-h-screen bg-bg-app text-text-primary flex items-center justify-center p-6">
+                <p className="text-sm font-medium text-text-muted">Loading StoreWorks Marketplace…</p>
+              </div>
+            }
+          >
+            <Marketplace />
+          </React.Suspense>
+        </ThemeProvider>
+      ) : (
+        <App />
+      )}
     </ErrorBoundary>
   </StrictMode>,
 );

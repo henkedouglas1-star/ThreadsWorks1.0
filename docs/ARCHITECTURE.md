@@ -1,7 +1,7 @@
 # ThreadsWorks & ContentPaysUs — System Architecture
 
-**Last Updated:** 2026-12-01  
-**Baseline Commit:** `main` @ `ea7f6f2`
+**Last Updated:** 2026-12-01 (Prompt 08 — Connected Digital Marketplace & PR #107 Durable Chunked Content Generation)  
+**Baseline Commit:** `main` (includes PR #107 durable chunked generation & Prompt 08 StoreWorks Connected Marketplace)
 
 ---
 
@@ -30,9 +30,10 @@ flowchart LR
 - **Build & Bundling:** Vite 6 + React 19 + TypeScript 5.8 + Tailwind CSS 4 (`vite.config.ts`).
 - **Static SEO Prerendering:** `scripts/prerender-marketing.ts` uses `server/seoPrerender.ts`, `src/marketing/marketingRoutes.ts`, and `src/marketing/academyRoutes.ts` to emit 16 static public HTML routes (including `/`, `/pricing`, `/productworks`, `/applications`, `/academy`, `/academy/first-sale`, `/academy/first-1000-followers`, `/about`, `/how-to-start`) plus `dist/app.html`, `sitemap.xml`, and `robots.txt`.
 - **Core Workspaces:**
-  - **ThreadsWorks Content Engine:** `ContentEngineView.tsx`, `CreateBestPostView.tsx`, `PostResponder.tsx`, `PostArt.tsx`, `TopicSniper.tsx`, `CalendarView.tsx`, `AddAllToCalendarModal.tsx`, `Planner/*`, `Analytics/*`.
+  - **ThreadsWorks Content Engine:** `ContentEngineView.tsx`, `src/lib/contentGenerationClient.ts` (Cloud-Run-native durable chunked `/advance` client with live incremental post streaming & StoreWorks promo handoff receiver via `src/lib/marketplacePromoHandoff.ts`), `CreateBestPostView.tsx`, `PostResponder.tsx`, `PostArt.tsx`, `TopicSniper.tsx`, `CalendarView.tsx`, `AddAllToCalendarModal.tsx`, `Planner/*`, `Analytics/*`.
+  - **StoreWorks Connected Digital Marketplace (`/marketplace*`):** Wrapped in global `ThemeProvider` (`src/main.tsx`) with native ContentPaysUs shell (`MarketplaceShell.tsx`, `marketplaceStyles.tsx`), SPA routing (`FreeMarketplace.tsx`), public discovery (`MarketplaceDiscoveryView.tsx`), product detail pages (`MarketplaceProductDetailView.tsx`), creator storefronts (`CreatorStorefrontView.tsx`), My Products dashboard (`MyProductsDashboardView.tsx`), and account-connected ProductWorks Import & External Publish studio (`PublishAndImportView.tsx`, `src/lib/marketplaceClient.ts`).
   - **ContentPaysUs Unified Ecosystem:** `ContentPaysUsUnifiedWorkspace.tsx` + `UniversalToolWorkspace.tsx` + `OperationalAppModules.tsx` driven by `src/data/contentPaysUsRegistry.ts` (21 apps across 3 permanent categories) and `src/data/ecosystemToolRegistry.ts`.
-  - **ProductWorks Studio:** `ProductWorksStudio.tsx`, `ProductWorksEditorWorkspace.tsx`, `src/components/ecosystem/productworks/*` (5-stage guided workflow: Idea → Strategy → Blueprint → Create → Finish) plus legacy Launch Kit (`ProductWorksEnhancedPanel.tsx`).
+  - **ProductWorks Studio:** `ProductWorksStudio.tsx`, `ProductWorksEditorWorkspace.tsx`, `src/components/ecosystem/productworks/*` (5-stage guided workflow: Idea → Strategy → Blueprint → Create → Finish, with direct **Publish to Marketplace** handoff into StoreWorks) plus legacy Launch Kit (`ProductWorksEnhancedPanel.tsx`).
   - **Academy & Guided Workflows:** `AcademyHub.tsx`, `AcademyLessonPlayer.tsx`, `FirstSaleEnginePanel.tsx`.
   - **Auth & Standalone PWA Handling:** `AuthScreen.tsx`, `useAuthSession.ts`, `standaloneAuth.ts`, `previewGoogleHandoff.ts`, `PreviewGoogleBridgeView.tsx`.
 
@@ -50,14 +51,15 @@ Compiled via `esbuild server.ts --bundle --platform=node --format=cjs --packages
 | `/api/productworks/*` | `server/productworksRoutes.ts` | ProductWorks Studio API (drafts, strategy, blueprint, jobs, retry, editor, revisions, validation, PDF/DOCX/MD/JSON export, ecosystem handoffs) |
 | `/api/productworks/worker/*` | `server/productworksRoutes.ts` | OIDC / worker-secret authenticated Cloud Tasks & Scheduler worker (`/run/:jobId`, `/sweep`) |
 | `/api/funnelworks/*` | `server/funnelworksRoutes.ts` | Legacy Launch Kit (2-page PDF playbook + 7-slide carousel + storefront copy) |
-| `/api/ecosystem/*` | `server/ecosystemRoutes.ts` | 21-app AI tool execution, Shared Intelligence hub, CRM, StoreWorks, DeliveryWorks, CommunityWorks, MeetingWorks, ProofWorks, TeamWorks, AffiliateWorks, GrowthWorks, AutomationWorks, FinanceWorks, Academy progress |
+| `/api/ecosystem/marketplace/*` & `/api/ecosystem/marketplace/me/*` | `server/freeMarketplace.ts` (mounted by `server/ecosystemRoutes.ts`) | Public discovery, detail, cover, avatar, and download streaming (published-only, atomic download counter, rate-limited); authenticated creator account profile sync (Auth + BusinessProfile + Threads, zero private field leaks), My Products CRUD, draft/publish/unpublish with explicit consent, magic-byte cover/avatar uploads, and direct ProductWorks import reusing `createProductExport` with duplicate prevention |
+| `/api/ecosystem/*` | `server/ecosystemRoutes.ts` | 21-app AI tool execution, Shared Intelligence hub, CRM, StoreWorks catalog, DeliveryWorks, CommunityWorks, MeetingWorks, ProofWorks, TeamWorks, AffiliateWorks, GrowthWorks, AutomationWorks, FinanceWorks, Academy progress |
 | `/api/business-discovery/*` | `server/businessDiscoveryRoutes.ts` | Analyze My Business website & social discovery onboarding jobs |
 | `/api/posts/bulk-schedule` | `server/bulkScheduleRouter.ts` | Transactional bulk scheduling respecting 1-post-per-hour publishing cadence |
 | `/api/post-art/*` | `server/postArtRouter.ts` | Per-post AI artwork generation, Firebase Storage persistence, private album delivery |
 | `/api/partner/*` | `server/partnerRoutes.ts` | Partner Hub & 50% recurring affiliate tracking/commission attribution |
 | `/api/influencer/*` | `server/influencerRoutes.ts` | Creator discovery & outreach intelligence |
 | `/api/auth/preview-handoff/*` | `server/previewAuthHandoff.ts` | Preview iframe Google Sign-In bridge (enabled only in preview environments) |
-| Core ThreadsWorks routes | `server.ts` | Batch/job post generation (`1/4/7`), hooks, angles, Post Responder, TopicSniper, Messenger, Threads OAuth/publish/analytics, scheduled post dispatcher (`/api/cron/publish`) |
+| Core ThreadsWorks routes | `server.ts` | Durable chunked batch post generation (`POST /api/generate-posts-jobs` + `POST /api/generate-posts-jobs/:jobId/advance` for 1/4/7 posts), hooks, angles, Post Responder, TopicSniper, Messenger, Threads OAuth/publish/analytics, scheduled post dispatcher (`/api/cron/publish`) |
 
 ---
 

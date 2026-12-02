@@ -203,37 +203,37 @@
 
 ## Priority 2 — Digital Product Marketplace (133–160)
 
-*Note: **PR #95** (`feat/storeworks-free-marketplace`) merged into `main` at `a82d319` (`server/freeMarketplace.ts`, `src/components/storeworks/FreeMarketplace.tsx`, `tests/freeMarketplace.test.ts`). Core free marketplace items are now implemented on `main` and pending live L4/L5 verification.*
+*Note: **Prompt 08 — Connected Digital Marketplace** (`feat/connected-digital-marketplace`) upgraded StoreWorks into a full account-connected digital marketplace integrated with ProductWorks (`createProductExport`), ThreadsWorks promotional draft handoff, cover/avatar uploads with magic-byte validation, draft/publish/unpublish lifecycle, My Products dashboard, real download tracking, rate limiting, and full Light/Dark native ThreadsWorks design system (`432/432` tests PASS). Live production verification is queued for the consolidated post-Prompt-09 release.*
 
 | # | Task | Status | Evidence / Notes |
 | ---: | --- | --- | --- |
 | 133 | Audit StoreWorks to determine reusable marketplace functionality | Completed and verified | Audited `server/ecosystemRoutes.ts:859-950` (`/api/ecosystem/store/listings`) & `OperationalAppModules.tsx`. |
-| 134 | Create centralized digital product marketplace inside ThreadsWorks | Implemented but unverified | Merged on `main` via PR #95 (`a82d319`, `/marketplace`); live QA pending. |
-| 135 | Start with free digital products only | Implemented but unverified | Enforced in `FreeMarketplace.tsx` & `server/freeMarketplace.ts` (PR #95). |
-| 136 | Allow creators to create public marketplace profiles | Implemented but unverified | Merged in PR #95 (`PUT /api/ecosystem/marketplace/me/profile`). |
-| 137 | Allow creators to upload profile images and business descriptions | Partially implemented | Display name/website/socials merged in PR #95; profile image upload & bio field pending. |
-| 138 | Allow creators to add social media links | Implemented but unverified | Merged in PR #95 (up to 6 validated links). |
-| 139 | Allow creators to add website links | Implemented but unverified | Merged in PR #95 (`webLink` URL validation). |
-| 140 | Allow creators to upload digital product files | Implemented but unverified | Merged in PR #95: PDF, ZIP, TXT, MD up to 10 MiB on Firebase Storage. |
-| 141 | Allow creators to add product titles, descriptions, categories, cover images | Partially implemented | Title, description, category merged in PR #95; cover image upload pending. |
-| 142 | Allow creators to publish and unpublish marketplace listings | Implemented but unverified | Owner upload & delete/withdraw merged in PR #95. |
-| 143 | Create public product detail pages | Implemented but unverified | Merged in PR #95 (`/marketplace`). |
-| 144 | Create downloadable free product listings | Implemented but unverified | Unauthenticated download (`application/octet-stream`, `nosniff`) merged in PR #95. |
-| 145 | Create marketplace search bar | Implemented but unverified | Merged in PR #95 (`matchesFreebie`, unit-tested). |
-| 146 | Create marketplace category filters | Implemented but unverified | Merged in PR #95 (`freebieCategories`). |
-| 147 | Create relevant product discovery and sorting options | Partially implemented | Search + category + format filters merged in PR #95; explicit sort controls pending. |
-| 148 | Create public creator profile pages displaying their products | Implemented but unverified | Merged in PR #95 (`/marketplace/creators/:id`). |
-| 149 | Track product views and downloads | Not started | Add view & download counters on top of merged PR #95. |
-| 150 | Establish secure file storage and download authorization | Implemented but unverified | Server-streamed Firebase Storage `marketplace/` isolation merged in PR #95; verify storage rules live. |
-| 151 | Prevent unauthorized editing of creator profiles and listings | Implemented but unverified | Server SHA-256 owner ID & optimistic `lastUpdateTime` delete merged in PR #95. |
-| 152 | Establish basic file validation and marketplace abuse protection | Partially implemented | Extension/size/10 MiB limits merged in PR #95; rate limiting & abuse reporting pending. |
-| 153 | Allow ProductWorks users to publish completed products into marketplace | Partially implemented | StoreWorks catalog draft bridge merged in PR #95; direct ProductWorks publish button pending. |
-| 154 | Allow manually created products to be uploaded independently | Implemented but unverified | Direct upload at `/marketplace/publish` merged in PR #95. |
-| 155 | Connect marketplace listings to ThreadsWorks promo content generation | Not started | Wire "Promote in ThreadsWorks" action from marketplace listing. |
-| 156 | Make marketplace accessible and usable on mobile devices | Implemented but unverified | Merged in PR #95; mobile viewport QA pending. |
+| 134 | Create centralized digital product marketplace inside ThreadsWorks | Implemented but unverified | Upgraded on `main` (Prompt 08, `/marketplace` wrapped in `ThemeProvider` + native `MarketplaceShell`); live L5 QA queued in consolidated release. |
+| 135 | Start with free digital products only | Implemented but unverified | Enforced across `FreeMarketplace.tsx` & `server/freeMarketplace.ts` (zero paid checkout or seller payouts). |
+| 136 | Allow creators to create public marketplace profiles | Implemented but unverified | Account-connected auto-sync (`GET/POST /me/profile`, `PUT /me/profile`) from Auth + BusinessProfile + Threads handle with strict private-field stripping. |
+| 137 | Allow creators to upload profile images and business descriptions | Implemented but unverified | Added `POST /me/profile/avatar` (PNG/JPEG/WebP magic-byte validated <= 5 MB) and public `bio` field (<= 600 chars) in Prompt 08. |
+| 138 | Allow creators to add social media links | Implemented but unverified | Auto-populates connected Threads handle + up to 6 validated `https://` links. |
+| 139 | Allow creators to add website links | Implemented but unverified | Auto-populates BusinessProfile website with `webLink` URL validation. |
+| 140 | Allow creators to upload digital product files | Implemented but unverified | PDF, DOCX, ZIP, TXT, MD up to 10 MiB on Firebase Storage with sanitized filenames & idempotent `requestId`. |
+| 141 | Allow creators to add product titles, descriptions, categories, cover images | Implemented but unverified | Added cover image upload/replace/remove (`POST /me/listings/:id/cover`, `PATCH /me/listings/:id`, magic-byte validated PNG/JPEG/WebP <= 5 MB) + live preview card. |
+| 142 | Allow creators to publish and unpublish marketplace listings | Implemented but unverified | Full `draft` / `published` / `unpublished` lifecycle (`PATCH /me/listings/:id`) with explicit `publicationConfirmed` consent guard and My Products dashboard. |
+| 143 | Create public product detail pages | Implemented but unverified | Dedicated `/marketplace/products/:id` (`MarketplaceProductDetailView.tsx`) with cover art, description, download, share link, and creator card. |
+| 144 | Create downloadable free product listings | Implemented but unverified | Server-streamed download (`application/octet-stream`, `nosniff`, published-only gate, atomic real `downloadCount` increment). |
+| 145 | Create marketplace search bar | Implemented but unverified | Live keyword search across title, description, target audience, category, product type, and creator name. |
+| 146 | Create marketplace category filters | Implemented but unverified | Category quick pills + category, product type, and file format selectors (`Guide`, `Workbook`, `Template`, `Course`, `Checklist`, `Toolkit`, `Other`). |
+| 147 | Create relevant product discovery and sorting options | Implemented but unverified | Added `Newest`, `Most downloaded` (real download counts only), and `Relevance` sorting (`sortMarketplaceListings`). |
+| 148 | Create public creator profile pages displaying their products | Implemented but unverified | Dedicated `/marketplace/creators/:id` (`CreatorStorefrontView.tsx`) showing approved public profile, bio, links, share button, and published products only. |
+| 149 | Track product views and downloads | Partially implemented | Real atomic `downloadCount` tracking (`FieldValue.increment(1)`) implemented in Prompt 08; dedicated view analytics counter remains optional follow-up. |
+| 150 | Establish secure file storage and download authorization | Implemented but unverified | Isolated `marketplace/` keys (never exposing private ProductWorks source collections), published-only public cover/download gates, owner-only draft access. |
+| 151 | Prevent unauthorized editing of creator profiles and listings | Implemented but unverified | Server-authoritative SHA-256 owner ID & cross-account isolation verified in `tests/freeMarketplace.test.ts`. |
+| 152 | Establish basic file validation and marketplace abuse protection | Partially implemented | Extension/size/10 MiB limits, magic-byte image validation, sanitized filenames, and per-user/IP rate limiting (`429`) implemented in Prompt 08; abuse reporting endpoint/UI remains in #157. |
+| 153 | Allow ProductWorks users to publish completed products into marketplace | Implemented but unverified | Added `GET /me/productworks/eligible`, `POST /me/productworks/import` (reusing `createProductExport` for PDF/DOCX/MD/JSON with duplicate protection & version pinning), and "Publish to Marketplace" buttons in `FinishStageView.tsx` & `MyProductsView.tsx`. |
+| 154 | Allow manually created products to be uploaded independently | Implemented but unverified | Direct external upload flow at `/marketplace/publish?source=upload` with draft/publish workflow and cover image support. |
+| 155 | Connect marketplace listings to ThreadsWorks promo content generation | Implemented but unverified | Added "Promote in ThreadsWorks" action (`marketplacePromoHandoff.ts` → `ContentEngineView.tsx`) pre-populating title, description, audience, and public listing URL into the existing durable Content Engine without auto-publishing. |
+| 156 | Make marketplace accessible and usable on mobile devices | Implemented but unverified | Complete mobile-first Light/Dark visual redesign (`MarketplaceShell` + mobile bottom bar + responsive 1/2/3-col grid + WCAG high-contrast inputs); live mobile viewport QA pending. |
 | 157 | Establish moderation and reporting system | Not started | Add report listing / admin takedown endpoint and UI. |
-| 158 | Allow founder to publish existing digital products and freebies | Blocked by infrastructure | Merged on `main`; unblocked once deployed to live. |
-| 159 | Prepare marketplace architecture for future paid digital products | Implemented but unverified | Isolated `marketplace_freebies` & `marketplace_profiles` projection merged in PR #95. |
+| 158 | Allow founder to publish existing digital products and freebies | Implemented but unverified | Ready on `main` (founder entitlement preserved, free marketplace requires no paid plan); live rollout queued after Prompt 09. |
+| 159 | Prepare marketplace architecture for future paid digital products | Implemented but unverified | Isolated `marketplace_freebies` & `marketplace_profiles` schema with `sourceType`, `status`, and `isFree` flags ready for future Stripe Connect phase. |
 | 160 | Defer real marketplace payments, seller payouts, and commissions | Deferred | Intentionally deferred until free marketplace passes live validation. |
 
 ---
