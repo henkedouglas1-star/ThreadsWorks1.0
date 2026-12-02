@@ -180,10 +180,20 @@ export async function callGenerateContentWithRetry(
                 thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
               };
             }
-          } else if (effectiveConfig.thinkingConfig && "thinkingLevel" in effectiveConfig.thinkingConfig) {
-            // Non-Gemini-3/4 models (e.g. gemini-2.5-flash fallback) reject thinkingLevel; strip cleanly.
-            const { thinkingConfig: _dropThinking, ...restCfg } = effectiveConfig;
-            effectiveConfig = restCfg;
+          } else {
+            const isGemini25 = /^gemini-2\.5/i.test(currentModel);
+            if (effectiveConfig.thinkingConfig && "thinkingLevel" in effectiveConfig.thinkingConfig) {
+              // Non-Gemini-3/4 models (e.g. gemini-2.5-flash fallback) reject thinkingLevel; strip cleanly.
+              const { thinkingConfig: _dropThinking, ...restCfg } = effectiveConfig;
+              effectiveConfig = restCfg;
+            }
+            if (isGemini25 && complexity === "LEVEL_1_LIGHT" && !effectiveConfig.thinkingConfig) {
+              // Avoid default dynamic thinking latency on lightweight review/classification fallbacks.
+              effectiveConfig = {
+                ...effectiveConfig,
+                thinkingConfig: { thinkingBudget: 0 }
+              };
+            }
           }
 
           let effectiveTimeoutMs: number | undefined =

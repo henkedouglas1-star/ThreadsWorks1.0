@@ -1082,66 +1082,154 @@ export async function writeValidatedChunk(
     }
   }
 
-  // 4. Targeted repair -> full revalidation -> replacement ONLY for failing slots
-  for (const item of pendingRecovery) {
-    let resolved = false;
-    let latestDraft = item.draft;
-    let latestDefects = [...item.defects];
-    let latestErrorCode: GenerationErrorCode = item.errorCode;
+  // 4. Targeted repair -> batched revalidation -> replacement ONLY for failing slots
+  // Executes independent failing slots concurrently per phase and revalidates in a single batched review call,
+  // preserving strict slot order, novelty isolation, and partial sibling preservation on infra timeouts.
+  if (pendingRecovery.length > 0) {
+    const recoveryStates = pendingRecovery.map((item) => ({
+      slotNumber: item.slotNumber,
+      resolved: false,
+      infraHalted: false,
+      latestDraft: item.draft,
+      latestDefects: [...item.defects],
+      latestErrorCode: item.errorCode as GenerationErrorCode,
+    }));
 
-    // 4A. Targeted repair (when we have an existing draft object to fix)
-    if (latestDraft && typeof latestDraft === 'object') {
-      for (let attempt = 0; attempt < maxRepairAttempts && !resolved; attempt++) {
+    // 4A. Parallel targeted repair attempts with batched revalidation
+    for (let attempt = 0; attempt < maxRepairAttempts; attempt++) {
+      const repairTargets = recoveryStates.filter(
+        (s) => !s.resolved && !s.infraHalted && s.latestDraft && typeof s.latestDraft === 'object'
+      );
+      if (repairTargets.length === 0) break;
+
+      const acceptedSnapshot = getAllAccepted();
+      const repairSettled = await Promise.allSettled(
+        repairTargets.map((target) =>
+          options.repairDraft({
+            slotNumber: target.slotNumber,
+            draft: target.latestDraft,
+            defects: target.latestDefects,
+            acceptedDrafts: acceptedSnapshot,
+          })
+        )
+      );
+
+      const candidatesToReview: Array<{
+        target: (typeof recoveryStates)[number];
+        slotNumber: number;
+        draft: any;
+      }> = [];
+      const passHooks = [...getAllAcceptedHooks()];
+      const passAccepted = [...acceptedSnapshot];
+
+      for (let i = 0; i < repairTargets.length; i++) {
+        const target = repairTargets[i];
+        const settled = repairSettled[i];
+        if (settled.status === 'rejected') {
+          const err = settled.reason;
+          const infraErr = classifyProviderOrNetworkError(err);
+          if (infraErr) {
+            if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+              target.latestDefects = [infraErr.message || 'Upstream timeout during draft repair.'];
+              target.latestErrorCode = infraErr.code;
+              target.infraHalted = true;
+              continue;
+            }
+            throw infraErr;
+          }
+          if (err instanceof GenerationPipelineError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = err.code;
+          } else if (err instanceof SyntaxError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = 'PARSE_ERROR';
+          } else {
+            throw err;
+          }
+          continue;
+        }
+
         try {
-          const rawRepaired = await options.repairDraft({
-            slotNumber: item.slotNumber,
-            draft: latestDraft,
-            defects: latestDefects,
-            acceptedDrafts: getAllAccepted()
-          });
-          const candidate = unwrapSingleDraftCandidate(rawRepaired, item.slotNumber);
+          const candidate = unwrapSingleDraftCandidate(settled.value, target.slotNumber);
           const validated = validateSingleDraft(candidate, {
             ...options.validation,
-            slotNumber: item.slotNumber,
-            priorHooks: getAllAcceptedHooks(),
-            acceptedDrafts: getAllAccepted(),
-            lockedHook: item.slotNumber === 1 ? options.validation.lockedHook : undefined,
-            enforceGroundedness: options.validation.enforceGroundedness ?? true
+            slotNumber: target.slotNumber,
+            priorHooks: passHooks,
+            acceptedDrafts: passAccepted,
+            lockedHook: target.slotNumber === 1 ? options.validation.lockedHook : undefined,
+            enforceGroundedness: options.validation.enforceGroundedness ?? true,
           });
+          candidatesToReview.push({ target, slotNumber: target.slotNumber, draft: validated });
+          passHooks.push(validated.hook);
+          passAccepted.push(validated);
+        } catch (err) {
+          const infraErr = classifyProviderOrNetworkError(err);
+          if (infraErr) {
+            if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+              target.latestDefects = [infraErr.message || 'Upstream timeout during draft repair validation.'];
+              target.latestErrorCode = infraErr.code;
+              target.infraHalted = true;
+              continue;
+            }
+            throw infraErr;
+          }
+          if (err instanceof GenerationPipelineError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = err.code;
+          } else if (err instanceof SyntaxError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = 'PARSE_ERROR';
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (candidatesToReview.length > 0) {
+        try {
           const reviewMap = await runStructuredReviewWithRetry(
             options.reviewDrafts,
-            [{ slotNumber: item.slotNumber, draft: validated }],
+            candidatesToReview.map(({ slotNumber, draft }) => ({ slotNumber, draft })),
             getAllAccepted()
           );
-          const outcome = reviewMap.get(item.slotNumber);
-          if (outcome && outcome.passed && outcome.defects.length === 0) {
-            acceptedBySlot.set(item.slotNumber, validated);
-            stats.repairedCount++;
-            resolved = true;
-          } else {
-            latestDraft = validated;
-            latestDefects =
-              outcome && outcome.defects.length > 0
-                ? outcome.defects
-                : [`Post ${item.slotNumber} failed editorial revalidation after repair.`];
-            latestErrorCode = 'CONTENT_VALIDATION_ERROR';
+          for (const { target, slotNumber, draft } of candidatesToReview) {
+            const outcome = reviewMap.get(slotNumber);
+            if (outcome && outcome.passed && outcome.defects.length === 0) {
+              acceptedBySlot.set(slotNumber, draft);
+              stats.repairedCount++;
+              target.resolved = true;
+            } else {
+              target.latestDraft = draft;
+              target.latestDefects =
+                outcome && outcome.defects.length > 0
+                  ? outcome.defects
+                  : [`Post ${slotNumber} failed editorial revalidation after repair.`];
+              target.latestErrorCode = 'CONTENT_VALIDATION_ERROR';
+            }
           }
         } catch (err) {
           const infraErr = classifyProviderOrNetworkError(err);
           if (infraErr) {
             if (options.allowPartialChunk && acceptedBySlot.size > 0) {
-              latestDefects = [infraErr.message || 'Upstream timeout during draft repair.'];
-              latestErrorCode = infraErr.code;
+              for (const { target } of candidatesToReview) {
+                target.latestDefects = [infraErr.message || 'Upstream timeout during repair revalidation.'];
+                target.latestErrorCode = infraErr.code;
+                target.infraHalted = true;
+              }
               break;
             }
             throw infraErr;
           }
           if (err instanceof GenerationPipelineError) {
-            latestDefects = [err.message];
-            latestErrorCode = err.code;
+            for (const { target } of candidatesToReview) {
+              target.latestDefects = [err.message];
+              target.latestErrorCode = err.code;
+            }
           } else if (err instanceof SyntaxError) {
-            latestDefects = [err.message];
-            latestErrorCode = 'PARSE_ERROR';
+            for (const { target } of candidatesToReview) {
+              target.latestDefects = [err.message];
+              target.latestErrorCode = 'PARSE_ERROR';
+            }
           } else {
             throw err;
           }
@@ -1149,72 +1237,156 @@ export async function writeValidatedChunk(
       }
     }
 
-    // 4B. Fresh replacement if repair failed (or draft was missing)
-    for (let attempt = 0; attempt < maxReplacementAttempts && !resolved; attempt++) {
-      try {
-        const rawReplacement = await options.replaceDraft({
-          slotNumber: item.slotNumber,
-          failedDraft: latestDraft,
-          defects: latestDefects,
-          acceptedDrafts: getAllAccepted()
-        });
-        const candidate = unwrapSingleDraftCandidate(rawReplacement, item.slotNumber);
-        const validated = validateSingleDraft(candidate, {
-          ...options.validation,
-          slotNumber: item.slotNumber,
-          priorHooks: getAllAcceptedHooks(),
-          acceptedDrafts: getAllAccepted(),
-          lockedHook: item.slotNumber === 1 ? options.validation.lockedHook : undefined,
-          enforceGroundedness: options.validation.enforceGroundedness ?? true
-        });
-        const reviewMap = await runStructuredReviewWithRetry(
-          options.reviewDrafts,
-          [{ slotNumber: item.slotNumber, draft: validated }],
-          getAllAccepted()
-        );
-        const outcome = reviewMap.get(item.slotNumber);
-        if (outcome && outcome.passed && outcome.defects.length === 0) {
-          acceptedBySlot.set(item.slotNumber, validated);
-          stats.replacedCount++;
-          resolved = true;
-        } else {
-          latestDraft = validated;
-          latestDefects =
-            outcome && outcome.defects.length > 0
-              ? outcome.defects
-              : [`Replacement for Post ${item.slotNumber} failed editorial validation.`];
-          latestErrorCode = 'CONTENT_VALIDATION_ERROR';
-        }
-      } catch (err) {
-        const infraErr = classifyProviderOrNetworkError(err);
-        if (infraErr) {
-          if (options.allowPartialChunk && acceptedBySlot.size > 0) {
-            latestDefects = [infraErr.message || 'Upstream timeout during draft replacement.'];
-            latestErrorCode = infraErr.code;
-            break;
+    // 4B. Parallel fresh replacement attempts with batched revalidation for remaining unresolved slots
+    for (let attempt = 0; attempt < maxReplacementAttempts; attempt++) {
+      const replaceTargets = recoveryStates.filter((s) => !s.resolved && !s.infraHalted);
+      if (replaceTargets.length === 0) break;
+
+      const acceptedSnapshot = getAllAccepted();
+      const replaceSettled = await Promise.allSettled(
+        replaceTargets.map((target) =>
+          options.replaceDraft({
+            slotNumber: target.slotNumber,
+            failedDraft: target.latestDraft,
+            defects: target.latestDefects,
+            acceptedDrafts: acceptedSnapshot,
+          })
+        )
+      );
+
+      const candidatesToReview: Array<{
+        target: (typeof recoveryStates)[number];
+        slotNumber: number;
+        draft: any;
+      }> = [];
+      const passHooks = [...getAllAcceptedHooks()];
+      const passAccepted = [...acceptedSnapshot];
+
+      for (let i = 0; i < replaceTargets.length; i++) {
+        const target = replaceTargets[i];
+        const settled = replaceSettled[i];
+        if (settled.status === 'rejected') {
+          const err = settled.reason;
+          const infraErr = classifyProviderOrNetworkError(err);
+          if (infraErr) {
+            if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+              target.latestDefects = [infraErr.message || 'Upstream timeout during draft replacement.'];
+              target.latestErrorCode = infraErr.code;
+              target.infraHalted = true;
+              continue;
+            }
+            throw infraErr;
           }
-          throw infraErr;
+          if (err instanceof GenerationPipelineError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = err.code;
+          } else if (err instanceof SyntaxError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = 'PARSE_ERROR';
+          } else {
+            throw err;
+          }
+          continue;
         }
-        if (err instanceof GenerationPipelineError) {
-          latestDefects = [err.message];
-          latestErrorCode = err.code;
-        } else if (err instanceof SyntaxError) {
-          latestDefects = [err.message];
-          latestErrorCode = 'PARSE_ERROR';
-        } else {
-          throw err;
+
+        try {
+          const candidate = unwrapSingleDraftCandidate(settled.value, target.slotNumber);
+          const validated = validateSingleDraft(candidate, {
+            ...options.validation,
+            slotNumber: target.slotNumber,
+            priorHooks: passHooks,
+            acceptedDrafts: passAccepted,
+            lockedHook: target.slotNumber === 1 ? options.validation.lockedHook : undefined,
+            enforceGroundedness: options.validation.enforceGroundedness ?? true,
+          });
+          candidatesToReview.push({ target, slotNumber: target.slotNumber, draft: validated });
+          passHooks.push(validated.hook);
+          passAccepted.push(validated);
+        } catch (err) {
+          const infraErr = classifyProviderOrNetworkError(err);
+          if (infraErr) {
+            if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+              target.latestDefects = [infraErr.message || 'Upstream timeout during draft replacement validation.'];
+              target.latestErrorCode = infraErr.code;
+              target.infraHalted = true;
+              continue;
+            }
+            throw infraErr;
+          }
+          if (err instanceof GenerationPipelineError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = err.code;
+          } else if (err instanceof SyntaxError) {
+            target.latestDefects = [err.message];
+            target.latestErrorCode = 'PARSE_ERROR';
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (candidatesToReview.length > 0) {
+        try {
+          const reviewMap = await runStructuredReviewWithRetry(
+            options.reviewDrafts,
+            candidatesToReview.map(({ slotNumber, draft }) => ({ slotNumber, draft })),
+            getAllAccepted()
+          );
+          for (const { target, slotNumber, draft } of candidatesToReview) {
+            const outcome = reviewMap.get(slotNumber);
+            if (outcome && outcome.passed && outcome.defects.length === 0) {
+              acceptedBySlot.set(slotNumber, draft);
+              stats.replacedCount++;
+              target.resolved = true;
+            } else {
+              target.latestDraft = draft;
+              target.latestDefects =
+                outcome && outcome.defects.length > 0
+                  ? outcome.defects
+                  : [`Replacement for Post ${slotNumber} failed editorial validation.`];
+              target.latestErrorCode = 'CONTENT_VALIDATION_ERROR';
+            }
+          }
+        } catch (err) {
+          const infraErr = classifyProviderOrNetworkError(err);
+          if (infraErr) {
+            if (options.allowPartialChunk && acceptedBySlot.size > 0) {
+              for (const { target } of candidatesToReview) {
+                target.latestDefects = [infraErr.message || 'Upstream timeout during replacement revalidation.'];
+                target.latestErrorCode = infraErr.code;
+                target.infraHalted = true;
+              }
+              break;
+            }
+            throw infraErr;
+          }
+          if (err instanceof GenerationPipelineError) {
+            for (const { target } of candidatesToReview) {
+              target.latestDefects = [err.message];
+              target.latestErrorCode = err.code;
+            }
+          } else if (err instanceof SyntaxError) {
+            for (const { target } of candidatesToReview) {
+              target.latestDefects = [err.message];
+              target.latestErrorCode = 'PARSE_ERROR';
+            }
+          } else {
+            throw err;
+          }
         }
       }
     }
 
     // Never allow unvalidated content through!
-    if (!resolved) {
-      failedSlots.push({
-        slotNumber: item.slotNumber,
-        reasons: latestDefects,
-        errorCode: latestErrorCode
-      });
-      stats.failedCount++;
+    for (const target of recoveryStates) {
+      if (!target.resolved) {
+        failedSlots.push({
+          slotNumber: target.slotNumber,
+          reasons: target.latestDefects,
+          errorCode: target.latestErrorCode,
+        });
+        stats.failedCount++;
+      }
     }
   }
 
@@ -1643,6 +1815,7 @@ export interface BatchExecutionProfile {
   chunkSize: number;
   chunkCount: number;
   writerConcurrency: number;
+  durableWaveConcurrency: number;
   batchDeadlineMs: number;
   chunkStepBudgetMs: number;
   writerCallTimeoutMs: number;
@@ -1656,13 +1829,150 @@ export interface BatchExecutionProfile {
   minSplitRecoveryRemainingMs: number;
 }
 
+export interface DurableWaveChunkSpec {
+  offset: number;
+  chunkNumber: number;
+  slotNumbers: number[];
+}
+
+/**
+ * Plans the consecutive chunks to run concurrently inside a single durable `/advance` wave.
+ * Example (parallel enabled, chunkSize=2, durableWaveConcurrency=2):
+ *  - 1 post: Wave 1 = [[1]] (1 wave)
+ *  - 4 posts: Wave 1 = [[1, 2], [3, 4]] (1 parallel wave)
+ *  - 7 posts: Wave 1 = [[1, 2], [3, 4]], Wave 2 = [[5, 6], [7]] (2 parallel waves vs 4 sequential)
+ */
+export function planDurableWaveChunks(
+  startOffset: number,
+  postCount: number,
+  chunkSize: number,
+  maxChunksPerWave: number
+): DurableWaveChunkSpec[] {
+  const safeStart = Math.max(0, Math.floor(startOffset));
+  const safeTotal = Math.max(0, Math.floor(postCount));
+  const safeChunkSize = Math.max(1, Math.floor(chunkSize || 1));
+  const safeWaveLimit = Math.max(1, Math.floor(maxChunksPerWave || 1));
+
+  const chunks: DurableWaveChunkSpec[] = [];
+  let cursor = safeStart;
+  while (cursor < safeTotal && chunks.length < safeWaveLimit) {
+    const count = Math.min(safeChunkSize, safeTotal - cursor);
+    const chunkNumber = Math.floor(cursor / safeChunkSize) + 1;
+    const slotNumbers = Array.from({ length: count }, (_, idx) => cursor + idx + 1);
+    chunks.push({ offset: cursor, chunkNumber, slotNumbers });
+    cursor += count;
+  }
+  return chunks;
+}
+
+/**
+ * Bounded per-job in-memory cache for immutable generation context resolved on Wave 1
+ * (Creator Context, Intelligence Snapshot, Gated Write Context, Slot Plan, System Prompts).
+ * Eliminates repeated multi-collection Firestore reads on Wave 2+ while falling back
+ * transparently on cold Cloud Run instances and evicting immediately on job completion/error.
+ */
+export class PreparedJobContextCache<T> {
+  private readonly entries = new Map<string, { value: T; expiresAt: number }>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(options: { ttlMs?: number; maxEntries?: number } = {}) {
+    this.ttlMs = Math.max(1_000, options.ttlMs ?? 10 * 60 * 1000);
+    this.maxEntries = Math.max(1, options.maxEntries ?? 200);
+  }
+
+  get(jobId: string, now: number = Date.now()): T | undefined {
+    const entry = this.entries.get(jobId);
+    if (!entry) return undefined;
+    if (now >= entry.expiresAt) {
+      this.entries.delete(jobId);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  set(jobId: string, value: T, now: number = Date.now()): void {
+    if (this.entries.size >= this.maxEntries && !this.entries.has(jobId)) {
+      // Prune expired entries first, then evict oldest insertion.
+      for (const [k, v] of this.entries.entries()) {
+        if (now >= v.expiresAt) {
+          this.entries.delete(k);
+        }
+      }
+      if (this.entries.size >= this.maxEntries) {
+        const oldestKey = this.entries.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.entries.delete(oldestKey);
+        }
+      }
+    }
+    this.entries.set(jobId, { value, expiresAt: now + this.ttlMs });
+  }
+
+  delete(jobId: string): void {
+    this.entries.delete(jobId);
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+/**
+ * Builds a compact, token-efficient editorial review assignment containing 100% of
+ * grounding facts and hard policy rules while stripping verbose writer-only directives
+ * (pacing guidance, creative coaching, full CTA catalogs, and oversized library histories).
+ */
+export function buildCompactReviewAssignment(params: {
+  contentRequest: string;
+  facts: Record<string, unknown>;
+  slots: number[];
+  characterLimit: number;
+  partCount: number | null | undefined;
+  minParts: number;
+  maxParts: number;
+  ctaOff: boolean;
+  activeCta?: string | null;
+  businessRelevance?: string;
+  lockedOpening?: string | null;
+  priorHooks: string[];
+}): Record<string, unknown> {
+  const compactHooks = Array.from(
+    new Set(
+      params.priorHooks
+        .map((h) => String(h || '').trim().replace(/\s+/g, ' ').slice(0, 160))
+        .filter(Boolean)
+    )
+  ).slice(0, 12);
+
+  return {
+    contentRequest: params.contentRequest,
+    facts: params.facts,
+    rules: {
+      postNumbers: [params.slots[0], params.slots[params.slots.length - 1]],
+      characterLimit: params.characterLimit,
+      partCount: params.partCount ?? 'auto',
+      minParts: params.minParts,
+      maxParts: params.maxParts,
+      ctaOff: params.ctaOff,
+      ...(params.activeCta && !params.ctaOff ? { activeCta: params.activeCta } : {}),
+      ...(params.businessRelevance ? { businessRelevance: params.businessRelevance } : {}),
+      ...(params.lockedOpening ? { lockedOpening: params.lockedOpening } : {}),
+    },
+    ...(compactHooks.length > 0 ? { priorHooks: compactHooks } : {}),
+  };
+}
+
 /**
  * Computes execution sizing and timeout budgets for interactive 1, 4, and 7 post batches
  * (as well as larger internal batches). Caps 4-post and 7-post chunks at <= 2 posts per Gemini
- * call with bounded concurrency of 2 so multi-part 7-post runs execute as fast 2-post waves
- * instead of heavy 3-post calls that exceed Gemini's per-request deadline (HTTP 504 DEADLINE_EXCEEDED).
- * Also defines tight per-chunk budgets for durable request-scoped chunk advancement so each
- * Cloud Run HTTP step finishes quickly with full CPU allocated.
+ * call with bounded concurrency of 2 so multi-part 4-post and 7-post runs execute as parallel
+ * 2-post waves (4-post = 1 parallel wave; 7-post = 2 parallel waves) instead of slow serial waves
+ * or heavy 3-post calls that exceed Gemini's per-request deadline (HTTP 504 DEADLINE_EXCEEDED).
  */
 export function computeBatchExecutionProfile(
   postCount: number,
@@ -1687,6 +1997,9 @@ export function computeBatchExecutionProfile(
   const writerConcurrency = parallelEnabled
     ? Math.min(2, chunkCount)
     : 1;
+  const durableWaveConcurrency = parallelEnabled
+    ? Math.min(2, chunkCount)
+    : 1;
 
   const batchDeadlineMs =
     safeCount >= 32
@@ -1703,6 +2016,7 @@ export function computeBatchExecutionProfile(
     chunkSize,
     chunkCount,
     writerConcurrency,
+    durableWaveConcurrency,
     batchDeadlineMs,
     chunkStepBudgetMs: chunkSize <= 1 ? 55_000 : 75_000,
     writerCallTimeoutMs: safeCount === 1 ? 45_000 : 55_000,
@@ -1773,6 +2087,16 @@ export interface GenerationBatchDiagnostics {
   validationOutcome: 'complete' | 'partial' | 'failed';
   failedSlotCount: number;
   errorCode?: GenerationErrorCode;
+  stageTimings?: {
+    waveCount: number;
+    parallelWaves: number;
+    contextCacheHits: number;
+    resolveContextMs: number;
+    writerMs: number;
+    reviewMs: number;
+    repairMs: number;
+    checkpointMs: number;
+  };
   totalDurationMs: number;
 }
 
@@ -1795,6 +2119,7 @@ export function buildGenerationBatchDiagnostics(params: {
   failedSlotCount?: number;
   validationOutcome: 'complete' | 'partial' | 'failed';
   errorCode?: GenerationErrorCode;
+  stageTimings?: GenerationBatchDiagnostics['stageTimings'];
   totalDurationMs: number;
 }): GenerationBatchDiagnostics {
   const effectiveLengthPolicy: EffectiveLengthPolicy =
@@ -1829,6 +2154,7 @@ export function buildGenerationBatchDiagnostics(params: {
     validationOutcome: params.validationOutcome,
     failedSlotCount: params.failedSlotCount ?? 0,
     ...(params.errorCode ? { errorCode: params.errorCode } : {}),
+    ...(params.stageTimings ? { stageTimings: { ...params.stageTimings } } : {}),
     totalDurationMs: Math.max(0, Math.round(params.totalDurationMs))
   };
 }
