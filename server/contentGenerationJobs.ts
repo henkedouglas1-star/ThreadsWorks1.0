@@ -73,6 +73,8 @@ export interface ContentGenerationExecutionState {
   leaseExpiresAt: number;
   stageTimings?: ContentGenerationStageTimings;
   autoSchedule?: ContentGenerationAutoSchedulePreference | null;
+  quotaCommitted?: boolean;
+  autoScheduleAttempts?: number;
 }
 
 export interface ContentGenerationJobRecord {
@@ -634,6 +636,72 @@ export class ContentGenerationJobStore {
       leaseExpiresAt: job.executionState.leaseOwner === leaseOwner ? 0 : job.executionState.leaseExpiresAt,
     };
     this.localActiveLeases.delete(jobId);
+    await this.persistJobSnapshot(job);
+    return job;
+  }
+
+  /**
+   * Durably persists finalization/scheduling checkpoints to Firestore while optionally
+   * keeping the active lease held so interrupted finalization or scheduling resumes
+   * directly at scheduling with zero repeated AI calls and zero duplicate quota charges.
+   */
+  async checkpointFinalizationProgress(
+    jobId: string,
+    leaseOwner: string,
+    update: {
+      nextOffset?: number;
+      acceptedDrafts?: any[];
+      failedSlots?: Array<{ slotNumber: number; reasons: string[]; errorCode: string }>;
+      partialPosts?: unknown[];
+      completedChunks?: number;
+      modelCallCount?: number;
+      repairAttempts?: number;
+      replacementAttempts?: number;
+      stage?: string;
+      currentChunk?: number;
+      totalChunks?: number;
+      stageTimings?: ContentGenerationStageTimings;
+      quotaCommitted?: boolean;
+      autoScheduleAttempts?: number;
+      releaseLease?: boolean;
+    }
+  ): Promise<ContentGenerationJobRecord | null> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== "running" || !job.executionState) {
+      return job || null;
+    }
+    const now = Date.now();
+    job.updatedAt = now;
+    if (update.partialPosts) {
+      job.partialPosts = [...update.partialPosts];
+    }
+    job.progress = {
+      stage: update.stage ?? job.progress.stage,
+      completedCount: update.acceptedDrafts ? update.acceptedDrafts.length : job.progress.completedCount,
+      requestedCount: job.requestedCount,
+      currentChunk: update.currentChunk ?? job.progress.currentChunk,
+      totalChunks: update.totalChunks ?? job.progress.totalChunks,
+      updatedAt: now,
+    };
+    job.executionState = {
+      ...job.executionState,
+      ...(update.nextOffset !== undefined ? { nextOffset: update.nextOffset } : {}),
+      ...(update.acceptedDrafts ? { acceptedDrafts: [...update.acceptedDrafts] } : {}),
+      ...(update.failedSlots ? { failedSlots: [...update.failedSlots] } : {}),
+      ...(update.completedChunks !== undefined ? { completedChunks: update.completedChunks } : {}),
+      ...(update.modelCallCount !== undefined ? { modelCallCount: update.modelCallCount } : {}),
+      ...(update.repairAttempts !== undefined ? { repairAttempts: update.repairAttempts } : {}),
+      ...(update.replacementAttempts !== undefined ? { replacementAttempts: update.replacementAttempts } : {}),
+      ...(update.stageTimings ? { stageTimings: { ...update.stageTimings } } : {}),
+      ...(update.quotaCommitted !== undefined ? { quotaCommitted: update.quotaCommitted } : {}),
+      ...(update.autoScheduleAttempts !== undefined ? { autoScheduleAttempts: update.autoScheduleAttempts } : {}),
+      ...(update.releaseLease && job.executionState.leaseOwner === leaseOwner
+        ? { leaseOwner: null, leaseExpiresAt: 0 }
+        : {}),
+    };
+    if (update.releaseLease) {
+      this.localActiveLeases.delete(jobId);
+    }
     await this.persistJobSnapshot(job);
     return job;
   }

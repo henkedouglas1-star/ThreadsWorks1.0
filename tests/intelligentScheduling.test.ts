@@ -1,13 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import express from "express";
 import type { Firestore } from "firebase-admin/firestore";
 import {
   DEFAULT_GAP_INTERVAL_MINUTES,
   FREE_DAILY_SCHEDULE_LIMIT,
   THREADS_DAILY_API_PUBLISH_LIMIT,
+  canFitRollingPlatformPublishLimit,
   canonicalizeTimeZone,
   computeDailySlotGrid,
+  computePeakRolling24hUnits,
+  countPublishUnitsForPost,
   executeUnifiedSchedule,
   formatDateKeyInTimeZone,
   getCalendarAvailability,
@@ -698,7 +703,11 @@ test("existing scheduled publishing dispatch guards remain intact and privacy-sa
   assert.equal(metrics?.autoScheduleCompletedCount, 1);
   assert.equal(metrics?.postsAutoScheduledTotal, 5);
   assert.equal(metrics?.overflowDraftsCreatedTotal, 2);
-  assert.equal(metrics?.workflowSecondsSavedTotal, 225);
+  assert.equal(metrics?.measuredSchedulingDurationMsTotal, 140);
+  assert.equal(metrics?.estimatedWorkflowSecondsSavedTotal, 225);
+  assert.equal(metrics?.timeSavingsBasis, "estimate");
+  assert.equal(metrics?.workflowTimeSavingsIsEstimate, true);
+  assert.equal(metrics?.workflowSecondsSavedTotal, undefined);
 });
 
 test("Express bulkScheduleRouter exposes GET availability and unified POST scheduling over HTTP", async () => {
@@ -751,4 +760,258 @@ test("Express bulkScheduleRouter exposes GET availability and unified POST sched
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("rolling 24-hour platform limit accounts for multipart thread publish units across published and scheduled posts", async () => {
+  assert.equal(countPublishUnitsForPost({ threadParts: ["a", "b", "c", "d", "e"] }), 5);
+  assert.equal(
+    computePeakRolling24hUnits(
+      [
+        { ms: FIXED_NOW_LA_MORNING - 2 * 3600_000, publishUnits: 120 },
+        { ms: FIXED_NOW_LA_MORNING + 3 * 3600_000, publishUnits: 125 },
+      ],
+      FIXED_NOW_LA_MORNING + 15 * 60_000
+    ),
+    245
+  );
+  assert.equal(
+    canFitRollingPlatformPublishLimit(
+      [
+        { ms: FIXED_NOW_LA_MORNING - 2 * 3600_000, publishUnits: 120 },
+        { ms: FIXED_NOW_LA_MORNING + 3 * 3600_000, publishUnits: 125 },
+      ],
+      FIXED_NOW_LA_MORNING + 15 * 60_000,
+      5
+    ),
+    true
+  );
+  assert.equal(
+    canFitRollingPlatformPublishLimit(
+      [
+        { ms: FIXED_NOW_LA_MORNING - 2 * 3600_000, publishUnits: 120 },
+        { ms: FIXED_NOW_LA_MORNING + 3 * 3600_000, publishUnits: 125 },
+      ],
+      FIXED_NOW_LA_MORNING + 15 * 60_000,
+      6
+    ),
+    false
+  );
+
+  // Seed 248 published/scheduled publish units within rolling 24h (24 x 10-part published + 1 x 8-part scheduled)
+  const env = createInMemoryFirestore();
+  env.seedProUser("user_rolling_24h");
+  const tenParts = Array.from({ length: 10 }, (_, idx) => `Published part ${idx + 1}`);
+  for (let i = 0; i < 24; i++) {
+    const pubIso = new Date(FIXED_NOW_LA_MORNING - (i + 1) * 20 * 60_000).toISOString();
+    env.store.set(`posts/pub_thread_${i}`, {
+      userId: "user_rolling_24h",
+      title: `Published 10-part #${i}`,
+      singlePost: tenParts[0],
+      threadParts: tenParts,
+      status: "Published",
+      stage: "Published",
+      isPublished: true,
+      publishedAt: pubIso,
+      updatedAt: pubIso,
+    });
+  }
+  const eightParts = Array.from({ length: 8 }, (_, idx) => `Scheduled part ${idx + 1}`);
+  env.store.set("posts/sched_8part", {
+    userId: "user_rolling_24h",
+    title: "Scheduled 8-part",
+    singlePost: eightParts[0],
+    threadParts: eightParts,
+    status: "Scheduled",
+    stage: "Scheduled",
+    scheduledFor: "2026-06-15T19:00:00.000Z",
+    updatedAt: "2026-06-15T17:00:00.000Z",
+  });
+
+  // 5-part thread would hit 248 + 5 = 253 > 250 on 2026-06-15 -> must overflow cleanly as Draft!
+  const blockedRes = await executeUnifiedSchedule({
+    db: env.db,
+    uid: "user_rolling_24h",
+    mode: "auto_fill",
+    items: [
+      {
+        deterministicDocId: "genpost_rolling_5part",
+        title: "Five-Part Blocked Thread",
+        singlePost: "Part 1",
+        threadParts: ["Part 1", "Part 2", "Part 3", "Part 4", "Part 5"],
+      },
+    ],
+    timeZone: "America/Los_Angeles",
+    dateKey: "2026-06-15",
+    allowAdditionalDays: false,
+    nowMs: FIXED_NOW_LA_MORNING,
+  });
+
+  assert.equal(blockedRes.scheduledCount, 0);
+  assert.equal(blockedRes.draftCount, 1);
+  assert.equal(blockedRes.overflowDrafts[0].reasonCode, "PLATFORM_ROLLING_24H_LIMIT_REACHED");
+
+  // 2-part thread fits (248 + 2 = 250 <= 250) -> schedules cleanly!
+  const fitsRes = await executeUnifiedSchedule({
+    db: env.db,
+    uid: "user_rolling_24h",
+    mode: "auto_fill",
+    items: [
+      {
+        deterministicDocId: "genpost_rolling_2part",
+        title: "Two-Part Fitting Thread",
+        singlePost: "Part 1",
+        threadParts: ["Part 1", "Part 2"],
+      },
+    ],
+    timeZone: "America/Los_Angeles",
+    dateKey: "2026-06-15",
+    allowAdditionalDays: false,
+    nowMs: FIXED_NOW_LA_MORNING,
+  });
+
+  assert.equal(fitsRes.scheduledCount, 1);
+});
+
+test("individual single scheduling shares bulk_schedule_guards transaction and rolling 24h multipart ceiling", async () => {
+  const env = createInMemoryFirestore();
+  env.seedProUser("single_rolling_uid");
+  const tenParts = Array.from({ length: 10 }, (_, idx) => `Part ${idx + 1}`);
+  const futureBase = Date.parse("2030-06-15T18:00:00.000Z");
+  // 24 x 10-part + 1 x 8-part = 248 scheduled publish units around futureBase
+  for (let i = 0; i < 24; i++) {
+    const isoTime = new Date(futureBase + (i + 1) * 20 * 60_000).toISOString();
+    env.store.set(`posts/sched_10_${i}`, {
+      userId: "single_rolling_uid",
+      title: `Sched 10 #${i}`,
+      singlePost: tenParts[0],
+      threadParts: tenParts,
+      status: "Scheduled",
+      stage: "Scheduled",
+      scheduledFor: isoTime,
+      updatedAt: isoTime,
+    });
+  }
+  env.store.set("posts/sched_8", {
+    userId: "single_rolling_uid",
+    title: "Sched 8",
+    singlePost: "P1",
+    threadParts: ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"],
+    status: "Scheduled",
+    stage: "Scheduled",
+    scheduledFor: new Date(futureBase + 30 * 20 * 60_000).toISOString(),
+    updatedAt: new Date(futureBase).toISOString(),
+  });
+
+  const fakeAuth = {
+    async verifyIdToken() {
+      return { uid: "single_rolling_uid", email: "pro@example.com", email_verified: true };
+    },
+  } as any;
+
+  const app = express();
+  app.use(express.json());
+  app.use("/api/posts/bulk-schedule", createBulkScheduleRouter(env.db, fakeAuth));
+
+  const server = app.listen(0);
+  try {
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    // 5-part single thread at futureBase would make 253 > 250 -> HTTP 409
+    const resp = await fetch(`http://127.0.0.1:${port}/api/posts/bulk-schedule`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer test-token",
+      },
+      body: JSON.stringify({
+        timeZone: "America/Los_Angeles",
+        single: {
+          title: "Five-part single",
+          threadParts: ["1", "2", "3", "4", "5"],
+          scheduledFor: new Date(futureBase).toISOString(),
+          clientRequestId: "single_rolling_test_1",
+        },
+      }),
+    });
+    assert.equal(resp.status, 409);
+    const json: any = await resp.json();
+    assert.match(json.error, /rolling 24-hour publishing limit/i);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("durable generation finalization checkpoint preserves quotaCommitted and resumes interrupted scheduling cleanly", async () => {
+  const store = new ContentGenerationJobStore();
+  const created = store.createJob({
+    requestId: "req_resume_sched",
+    ownerUserId: "user_resume",
+    category: "trust",
+    requestedCount: 4,
+    stepMode: "durable_chunked",
+    totalChunks: 2,
+    executionState: {
+      stepMode: "durable_chunked",
+      body: { topic: "Durable scheduling resume" },
+      activeUserId: "user_resume",
+      effectiveTabId: null,
+      limitGuardMs: 5,
+      limitHandle: "res_123",
+      postCount: 4,
+      chunkSize: 2,
+      chunkCount: 2,
+      nextOffset: 2,
+      randomSeed: 77,
+      acceptedDrafts: [{ title: "Draft 1" }, { title: "Draft 2" }],
+      failedSlots: [],
+      modelCallCount: 2,
+      repairAttempts: 0,
+      replacementAttempts: 0,
+      completedChunks: 1,
+      leaseOwner: null,
+      leaseExpiresAt: 0,
+      autoSchedule: {
+        enabled: true,
+        timeZone: "America/Los_Angeles",
+        dateKey: "2026-06-15",
+      },
+    },
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+
+  const jobId = created.job.jobId;
+  const lease = await store.acquireAdvanceLease(jobId, "owner_a");
+  assert.equal(lease.acquired, true);
+
+  // Checkpoint after final AI wave + quota commit, simulating transient scheduling interruption
+  const checkpointed = await store.checkpointFinalizationProgress(jobId, "owner_a", {
+    nextOffset: 4,
+    acceptedDrafts: [{ title: "Draft 1" }, { title: "Draft 2" }, { title: "Draft 3" }, { title: "Draft 4" }],
+    completedChunks: 2,
+    stage: "scheduling",
+    quotaCommitted: true,
+    autoScheduleAttempts: 1,
+    releaseLease: true,
+  });
+
+  assert.equal(checkpointed?.status, "running");
+  assert.equal(checkpointed?.progress.stage, "scheduling");
+  assert.equal(checkpointed?.executionState?.nextOffset, 4);
+  assert.equal(checkpointed?.executionState?.quotaCommitted, true);
+  assert.equal(checkpointed?.executionState?.autoScheduleAttempts, 1);
+  assert.equal(checkpointed?.executionState?.leaseOwner, null);
+
+  // Next /advance acquires lease cleanly and sees nextOffset === postCount (0 AI calls) & quotaCommitted === true (0 double-charge)
+  const resumedLease = await store.acquireAdvanceLease(jobId, "owner_b");
+  assert.equal(resumedLease.acquired, true);
+  assert.equal(resumedLease.job?.executionState?.nextOffset, 4);
+  assert.equal(resumedLease.job?.executionState?.quotaCommitted, true);
+});
+
+test("docs/SUCCESS_ROADMAP.md identifies Prompt 15 as First Sale Engine & Success Score", () => {
+  const roadmapPath = path.resolve(process.cwd(), "docs/SUCCESS_ROADMAP.md");
+  const content = fs.readFileSync(roadmapPath, "utf8");
+  assert.match(content, /\|\s*\*\*Prompt 15\*\*\s*\|\s*\*\*First Sale Engine & Success Score\*\*/);
 });

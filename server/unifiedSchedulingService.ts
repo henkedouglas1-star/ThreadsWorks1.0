@@ -21,9 +21,94 @@ export const DEFAULT_GAP_START_HOUR = 6;
 export const DEFAULT_GAP_END_HOUR = 24;
 export const FREE_DAILY_SCHEDULE_LIMIT = 5;
 export const THREADS_DAILY_API_PUBLISH_LIMIT = 250;
+export const ROLLING_PLATFORM_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const ESTIMATED_SECONDS_SAVED_PER_AUTO_POST = 45;
 const MAX_STORED_BATCH_RECEIPTS = 25;
 const IDEMPOTENCY_KEY_PATTERN = /^[a-zA-Z0-9_.:-]{6,128}$/;
+
+export interface PlatformPublishUnitEvent {
+  ms: number;
+  publishUnits: number;
+}
+
+/**
+ * Counts how many Meta Threads API publish units a single post or multipart thread consumes.
+ * Each part of a multipart thread publishes as an individual Threads post container toward
+ * Meta's rolling 24-hour 250-post publishing limit (clamped to 1..15).
+ */
+export function countPublishUnitsForPost(data: Record<string, any> | null | undefined): number {
+  if (!data || typeof data !== "object") return 1;
+  if (Array.isArray(data.threadParts)) {
+    const nonEmpty = data.threadParts.filter(
+      (part: unknown) => typeof part === "string" && part.trim().length > 0
+    ).length;
+    if (nonEmpty > 0) return Math.min(15, nonEmpty);
+  }
+  return 1;
+}
+
+/**
+ * Computes the exact peak sum of publish units in ANY sliding 24-hour window
+ * `[windowStart, windowStart + 24h)` that includes `candidateMs`.
+ */
+export function computePeakRolling24hUnits(
+  events: readonly PlatformPublishUnitEvent[],
+  candidateMs: number,
+  windowMs: number = ROLLING_PLATFORM_WINDOW_MS
+): number {
+  if (!Number.isFinite(candidateMs) || events.length === 0) return 0;
+
+  const relevant = events.filter(
+    (e) =>
+      Number.isFinite(e.ms) &&
+      e.publishUnits > 0 &&
+      e.ms > candidateMs - windowMs &&
+      e.ms < candidateMs + windowMs
+  );
+  if (relevant.length === 0) return 0;
+
+  const windowStarts = new Set<number>([candidateMs - windowMs + 1, candidateMs]);
+  for (const e of relevant) {
+    if (e.ms <= candidateMs) {
+      windowStarts.add(e.ms);
+    }
+    const trailingStart = e.ms - windowMs + 1;
+    if (trailingStart > candidateMs - windowMs && trailingStart <= candidateMs) {
+      windowStarts.add(trailingStart);
+    }
+  }
+
+  let peak = 0;
+  for (const start of windowStarts) {
+    const end = start + windowMs;
+    if (candidateMs < start || candidateMs >= end) continue;
+    let sum = 0;
+    for (const e of relevant) {
+      if (e.ms >= start && e.ms < end) {
+        sum += e.publishUnits;
+      }
+    }
+    if (sum > peak) peak = sum;
+  }
+  return peak;
+}
+
+/**
+ * Returns true iff adding `candidateUnits` at `candidateMs` keeps EVERY sliding 24-hour
+ * platform window at or below `maxUnits` (default: 250 Meta Threads API publishes / rolling 24h).
+ */
+export function canFitRollingPlatformPublishLimit(
+  events: readonly PlatformPublishUnitEvent[],
+  candidateMs: number,
+  candidateUnits: number,
+  maxUnits: number = THREADS_DAILY_API_PUBLISH_LIMIT,
+  windowMs: number = ROLLING_PLATFORM_WINDOW_MS
+): boolean {
+  const units = Math.max(1, Math.floor(candidateUnits));
+  if (units > maxUnits) return false;
+  const peak = computePeakRolling24hUnits(events, candidateMs, windowMs);
+  return peak + units <= maxUnits;
+}
 
 export class UnifiedScheduleError extends Error {
   public readonly statusCode: number;
@@ -437,8 +522,9 @@ export async function resolveSchedulingAllowance(
 export function computeDailySlotGrid(params: {
   dateKey: string;
   timeZone: string;
-  scheduledPosts: Array<{ id: string; title: string; scheduledForMs: number }>;
-  publishedPosts?: Array<{ id: string; title: string; publishedAtMs: number }>;
+  scheduledPosts: Array<{ id: string; title: string; scheduledForMs: number; publishUnits?: number }>;
+  publishedPosts?: Array<{ id: string; title: string; publishedAtMs: number; publishUnits?: number }>;
+  rollingPlatformEvents?: readonly PlatformPublishUnitEvent[];
   dailyLimit: number;
   intervalMinutes?: number;
   startHour?: number;
@@ -450,6 +536,11 @@ export function computeDailySlotGrid(params: {
   const endHour = Math.max(startHour + 1, Math.min(24, Math.floor(params.endHour ?? DEFAULT_GAP_END_HOUR)));
   const nowMs = params.nowMs ?? Date.now();
   const publishedPosts = params.publishedPosts ?? [];
+  const rollingEvents: readonly PlatformPublishUnitEvent[] =
+    params.rollingPlatformEvents ?? [
+      ...params.scheduledPosts.map((p) => ({ ms: p.scheduledForMs, publishUnits: p.publishUnits ?? 1 })),
+      ...publishedPosts.map((p) => ({ ms: p.publishedAtMs, publishUnits: p.publishUnits ?? 1 })),
+    ];
 
   // Count scheduled posts already placed on this local calendar date (even outside 06:00-24:00)
   const scheduledOnDay = params.scheduledPosts.filter(
@@ -506,7 +597,8 @@ export function computeDailySlotGrid(params: {
       occupied = false;
     } else {
       totalFutureSlots++;
-      if (remainingAllowance <= 0) {
+      const fitsRolling24h = canFitRollingPlatformPublishLimit(rollingEvents, slotMs, 1, THREADS_DAILY_API_PUBLISH_LIMIT);
+      if (remainingAllowance <= 0 || !fitsRolling24h) {
         status = "unavailable_limit";
         occupied = false;
       } else {
@@ -573,8 +665,8 @@ export async function getCalendarAvailability(params: {
     params.db.collection("posts").where("userId", "==", params.uid).get(),
   ]);
 
-  const scheduledPosts: Array<{ id: string; title: string; scheduledForMs: number }> = [];
-  const publishedPosts: Array<{ id: string; title: string; publishedAtMs: number }> = [];
+  const scheduledPosts: Array<{ id: string; title: string; scheduledForMs: number; publishUnits: number }> = [];
+  const publishedPosts: Array<{ id: string; title: string; publishedAtMs: number; publishUnits: number }> = [];
   const eligibleDrafts: EligibleDraftSummary[] = [];
 
   for (const docSnap of userPostsSnap.docs) {
@@ -582,6 +674,7 @@ export async function getCalendarAvailability(params: {
     const rawStatus = String(data?.status || "").trim().toLowerCase();
     const rawStage = String(data?.stage || "").trim().toLowerCase();
     const title = String(data?.title || data?.hook || "Untitled Post").slice(0, 120);
+    const publishUnits = countPublishUnitsForPost(data);
 
     if (
       (rawStatus === "scheduled" || rawStatus === "publishing") &&
@@ -592,7 +685,7 @@ export async function getCalendarAvailability(params: {
     ) {
       const isoStr = toIsoSafe(data?.scheduledFor);
       if (isoStr) {
-        scheduledPosts.push({ id: docSnap.id, title, scheduledForMs: Date.parse(isoStr) });
+        scheduledPosts.push({ id: docSnap.id, title, scheduledForMs: Date.parse(isoStr), publishUnits });
       }
       continue;
     }
@@ -600,7 +693,7 @@ export async function getCalendarAvailability(params: {
     if (data?.isPublished || rawStatus === "published" || rawStage === "published") {
       const pubIso = toIsoSafe(data?.publishedAt || data?.scheduledFor || data?.updatedAt);
       if (pubIso) {
-        publishedPosts.push({ id: docSnap.id, title, publishedAtMs: Date.parse(pubIso) });
+        publishedPosts.push({ id: docSnap.id, title, publishedAtMs: Date.parse(pubIso), publishUnits });
       }
       continue;
     }
@@ -624,6 +717,11 @@ export async function getCalendarAvailability(params: {
 
   eligibleDrafts.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 
+  const rollingPlatformEvents: PlatformPublishUnitEvent[] = [
+    ...scheduledPosts.map((p) => ({ ms: p.scheduledForMs, publishUnits: p.publishUnits })),
+    ...publishedPosts.map((p) => ({ ms: p.publishedAtMs, publishUnits: p.publishUnits })),
+  ];
+
   const days: DayAvailabilitySummary[] = [];
   for (let d = 0; d < dayCount; d++) {
     const dateKey = addDaysToDateKey(startDateKey, d);
@@ -633,6 +731,7 @@ export async function getCalendarAvailability(params: {
         timeZone,
         scheduledPosts,
         publishedPosts,
+        rollingPlatformEvents,
         dailyLimit: allowance.dailyLimit,
         intervalMinutes,
         startHour,
@@ -698,8 +797,10 @@ export function formatSchedulingSummaryText(params: {
 
 /**
  * Records privacy-safe, real-outcome scheduling telemetry to structured logs and
- * aggregate user counters (reusable by First Sale Engine & Creator Success Score).
- * Never blocks or fails a scheduling transaction and never invents success metrics.
+ * aggregate user counters (reusable by Prompt 15: First Sale Engine & Creator Success Score).
+ * Explicitly separates measured execution metrics (`measuredSchedulingDurationMs`) from
+ * heuristic time-savings estimates (`estimatedWorkflowSecondsSaved`, `timeSavingsBasis: "estimate"`).
+ * Never blocks or fails a scheduling transaction and never presents estimates as measured savings.
  */
 export async function recordSchedulingTelemetryEvent(
   db: Firestore | null,
@@ -708,6 +809,10 @@ export async function recordSchedulingTelemetryEvent(
   const scheduledCount = Math.max(0, Math.floor(payload.scheduledCount ?? 0));
   const overflowDraftCount = Math.max(0, Math.floor(payload.overflowDraftCount ?? 0));
   const estimatedSecondsSaved = scheduledCount * ESTIMATED_SECONDS_SAVED_PER_AUTO_POST;
+  const measuredSchedulingDurationMs =
+    typeof payload.durationMs === "number" && Number.isFinite(payload.durationMs)
+      ? Math.max(0, Math.round(payload.durationMs))
+      : null;
 
   logStructuredEvent({
     severity: payload.event === "scheduling_failed" ? "WARNING" : "INFO",
@@ -722,7 +827,12 @@ export async function recordSchedulingTelemetryEvent(
       scheduledCount,
       overflowDraftCount,
       skippedCount: payload.skippedCount ?? 0,
-      workflowSecondsSaved: estimatedSecondsSaved,
+      measuredSchedulingDurationMs,
+      measuredWorkflowSecondsSaved: null,
+      estimatedWorkflowSecondsSaved: estimatedSecondsSaved,
+      estimatedSecondsSavedPerPost: ESTIMATED_SECONDS_SAVED_PER_AUTO_POST,
+      timeSavingsBasis: "estimate",
+      workflowTimeSavingsIsEstimate: true,
       ...(payload.failureCode ? { failureCode: payload.failureCode } : {}),
     },
   });
@@ -733,14 +843,20 @@ export async function recordSchedulingTelemetryEvent(
     const metricsRef = db.collection("users").doc(payload.userId).collection("telemetry").doc("scheduling_metrics");
     const patch: Record<string, unknown> = {
       updatedAt: new Date().toISOString(),
+      timeSavingsBasis: "estimate",
+      workflowTimeSavingsIsEstimate: true,
+      estimatedSecondsSavedPerPost: ESTIMATED_SECONDS_SAVED_PER_AUTO_POST,
     };
+    if (measuredSchedulingDurationMs !== null) {
+      patch.measuredSchedulingDurationMsTotal = FieldValue.increment(measuredSchedulingDurationMs);
+    }
     if (payload.event === "auto_schedule_requested") {
       patch.autoScheduleRequestedCount = FieldValue.increment(1);
     } else if (payload.event === "auto_schedule_completed") {
       patch.autoScheduleCompletedCount = FieldValue.increment(1);
       if (scheduledCount > 0) {
         patch.postsAutoScheduledTotal = FieldValue.increment(scheduledCount);
-        patch.workflowSecondsSavedTotal = FieldValue.increment(estimatedSecondsSaved);
+        patch.estimatedWorkflowSecondsSavedTotal = FieldValue.increment(estimatedSecondsSaved);
       }
       if (overflowDraftCount > 0) {
         patch.overflowDraftsCreatedTotal = FieldValue.increment(overflowDraftCount);
@@ -749,7 +865,7 @@ export async function recordSchedulingTelemetryEvent(
       patch.bulkScheduleCompletedCount = FieldValue.increment(1);
       if (scheduledCount > 0) {
         patch.postsBulkScheduledTotal = FieldValue.increment(scheduledCount);
-        patch.workflowSecondsSavedTotal = FieldValue.increment(estimatedSecondsSaved);
+        patch.estimatedWorkflowSecondsSavedTotal = FieldValue.increment(estimatedSecondsSaved);
       }
       if (overflowDraftCount > 0) {
         patch.overflowDraftsCreatedTotal = FieldValue.increment(overflowDraftCount);
@@ -859,15 +975,17 @@ export async function executeUnifiedSchedule(params: {
         };
       }
 
-      // 2. Server-authoritative membership allowance & existing active reservations
+      // 2. Server-authoritative membership allowance & existing active reservations + recent published posts
       const allowance = await resolveSchedulingAllowance(params.db, params.uid, params.caller ?? null, tx);
-      const currentScheduledSnap = await tx.get(
-        params.db.collection("posts").where("userId", "==", params.uid).where("status", "==", "Scheduled")
-      );
+      const [currentScheduledSnap, currentPublishedSnap] = await Promise.all([
+        tx.get(params.db.collection("posts").where("userId", "==", params.uid).where("status", "==", "Scheduled")),
+        tx.get(params.db.collection("posts").where("userId", "==", params.uid).where("status", "==", "Published")),
+      ]);
 
       const occupiedMinutes = new Set<number>();
       const occupiedGapIntervals = new Set<string>();
       const countsByDay = new Map<string, number>();
+      const rollingPlatformEvents: PlatformPublishUnitEvent[] = [];
 
       const makeGapKey = (date: Date) => {
         const z = getZonedWallClockParts(date, timeZone);
@@ -884,6 +1002,19 @@ export async function executeUnifiedSchedule(params: {
         occupiedGapIntervals.add(makeGapKey(d));
         const dKey = formatDateKeyInTimeZone(d, timeZone);
         countsByDay.set(dKey, (countsByDay.get(dKey) || 0) + 1);
+        rollingPlatformEvents.push({ ms: d.getTime(), publishUnits: countPublishUnitsForPost(data) });
+      }
+
+      for (const docSnap of currentPublishedSnap.docs) {
+        const data = docSnap.data();
+        const pubIso = toIsoSafe(data?.publishedAt || data?.scheduledFor || data?.updatedAt);
+        if (!pubIso) continue;
+        const pubMs = Date.parse(pubIso);
+        if (!Number.isFinite(pubMs)) continue;
+        // Include published posts from the last 24h (or future edge) toward Meta's rolling 24h ceiling
+        if (pubMs >= nowMs - ROLLING_PLATFORM_WINDOW_MS) {
+          rollingPlatformEvents.push({ ms: pubMs, publishUnits: countPublishUnitsForPost(data) });
+        }
       }
 
       // 3. Resolve existing cloud documents cleanly before writing (all reads before writes!)
@@ -905,15 +1036,19 @@ export async function executeUnifiedSchedule(params: {
       let skippedCount = 0;
 
       // Helper to find the next available gap slot on a day (or across up to 14 days if allowAdditionalDays)
-      const allocateGapSlot = (startDayKey: string): { date: Date; dateKey: string } | { reason: string; reasonCode: string } => {
+      const allocateGapSlot = (
+        startDayKey: string,
+        candidateUnits: number
+      ): { date: Date; dateKey: string } | { reason: string; reasonCode: string } => {
         const maxDays = allowAdditionalDays ? 14 : 1;
-        let sawLimitBlock = false;
+        let sawFreeLimitBlock = false;
+        let sawRollingPlatformBlock = false;
 
         for (let dayOffset = 0; dayOffset < maxDays; dayOffset++) {
           const dKey = addDaysToDateKey(startDayKey, dayOffset);
           const dayCount = countsByDay.get(dKey) || 0;
-          if (dayCount >= allowance.dailyLimit) {
-            sawLimitBlock = true;
+          if (!allowance.isPro && dayCount >= allowance.dailyLimit) {
+            sawFreeLimitBlock = true;
             continue;
           }
 
@@ -922,28 +1057,36 @@ export async function executeUnifiedSchedule(params: {
             const m = mins % 60;
             const candidate = zonedWallClockToUtcDate(dKey, h, m, timeZone);
             if (!candidate) continue;
-            if (candidate.getTime() <= nowMs) continue;
-            const minuteKey = Math.floor(candidate.getTime() / 60_000);
+            const candidateMs = candidate.getTime();
+            if (candidateMs <= nowMs) continue;
+            const minuteKey = Math.floor(candidateMs / 60_000);
             const gapKey = `${dKey}:${h}:${Math.floor(m / gapIntervalMinutes)}`;
             if (occupiedMinutes.has(minuteKey) || occupiedGapIntervals.has(gapKey)) continue;
+
+            if (!canFitRollingPlatformPublishLimit(rollingPlatformEvents, candidateMs, candidateUnits, THREADS_DAILY_API_PUBLISH_LIMIT)) {
+              sawRollingPlatformBlock = true;
+              continue;
+            }
 
             occupiedMinutes.add(minuteKey);
             occupiedGapIntervals.add(gapKey);
             countsByDay.set(dKey, dayCount + 1);
+            rollingPlatformEvents.push({ ms: candidateMs, publishUnits: candidateUnits });
             return { date: candidate, dateKey: dKey };
           }
         }
 
-        if (sawLimitBlock) {
-          return allowance.isPro
-            ? {
-                reason: `Platform 24-hour publishing safety ceiling (${THREADS_DAILY_API_PUBLISH_LIMIT}/day) reached for ${startDayKey}.`,
-                reasonCode: "PLATFORM_DAILY_LIMIT_REACHED",
-              }
-            : {
-                reason: `Free plan daily scheduling limit (${FREE_DAILY_SCHEDULE_LIMIT}/day) reached for ${startDayKey}. Upgrade to Pro for unlimited daily scheduling.`,
-                reasonCode: "FREE_DAILY_LIMIT_REACHED",
-              };
+        if (sawRollingPlatformBlock) {
+          return {
+            reason: `Meta Threads rolling 24-hour publishing limit (${THREADS_DAILY_API_PUBLISH_LIMIT} posts/parts per 24h) would be exceeded by this ${candidateUnits}-part post on ${startDayKey}.`,
+            reasonCode: "PLATFORM_ROLLING_24H_LIMIT_REACHED",
+          };
+        }
+        if (sawFreeLimitBlock) {
+          return {
+            reason: `Free plan daily scheduling limit (${FREE_DAILY_SCHEDULE_LIMIT}/day) reached for ${startDayKey}. Upgrade to Pro for unlimited daily scheduling.`,
+            reasonCode: "FREE_DAILY_LIMIT_REACHED",
+          };
         }
         return {
           reason: `No remaining future ${gapIntervalMinutes}-minute calendar gaps available on ${startDayKey}.`,
@@ -960,46 +1103,66 @@ export async function executeUnifiedSchedule(params: {
         return Math.ceil((nowMs + 5 * 60_000) / 60_000) * 60_000;
       })();
 
-      const allocateBulkSlot = (): { date: Date; dateKey: string } | { reason: string; reasonCode: string } => {
+      const allocateBulkSlot = (
+        candidateUnits: number
+      ): { date: Date; dateKey: string } | { reason: string; reasonCode: string } => {
+        let sawRollingPlatformBlock = false;
         for (let attempts = 0; attempts < 5000; attempts++) {
           const candidate = new Date(bulkCursorMs);
-          if (candidate.getTime() <= nowMs) {
+          const candidateMs = candidate.getTime();
+          if (candidateMs <= nowMs) {
             bulkCursorMs = Math.ceil((nowMs + 60_000) / 60_000) * 60_000;
             continue;
           }
           const dKey = formatDateKeyInTimeZone(candidate, timeZone);
           const dayCount = countsByDay.get(dKey) || 0;
-          if (dayCount >= allowance.dailyLimit) {
+          if (!allowance.isPro && dayCount >= allowance.dailyLimit) {
             if (!allowAdditionalDays && params.dateKey && dKey === params.dateKey) {
-              return allowance.isPro
-                ? {
-                    reason: `Platform daily limit (${THREADS_DAILY_API_PUBLISH_LIMIT}/day) reached for ${dKey}.`,
-                    reasonCode: "PLATFORM_DAILY_LIMIT_REACHED",
-                  }
-                : {
-                    reason: `Free plan daily scheduling limit (${FREE_DAILY_SCHEDULE_LIMIT}/day) reached for ${dKey}.`,
-                    reasonCode: "FREE_DAILY_LIMIT_REACHED",
-                  };
+              return {
+                reason: `Free plan daily scheduling limit (${FREE_DAILY_SCHEDULE_LIMIT}/day) reached for ${dKey}.`,
+                reasonCode: "FREE_DAILY_LIMIT_REACHED",
+              };
             }
             const nextDay = addDaysToDateKey(dKey, 1);
             const nextStart = zonedWallClockToUtcDate(nextDay, startHour, 0, timeZone) || new Date(bulkCursorMs + 60 * 60_000);
             bulkCursorMs = nextStart.getTime();
             continue;
           }
-          const minuteKey = Math.floor(candidate.getTime() / 60_000);
+          const minuteKey = Math.floor(candidateMs / 60_000);
           if (occupiedMinutes.has(minuteKey)) {
             bulkCursorMs += intervalMinutes * 60_000;
             continue;
           }
+          if (!canFitRollingPlatformPublishLimit(rollingPlatformEvents, candidateMs, candidateUnits, THREADS_DAILY_API_PUBLISH_LIMIT)) {
+            sawRollingPlatformBlock = true;
+            if (!allowAdditionalDays && params.dateKey && dKey === params.dateKey) {
+              return {
+                reason: `Meta Threads rolling 24-hour publishing limit (${THREADS_DAILY_API_PUBLISH_LIMIT} posts/parts per 24h) would be exceeded by this ${candidateUnits}-part post on ${dKey}.`,
+                reasonCode: "PLATFORM_ROLLING_24H_LIMIT_REACHED",
+              };
+            }
+            bulkCursorMs += Math.max(intervalMinutes, 20) * 60_000;
+            continue;
+          }
           occupiedMinutes.add(minuteKey);
           countsByDay.set(dKey, dayCount + 1);
+          rollingPlatformEvents.push({ ms: candidateMs, publishUnits: candidateUnits });
           bulkCursorMs += intervalMinutes * 60_000;
           return { date: candidate, dateKey: dKey };
+        }
+        if (sawRollingPlatformBlock) {
+          return {
+            reason: `Meta Threads rolling 24-hour publishing limit (${THREADS_DAILY_API_PUBLISH_LIMIT} posts/parts per 24h) reached.`,
+            reasonCode: "PLATFORM_ROLLING_24H_LIMIT_REACHED",
+          };
         }
         return { reason: "No available future calendar slot could be found.", reasonCode: "NO_AVAILABLE_SLOT" };
       };
 
-      const allocateWeeklySlot = (plannedDateKey: string): { date: Date; dateKey: string } | { reason: string; reasonCode: string } => {
+      const allocateWeeklySlot = (
+        plannedDateKey: string,
+        candidateUnits: number
+      ): { date: Date; dateKey: string } | { reason: string; reasonCode: string } => {
         const todayKey = formatDateKeyInTimeZone(now, timeZone);
         if (plannedDateKey < todayKey) {
           return {
@@ -1008,28 +1171,36 @@ export async function executeUnifiedSchedule(params: {
           };
         }
         const dayCount = countsByDay.get(plannedDateKey) || 0;
-        if (dayCount >= allowance.dailyLimit) {
-          return allowance.isPro
-            ? {
-                reason: `Platform daily limit (${THREADS_DAILY_API_PUBLISH_LIMIT}/day) reached for ${plannedDateKey}.`,
-                reasonCode: "PLATFORM_DAILY_LIMIT_REACHED",
-              }
-            : {
-                reason: `Free plan daily scheduling limit (${FREE_DAILY_SCHEDULE_LIMIT}/day) reached for ${plannedDateKey}.`,
-                reasonCode: "FREE_DAILY_LIMIT_REACHED",
-              };
+        if (!allowance.isPro && dayCount >= allowance.dailyLimit) {
+          return {
+            reason: `Free plan daily scheduling limit (${FREE_DAILY_SCHEDULE_LIMIT}/day) reached for ${plannedDateKey}.`,
+            reasonCode: "FREE_DAILY_LIMIT_REACHED",
+          };
         }
+        let sawRollingPlatformBlock = false;
         const [startH, startM] = dailyStartTime.split(":").map(Number);
         for (let mins = startH * 60 + startM; mins < 24 * 60; mins += intervalMinutes) {
           const h = Math.floor(mins / 60);
           const m = mins % 60;
           const candidate = zonedWallClockToUtcDate(plannedDateKey, h, m, timeZone);
           if (!candidate || candidate.getTime() <= nowMs) continue;
-          const minuteKey = Math.floor(candidate.getTime() / 60_000);
+          const candidateMs = candidate.getTime();
+          const minuteKey = Math.floor(candidateMs / 60_000);
           if (occupiedMinutes.has(minuteKey)) continue;
+          if (!canFitRollingPlatformPublishLimit(rollingPlatformEvents, candidateMs, candidateUnits, THREADS_DAILY_API_PUBLISH_LIMIT)) {
+            sawRollingPlatformBlock = true;
+            continue;
+          }
           occupiedMinutes.add(minuteKey);
           countsByDay.set(plannedDateKey, dayCount + 1);
+          rollingPlatformEvents.push({ ms: candidateMs, publishUnits: candidateUnits });
           return { date: candidate, dateKey: plannedDateKey };
+        }
+        if (sawRollingPlatformBlock) {
+          return {
+            reason: `Meta Threads rolling 24-hour publishing limit (${THREADS_DAILY_API_PUBLISH_LIMIT} posts/parts per 24h) would be exceeded by this ${candidateUnits}-part post on ${plannedDateKey}.`,
+            reasonCode: "PLATFORM_ROLLING_24H_LIMIT_REACHED",
+          };
         }
         return {
           reason: `No remaining future slots on ${plannedDateKey}. Move this post to another day or reduce the interval.`,
@@ -1165,19 +1336,20 @@ export async function executeUnifiedSchedule(params: {
           continue;
         }
 
-        // Allocate the next valid future slot according to mode
+        // Allocate the next valid future slot according to mode, accounting for multipart thread publish units
+        const candidatePublishUnits = Math.max(1, contentCheck.parts.length);
         let allocation: { date: Date; dateKey: string } | { reason: string; reasonCode: string };
         if (params.mode === "auto_fill") {
-          allocation = allocateGapSlot(targetDateKey);
+          allocation = allocateGapSlot(targetDateKey, candidatePublishUnits);
         } else if (params.mode === "weekly") {
           const itemDay =
             (item.plannedDate && /^\d{4}-\d{2}-\d{2}$/.test(item.plannedDate) && item.plannedDate) ||
             (typeof existingData?.plannedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(existingData.plannedDate)
               ? existingData.plannedDate
               : targetDateKey);
-          allocation = allocateWeeklySlot(itemDay);
+          allocation = allocateWeeklySlot(itemDay, candidatePublishUnits);
         } else {
-          allocation = allocateBulkSlot();
+          allocation = allocateBulkSlot(candidatePublishUnits);
         }
 
         if ("reason" in allocation) {
