@@ -95,7 +95,7 @@ export function MarketplaceShell({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 transition"
                 >
                   <LayoutGrid className="h-3.5 w-3.5 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
-                  <span>Workspace</span>
+                  <span>App Hub</span>
                 </a>
                 <a
                   href="/workspace?app=productworks"
@@ -246,7 +246,7 @@ export function MarketplaceShell({
             className="flex flex-col items-center gap-1 py-1 rounded-lg text-[10px] font-semibold text-slate-600 dark:text-zinc-400"
           >
             <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-            <span>Workspace</span>
+            <span>App Hub</span>
           </a>
         </div>
       </nav>

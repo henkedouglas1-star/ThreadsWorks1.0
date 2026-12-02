@@ -159,3 +159,16 @@ export const useThreadsConnection = () => {
   }
   return context;
 };
+
+export const useOptionalThreadsConnection = (): ThreadsConnectionState => {
+  const context = useContext(ThreadsConnectionContext);
+  if (context) return context;
+  return {
+    loading: false,
+    connected: false,
+    connectionDetails: null,
+    connectThreads: async () => ({ success: false }),
+    disconnectThreads: async () => {},
+    refreshConnection: async () => null
+  };
+};
