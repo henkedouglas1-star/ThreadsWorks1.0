@@ -2,6 +2,13 @@ import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore }
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
 import { createBulkScheduleRouter } from "./server/bulkScheduleRouter";
+import {
+  executeUnifiedSchedule,
+  canonicalizeTimeZone,
+  formatDateKeyInTimeZone,
+  recordSchedulingTelemetryEvent,
+  type UnifiedScheduleResult
+} from "./server/unifiedSchedulingService";
 import { createPostArtRouter } from "./server/postArtRouter";
 import { MAX_CONTENT_BATCH_SIZE, DEFAULT_CONTENT_BATCH_SIZE, CONTENT_BATCH_TARGET_MS } from "./contentBatchConfig";
 import { computeAdaptiveChunkSize, computeBatchExecutionProfile, planDurableWaveChunks, PreparedJobContextCache, buildCompactReviewAssignment, createUniversalGenerationContract, validateUniversalBatch, buildGenerationBatchDiagnostics, logGenerationBatchDiagnostics, resolveBatchRequest, normalizeBatchPosts, writeValidatedChunk, executeChunkWithSplitRecovery, validateSingleDraft, checkUnsupportedClaims, executeValidatedSingleWrite, sendPipelineErrorResponse, GenerationPipelineError, classifyProviderOrNetworkError, FailedDraftInfo, GenerationFailureDiagnostics } from "./server/contentBatchContract";
@@ -7575,6 +7582,85 @@ Return ONLY a single JSON draft object matching the schema.`;
       commitMs = Date.now() - tCommit;
     }
 
+    let autoScheduleResult: UnifiedScheduleResult | null = null;
+    let autoScheduleError: { message: string; code: string; retryable: boolean } | null = null;
+    let autoScheduleMs = 0;
+    let hydratedPosts: Array<Record<string, any>> = finalPosts;
+
+    if (state.autoSchedule?.enabled && serverDb && activeUserId && activeUserId !== "anonymous") {
+      const tAutoSched = Date.now();
+      const safeJobSlug = jobId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-40) || "job";
+      const scheduleItems = finalPosts.map((post: any, idx: number) => ({
+        deterministicDocId: `genpost_${safeJobSlug}_${idx}`,
+        title: String(post.title || post.hook || (Array.isArray(post.threadParts) ? post.threadParts[0] : post.singlePost) || "Generated Post").slice(0, 120),
+        hook: typeof post.hook === "string" ? post.hook : undefined,
+        singlePost: typeof post.singlePost === "string" ? post.singlePost : undefined,
+        threadParts: Array.isArray(post.threadParts) ? post.threadParts : undefined,
+        category: typeof post.category === "string" ? post.category : category !== "auto" ? category : "trust",
+        cta: typeof post.cta === "string" ? post.cta : undefined,
+        postMode: Array.isArray(post.threadParts) && post.threadParts.length > 1 ? "thread" : "single",
+        platform: "threads",
+        ...(effectiveTabId ? { brandId: effectiveTabId } : {})
+      }));
+
+      try {
+        autoScheduleResult = await executeUnifiedSchedule({
+          db: serverDb,
+          uid: activeUserId,
+          caller: null,
+          mode: "auto_fill",
+          items: scheduleItems,
+          timeZone: state.autoSchedule.timeZone,
+          dateKey: state.autoSchedule.dateKey,
+          intervalMinutes: state.autoSchedule.intervalMinutes,
+          startHour: state.autoSchedule.startHour,
+          endHour: state.autoSchedule.endHour,
+          allowAdditionalDays: state.autoSchedule.allowAdditionalDays === true,
+          allowPartial: true,
+          idempotencyKey: `autosched_${safeJobSlug}`,
+          requestId,
+          jobId,
+          isGenerationAutoSchedule: true
+        });
+
+        const scheduledByDocId = new Map(autoScheduleResult.scheduled.map((entry) => [entry.id, entry]));
+        const overflowByDocId = new Map(autoScheduleResult.overflowDrafts.map((entry) => [entry.id, entry]));
+
+        hydratedPosts = finalPosts.map((post: any, idx: number) => {
+          const docId = scheduleItems[idx].deterministicDocId;
+          const sched = scheduledByDocId.get(docId);
+          if (sched) {
+            return {
+              ...post,
+              savedRecordId: sched.id,
+              stage: "Scheduled",
+              scheduledFor: sched.scheduledFor,
+              localTimeLabel: sched.localTimeLabel,
+              localDateKey: sched.localDateKey
+            };
+          }
+          const draft = overflowByDocId.get(docId);
+          if (draft) {
+            return {
+              ...post,
+              savedRecordId: draft.id,
+              stage: "Draft",
+              autoScheduleOverflowReason: draft.reason
+            };
+          }
+          return post;
+        });
+      } catch (schedErr: any) {
+        console.warn(`[Generator V3 Durable] Auto-schedule failed non-fatally for job ${jobId}:`, schedErr?.message || schedErr);
+        autoScheduleError = {
+          message: schedErr?.message || "Generated posts were created, but automatic calendar scheduling did not complete. Retry scheduling from the summary panel.",
+          code: schedErr?.code || "AUTO_SCHEDULE_ERROR",
+          retryable: true
+        };
+      }
+      autoScheduleMs = Date.now() - tAutoSched;
+    }
+
     const totalDurationMs = Date.now() - job.createdAt;
     logGenerationBatchDiagnostics(
       buildGenerationBatchDiagnostics({
@@ -7597,8 +7683,8 @@ Return ONLY a single JSON draft object matching the schema.`;
     );
 
     const finalPayload: Record<string, unknown> = {
-      posts: finalPosts,
-      count: finalPosts.length,
+      posts: hydratedPosts,
+      count: hydratedPosts.length,
       requestedCount: postCount,
       partial: isPartial,
       ...(isPartial
@@ -7615,6 +7701,8 @@ Return ONLY a single JSON draft object matching the schema.`;
       generationContract,
       snapshotVersion: snapshot.schemaVersion || 1,
       linkReports,
+      ...(autoScheduleResult ? { autoScheduleResult } : {}),
+      ...(autoScheduleError ? { autoScheduleError } : {}),
       timings: {
         limitGuardMs: state.limitGuardMs,
         resolveContextMs: stageTimings.resolveContextMs,
@@ -7623,6 +7711,7 @@ Return ONLY a single JSON draft object matching the schema.`;
         repairMs: stageTimings.repairMs,
         checkpointMs: stageTimings.checkpointMs,
         commitMs,
+        autoScheduleMs,
         stepDurationMs: Date.now() - stepStartTime,
         totalMs: totalDurationMs,
         waveCount: stageTimings.waveCount,
@@ -7822,6 +7911,30 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
       ? body.randomSeed
       : Math.floor(Math.random() * 1_000_000_000);
   const effectiveTabId = body.selectedSavedTabId || body.savedTabId || body.savedTab?.id || null;
+  const rawAutoSchedule = body.autoSchedule && typeof body.autoSchedule === "object" ? body.autoSchedule : null;
+  const autoScheduleTimeZone = rawAutoSchedule?.enabled
+    ? canonicalizeTimeZone(rawAutoSchedule.timeZone)
+    : undefined;
+  const autoSchedulePref = rawAutoSchedule?.enabled && autoScheduleTimeZone
+    ? {
+        enabled: true,
+        timeZone: autoScheduleTimeZone,
+        dateKey:
+          typeof rawAutoSchedule.dateKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawAutoSchedule.dateKey)
+            ? rawAutoSchedule.dateKey
+            : formatDateKeyInTimeZone(new Date(), autoScheduleTimeZone),
+        ...(typeof rawAutoSchedule.intervalMinutes === "number" && Number.isFinite(rawAutoSchedule.intervalMinutes)
+          ? { intervalMinutes: Math.max(5, Math.min(60, Math.floor(rawAutoSchedule.intervalMinutes))) }
+          : {}),
+        ...(typeof rawAutoSchedule.startHour === "number" && Number.isFinite(rawAutoSchedule.startHour)
+          ? { startHour: Math.max(0, Math.min(23, Math.floor(rawAutoSchedule.startHour))) }
+          : {}),
+        ...(typeof rawAutoSchedule.endHour === "number" && Number.isFinite(rawAutoSchedule.endHour)
+          ? { endHour: Math.max(1, Math.min(24, Math.floor(rawAutoSchedule.endHour))) }
+          : {}),
+        allowAdditionalDays: rawAutoSchedule.allowAdditionalDays === true
+      }
+    : undefined;
 
   const executionState: ContentGenerationExecutionState = {
     stepMode: "durable_chunked",
@@ -7842,7 +7955,8 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
     replacementAttempts: 0,
     completedChunks: 0,
     leaseOwner: null,
-    leaseExpiresAt: 0
+    leaseExpiresAt: 0,
+    ...(autoSchedulePref ? { autoSchedule: autoSchedulePref } : {})
   };
 
   const created = contentGenerationJobStore.createJob({
@@ -7890,6 +8004,17 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
       ...(job.status === "completed" && job.result ? { result: job.result } : {}),
       pollIntervalMs: 1000,
       deduplicated: true
+    });
+  }
+
+  if (autoSchedulePref && serverDb && limitGuard.activeUserId && limitGuard.activeUserId !== "anonymous") {
+    void recordSchedulingTelemetryEvent(serverDb, {
+      event: "auto_schedule_requested",
+      userId: limitGuard.activeUserId,
+      requestId,
+      jobId: job.jobId,
+      mode: "auto_fill",
+      requestedCount
     });
   }
 

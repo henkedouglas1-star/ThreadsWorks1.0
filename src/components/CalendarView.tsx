@@ -1438,7 +1438,15 @@ export default function CalendarView({
       {/* 1.5 SUB-VIEW: 7-DAY WEEKLY CONTENT PLANNER */}
       {/* ----------------------------------------------------------------- */}
       {subView === "daily" && (
-        <DailyPlannerWorkspace scheduledTimes={canonicalRecords.filter(rec => rec.stage === "Scheduled").map(rec => parseScheduledDate(rec.scheduledFor)?.toISOString()).filter((value): value is string => Boolean(value))} />
+        <DailyPlannerWorkspace
+          userId={activeUserId}
+          records={canonicalRecords}
+          scheduledTimes={canonicalRecords
+            .filter((rec) => rec.stage === "Scheduled")
+            .map((rec) => parseScheduledDate(rec.scheduledFor)?.toISOString())
+            .filter((value): value is string => Boolean(value))}
+          onNavigateToView={(view) => setSubView(view)}
+        />
       )}
       {subView === "monthly" && <MonthlyPlannerWorkspace scheduledTimes={canonicalRecords.filter(rec=>rec.stage==="Scheduled" || rec.stage==="Published").map(rec=>parseScheduledDate(rec.stage==="Published"?rec.publishedAt:rec.scheduledFor)?.toISOString()).filter((value):value is string=>Boolean(value))} onCreateForDay={dateKey=>handleCreateForDay({dateKey,summary:`Create a Threads post for the monthly plan on ${dateKey}.`})}/>}
       {subView === "weekly" && (

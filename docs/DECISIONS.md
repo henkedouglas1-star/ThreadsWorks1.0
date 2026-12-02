@@ -71,3 +71,20 @@ Every significant technical decision is recorded here so future AI agents and en
 - **Problem:** Production errors required manually downloading unstructured Cloud Run logs and lacked request correlation or guaranteed secret/PII stripping.
 - **Selected Approach:** Global `X-Request-Id` middleware, structured JSON logs (`severity`, `event`, `requestId`, `app`, `route`, `statusCode`, `jobId`, `failureReason`) compatible with Cloud Logging severity filters, automatic deep redaction of secrets/tokens/emails, and safe `/api/health` revision identity.
 - **Tradeoffs:** Minimal per-request overhead; logs are emitted on 5xx responses, worker auth rejections, and handled API errors without flooding normal 200 traffic.
+
+---
+
+## ADR-008: Unified Server-Authoritative Scheduling Engine & 20-Minute Cadence Reconciliation
+- **Status:** Accepted (Active — Prompt 12)
+- **Problem:** Three production defects stemmed from fragmented, client-driven scheduling logic:
+  1. Auto-scheduling after generation required an extra client preview click, ran solely in the browser after generation finished, and aborted the entire batch whenever a 20-minute boundary ticked during a 30–100s generation run — saving posts only as drafts.
+  2. `Schedule All to Calendar` across Content Engine, Content Library, and Weekly Plan used divergent loops, stale local selection state, and local-ID hard rejections.
+  3. The Daily Content Plan rendered a static local grid disconnected from Firestore reservations, membership limits, and scheduling actions.
+  4. Legacy docs (`docs/ARCHITECTURE.md`) referenced a `"1-post-per-hour"` cadence, whereas Meta Threads Publishing API allows **250 posts per 24 hours**, the background dispatcher polls every **60 seconds**, and `calendarGapPlanner.ts` / `bulkScheduleRouter.ts` / `DailyPlannerWorkspace.tsx` all used **20-minute gap slots (06:00–23:40 local time, 54 gap slots/day)** with Free = 5/day.
+- **Options:** (1) Patch each UI independently on the client, (2) Enforce a strict 1-post-per-hour ceiling across all schedulers, (3) Consolidate all scheduling into one transactional server-authoritative engine (`server/unifiedSchedulingService.ts`) using 20-minute gap slots (06:00–23:40), Free = 5/day, and Pro/Bundle/Founder = unlimited up to the Meta Threads 250/day operational safety ceiling, connected directly to durable generation finalization.
+- **Selected Approach:** Option 3 (`server/unifiedSchedulingService.ts` + `GET /api/posts/bulk-schedule/availability` + unified `POST /api/posts/bulk-schedule` + `executeDurableGenerationStep` finalization hook).
+- **Rationale:** Guarantees identical timezone/DST-safe slot computation, atomic Firestore contention via `bulk_schedule_guards/{uid}`, idempotent `batchReceipts` replay, multipart thread preservation as a single unit, automatic creation of persistent Firestore records for newly generated/local drafts, and non-blocking overflow draft preservation — even if the user closes or refreshes their browser mid-generation.
+- **Tradeoffs:** Legacy `slots`/`single`/`fillGaps` contracts in `server/bulkScheduleRouter.ts` remain supported for backward compatibility alongside the canonical unified `mode` API.
+- **Security Implications:** All membership tier checks (`Free` 5/day vs `Pro`/`ContentPaysBundle`/`Founder` 250/day) and post ownership checks run exclusively on the server via `readMembershipAccess` (`hasOwnerEntitlement`). Privacy-safe telemetry (`[SCHEDULING_TELEMETRY]`, `users/{uid}/telemetry/scheduling_metrics`) records only aggregate counts and workflow seconds saved — never post text, tokens, or PII.
+- **Reversal / Rollback:** Standard Cloud Run traffic rollback to previous production revision (`threadsworks-00301-biq`); Firestore schema is 100% additive and forward-compatible.
+

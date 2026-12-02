@@ -4,6 +4,12 @@ import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { ENTITLED_PRO_UIDS, ENTITLED_PRO_EMAILS } from "./generationLimitService";
 import { readMembershipAccess } from "./membershipAccessService";
 import { getRequestId, logStructuredError } from "./structuredLogger";
+import {
+  UnifiedScheduleError,
+  executeUnifiedSchedule,
+  getCalendarAvailability,
+  normalizeUnifiedIdempotencyKey,
+} from "./unifiedSchedulingService";
 
 class ScheduleConflict extends Error {}
 const CLIENT_REQUEST_ID_PATTERN = /^[a-zA-Z0-9_.:-]{6,128}$/;
@@ -119,6 +125,60 @@ function pruneSingleRequestReceipts(
 }
 export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
   const router = Router();
+
+  // Authoritative real-time calendar availability & eligible draft counts for Daily Plan,
+  // Weekly Plan, Content Engine auto-schedule, and Schedule All controls.
+  router.get("/availability", async (req, res) => {
+    const requestId = getRequestId(req, res);
+    const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer ")) return res.status(401).json({ error: "Sign in to view calendar availability.", requestId });
+    let caller;
+    try { caller = await auth.verifyIdToken(header.slice(7)); }
+    catch { return res.status(401).json({ error: "Sign in again to view calendar availability.", requestId }); }
+
+    try {
+      const timeZone = typeof req.query.timeZone === "string" ? req.query.timeZone : "UTC";
+      const startDateKey =
+        typeof req.query.date === "string"
+          ? req.query.date
+          : typeof req.query.dateKey === "string"
+          ? req.query.dateKey
+          : undefined;
+      const days = req.query.days !== undefined ? Number(req.query.days) : 1;
+      const intervalMinutes = req.query.intervalMinutes !== undefined ? Number(req.query.intervalMinutes) : undefined;
+      const startHour = req.query.startHour !== undefined ? Number(req.query.startHour) : undefined;
+      const endHour = req.query.endHour !== undefined ? Number(req.query.endHour) : undefined;
+
+      const availability = await getCalendarAvailability({
+        db,
+        uid: caller.uid,
+        caller: { email: caller.email, email_verified: caller.email_verified },
+        timeZone,
+        startDateKey,
+        days: Number.isFinite(days) ? days : 1,
+        intervalMinutes: Number.isFinite(intervalMinutes) ? intervalMinutes : undefined,
+        startHour: Number.isFinite(startHour) ? startHour : undefined,
+        endHour: Number.isFinite(endHour) ? endHour : undefined,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({ ...availability, requestId });
+    } catch (error) {
+      if (error instanceof UnifiedScheduleError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code, requestId });
+      }
+      logStructuredError({
+        event: "calendar_availability_failed",
+        app: "calendar",
+        route: "/api/posts/bulk-schedule/availability",
+        method: "GET",
+        statusCode: 503,
+        requestId,
+        error,
+      });
+      return res.status(503).json({ error: "Could not load live calendar availability. Please try again.", requestId });
+    }
+  });
+
   router.post("/", async (req, res) => {
     const requestId = getRequestId(req, res);
     const header = req.headers.authorization;
@@ -127,6 +187,65 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
     try { caller = await auth.verifyIdToken(header.slice(7)); }
     catch { return res.status(401).json({error:"Sign in again before scheduling."}); }
     const uid = caller.uid;
+
+    // Unified server-authoritative scheduling path (auto_fill, bulk, weekly with server-side slot allocation,
+    // idempotent receipts, local/generated draft resolution, and graceful overflow-to-drafts).
+    const requestedMode = req.body?.mode;
+    if (
+      requestedMode === "auto_fill" ||
+      requestedMode === "bulk" ||
+      requestedMode === "weekly" ||
+      Array.isArray(req.body?.items)
+    ) {
+      try {
+        const mode: "auto_fill" | "bulk" | "weekly" =
+          requestedMode === "weekly"
+            ? "weekly"
+            : requestedMode === "bulk"
+              ? "bulk"
+              : "auto_fill";
+        const idempotencyKey = normalizeUnifiedIdempotencyKey(
+          req.body?.idempotencyKey ?? req.body?.clientRequestId ?? req.headers["x-idempotency-key"]
+        );
+        const unifiedResult = await executeUnifiedSchedule({
+          db,
+          uid,
+          caller: { email: caller.email, email_verified: caller.email_verified },
+          mode,
+          items: Array.isArray(req.body?.items) ? req.body.items : [],
+          timeZone: typeof req.body?.timeZone === "string" ? req.body.timeZone : "UTC",
+          dateKey: typeof req.body?.dateKey === "string" ? req.body.dateKey : undefined,
+          startAtIso: typeof req.body?.startAtIso === "string" ? req.body.startAtIso : undefined,
+          dailyStartTime: typeof req.body?.dailyStartTime === "string" ? req.body.dailyStartTime : undefined,
+          intervalMinutes: typeof req.body?.intervalMinutes === "number" ? req.body.intervalMinutes : undefined,
+          startHour: typeof req.body?.startHour === "number" ? req.body.startHour : undefined,
+          endHour: typeof req.body?.endHour === "number" ? req.body.endHour : undefined,
+          allowAdditionalDays: req.body?.allowAdditionalDays === true,
+          allowPartial: req.body?.allowPartial !== false,
+          idempotencyKey,
+          requestId,
+        });
+        return res.json(unifiedResult);
+      } catch (error) {
+        if (error instanceof UnifiedScheduleError) {
+          return res.status(error.statusCode).json({ error: error.message, code: error.code, requestId });
+        }
+        logStructuredError({
+          event: "unified_schedule_failed",
+          app: "calendar",
+          route: "/api/posts/bulk-schedule",
+          method: "POST",
+          statusCode: 503,
+          requestId,
+          error,
+        });
+        return res.status(503).json({
+          error: "Scheduling could not be confirmed. Refresh your calendar before retrying.",
+          requestId,
+        });
+      }
+    }
+
     try {
       const single = req.body?.single;
       const weekly = req.body?.weekly === true;
@@ -184,7 +303,7 @@ export function createBulkScheduleRouter(db: Firestore, auth: Auth) {
 
         const subs = await tx.get(db.collection("stripe_subscriptions").where("userId","==",uid).where("status","in",["active","trialing"]).limit(1));
         const membership = await readMembershipAccess(db, uid, tx);
-        const pro = ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
+        const pro = membership.isOwner || ENTITLED_PRO_UIDS.has(uid) || (caller.email_verified === true && ENTITLED_PRO_EMAILS.has((caller.email || "").toLowerCase())) || !subs.empty || membership.appIds.includes("threadsworks");
         const current = await tx.get(db.collection("posts").where("userId","==",uid).where("status","==","Scheduled"));
         const occupied = new Set<number>();
         const occupiedIntervals = new Set<string>();

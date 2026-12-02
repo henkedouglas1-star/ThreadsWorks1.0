@@ -54,12 +54,12 @@ Compiled via `esbuild server.ts --bundle --platform=node --format=cjs --packages
 | `/api/ecosystem/marketplace/*` & `/api/ecosystem/marketplace/me/*` | `server/freeMarketplace.ts` (mounted by `server/ecosystemRoutes.ts`) | Public discovery, detail, cover, avatar, and download streaming (published-only, atomic download counter, rate-limited); authenticated creator account profile sync (Auth + BusinessProfile + Threads, zero private field leaks), My Products CRUD, draft/publish/unpublish with explicit consent, magic-byte cover/avatar uploads, and direct ProductWorks import reusing `createProductExport` with duplicate prevention |
 | `/api/ecosystem/*` | `server/ecosystemRoutes.ts` | 21-app AI tool execution, Shared Intelligence hub, CRM, StoreWorks catalog, DeliveryWorks, CommunityWorks, MeetingWorks, ProofWorks, TeamWorks, AffiliateWorks, GrowthWorks, AutomationWorks, FinanceWorks, Academy progress |
 | `/api/business-discovery/*` | `server/businessDiscoveryRoutes.ts` | Analyze My Business website & social discovery onboarding jobs |
-| `/api/posts/bulk-schedule` | `server/bulkScheduleRouter.ts` | Transactional bulk scheduling respecting 1-post-per-hour publishing cadence |
+| `/api/posts/bulk-schedule` & `/availability` | `server/bulkScheduleRouter.ts`, `server/unifiedSchedulingService.ts` | Unified server-authoritative scheduling engine (`auto_fill`, `bulk`, `weekly`) + live slot availability (20-minute gap slots 06:00–23:40 local time, Free 5/day, Pro/Founder up to 250/day Meta Threads ceiling, DST-safe, idempotent) |
 | `/api/post-art/*` | `server/postArtRouter.ts` | Per-post AI artwork generation, Firebase Storage persistence, private album delivery |
 | `/api/partner/*` | `server/partnerRoutes.ts` | Partner Hub & 50% recurring affiliate tracking/commission attribution |
 | `/api/influencer/*` | `server/influencerRoutes.ts` | Creator discovery & outreach intelligence |
 | `/api/auth/preview-handoff/*` | `server/previewAuthHandoff.ts` | Preview iframe Google Sign-In bridge (enabled only in preview environments) |
-| Core ThreadsWorks routes | `server.ts` | Durable chunked batch post generation (`POST /api/generate-posts-jobs` + `POST /api/generate-posts-jobs/:jobId/advance` for 1/4/7 posts), hooks, angles, Post Responder, TopicSniper, Messenger, Threads OAuth/publish/analytics, scheduled post dispatcher (`/api/cron/publish`) |
+| Core ThreadsWorks routes | `server.ts` | Durable chunked batch post generation (`POST /api/generate-posts-jobs` + `POST /api/generate-posts-jobs/:jobId/advance` for 1/4/7 posts with integrated finalization auto-scheduling), hooks, angles, Post Responder, TopicSniper, Messenger, Threads OAuth/publish/analytics, scheduled post dispatcher (`/api/cron/publish`) |
 
 ---
 
@@ -96,6 +96,7 @@ Compiled via `esbuild server.ts --bundle --platform=node --format=cjs --packages
 1. **ProductWorks Worker (`server/productworksService.ts`, `server/productworksRoutes.ts`):**
    - Checkpointed section-by-section generation with Firestore transaction leases (`PRODUCTWORKS_LEASE_MS`), periodic heartbeats, `dispatchGeneration` fencing, idempotency keys, and single-charge allowance reservation.
    - Production requires Cloud Tasks (`PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=true`) plus an independent Cloud Scheduler sweep (`POST /api/productworks/worker/sweep`) to recover stale leases across Cloud Run restarts.
-2. **Scheduled Threads Publishing (`server/scheduledDispatchGuard.ts`, `server.ts`):**
-   - Atomic transaction claim (`claimScheduledPostTransaction`), pre-publish external cancellation check (`verifyBeforeExternalPublish`), atomic cancel (`cancelScheduledPostTransaction`), transient failure requeue, and 1-post-per-hour scheduling guard (`server/bulkScheduleRouter.ts`).
+2. **Scheduled Threads Publishing & Unified Scheduling (`server/unifiedSchedulingService.ts`, `server/scheduledDispatchGuard.ts`, `server.ts`):**
+   - Unified server-authoritative reservation engine (`executeUnifiedSchedule`, `getCalendarAvailability`) shared across durable generation auto-scheduling (`1/4/7` posts), `Schedule All to Calendar`, Content Library, Daily Content Plan, and Weekly Content Plan — enforcing 20-minute gap slots (06:00–23:40 local time), DST-safe timezone handling, Free 5/day vs Pro/Founder 250/day Meta API limits, atomic `bulk_schedule_guards/{uid}` contention, idempotency receipts, and overflow draft preservation.
+   - Atomic transaction claim (`claimScheduledPostTransaction`), pre-publish external cancellation check (`verifyBeforeExternalPublish`), atomic cancel (`cancelScheduledPostTransaction`), and transient failure requeue.
    - Disabled during release smoke tests when `THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1`.

@@ -41,6 +41,16 @@ export interface ContentGenerationStageTimings {
   checkpointMs: number;
 }
 
+export interface ContentGenerationAutoSchedulePreference {
+  enabled: boolean;
+  timeZone: string;
+  dateKey?: string;
+  intervalMinutes?: number;
+  startHour?: number;
+  endHour?: number;
+  allowAdditionalDays?: boolean;
+}
+
 export interface ContentGenerationExecutionState {
   stepMode: "durable_chunked";
   body: Record<string, unknown>;
@@ -62,6 +72,7 @@ export interface ContentGenerationExecutionState {
   leaseOwner: string | null;
   leaseExpiresAt: number;
   stageTimings?: ContentGenerationStageTimings;
+  autoSchedule?: ContentGenerationAutoSchedulePreference | null;
 }
 
 export interface ContentGenerationJobRecord {

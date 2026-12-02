@@ -12,6 +12,7 @@ GitHub is the single source of truth for project memory. Do not rely on chat tra
 | --- | --- |
 | `AGENTS.md` | Permanent AI developer constitution, engineering rules, and core engine directives |
 | `docs/NEXT_SESSION.md` | Immediate entry point for the next agent (active tracks, open PRs, exact next task) |
+| `docs/SUCCESS_ROADMAP.md` | Founder-approved Roadmap V2.0 (Prompts 12–31, product strategy, 11 principles, backlog mapping) |
 | `docs/PRODUCT_VISION.md` | Company identity, mission (`1,000 creators. 1,000 first sales.`), 12-step creator journey, hierarchy |
 | `docs/MASTER_BACKLOG.md` | Authoritative 330-task reconciled backlog with status classifications |
 | `docs/CURRENT_STATE.md` | Current verified baseline (`main`, CI/test status, open PRs, Cloud Run digest) |

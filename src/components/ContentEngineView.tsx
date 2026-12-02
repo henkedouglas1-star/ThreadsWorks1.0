@@ -27,6 +27,8 @@ import {
   CanonicalStage,
   formatLocalDateKey,
   normalizeTopicsList,
+  emitContentUpdatedEvent,
+  invalidateCanonicalCache,
 } from "../lib/canonicalContent";
 import { getWeekStartDate } from "../lib/contentIntelligence";
 import { useThreadsConnection } from "../context/ThreadsConnectionContext";
@@ -37,8 +39,15 @@ import {
   invalidateThreadsConnectionCache,
   initiateThreadsOAuthFlow 
 } from "../utils/threadsApi";
-import { planDailyGapAssignments } from "../lib/calendarGapPlanner";
-import { verifyGapDrafts } from "../lib/verifyGapDrafts";
+import {
+  fetchCalendarAvailability,
+  executeUnifiedScheduleClient,
+  detectLocalTimeZone,
+  formatLocalDateKeyForDate,
+  createScheduleIdempotencyKey,
+  type CalendarAvailabilityResponse,
+  type UnifiedScheduleResult,
+} from "../lib/schedulingClient";
 import { FREE_DAILY_SCHEDULE_LIMIT, canCreatePost, recordPostCreation, isProUser, CANONICAL_LIMIT_REACHED_MESSAGE } from "../utils/contentLimit";
 import { useGenerationUsage } from "../services/generationLimitService";
 import { ClassifiedError, classifyGenerationError, createClassifiedError } from "../utils/errorClassifier";
@@ -1365,25 +1374,152 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const [regeneratingCardIds, setRegeneratingCardIds] = useState<{ [id: string]: boolean }>({});
   const [publishModalPost, setPublishModalPost] = useState<GeneratedPost | null>(null);
   const [scheduleModalPost, setScheduleModalPost] = useState<GeneratedPost | null>(null);
-  const [fillAfterGeneration,setFillAfterGeneration] = useState(false);
-  const [gapGenerationNotice,setGapGenerationNotice] = useState("");
-  const [gapPreview,setGapPreview] = useState<{owner:string;day:string;count:string;times:string[]}|null>(null);
-  const [gapPreviewBusy,setGapPreviewBusy] = useState(false);
+  const [fillAfterGeneration, setFillAfterGeneration] = useState(false);
+  const [autoScheduleAvailability, setAutoScheduleAvailability] = useState<CalendarAvailabilityResponse | null>(null);
+  const [autoScheduleAvailabilityBusy, setAutoScheduleAvailabilityBusy] = useState(false);
+  const [autoScheduleSummary, setAutoScheduleSummary] = useState<UnifiedScheduleResult | null>(null);
+  const [autoScheduleErrorBanner, setAutoScheduleErrorBanner] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [retryingAutoSchedule, setRetryingAutoSchedule] = useState(false);
   const [isAddAllModalOpen, setIsAddAllModalOpen] = useState(false);
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
+
+  const refreshTodayAutoScheduleAvailability = async (signal?: AbortSignal) => {
+    if (!auth.currentUser?.uid) {
+      setAutoScheduleAvailability(null);
+      return;
+    }
+    setAutoScheduleAvailabilityBusy(true);
+    try {
+      const availability = await fetchCalendarAvailability({
+        dateKey: formatLocalDateKeyForDate(new Date()),
+        days: 1,
+        timeZone: detectLocalTimeZone(),
+        signal,
+      });
+      setAutoScheduleAvailability(availability);
+    } catch (err: any) {
+      if (err?.name !== "AbortError") {
+        setAutoScheduleAvailability(null);
+      }
+    } finally {
+      setAutoScheduleAvailabilityBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!fillAfterGeneration) {
+      return;
+    }
+    const controller = new AbortController();
+    void refreshTodayAutoScheduleAvailability(controller.signal);
+    return () => controller.abort();
+  }, [fillAfterGeneration, profile?.uid]);
+
+  const handleRetryAutoSchedule = async () => {
+    if (retryingAutoSchedule) return;
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      setAutoScheduleErrorBanner({ message: "Sign in to schedule generated posts.", retryable: false });
+      return;
+    }
+    const candidates = activeCategoryPosts.filter((p) => p.stage !== "Scheduled" && p.stage !== "Published");
+    if (candidates.length === 0) {
+      setAutoScheduleErrorBanner(null);
+      return;
+    }
+
+    setRetryingAutoSchedule(true);
+    setAutoScheduleErrorBanner(null);
+    try {
+      const result = await executeUnifiedScheduleClient({
+        userId: uid,
+        mode: "auto_fill",
+        dateKey: formatLocalDateKeyForDate(new Date()),
+        timeZone: detectLocalTimeZone(),
+        allowPartial: true,
+        idempotencyKey: createScheduleIdempotencyKey("retry_auto"),
+        items: candidates.map((post) => ({
+          id: post.savedRecordId || null,
+          title: post.title || post.hook || post.singlePost || "Generated Post",
+          hook: post.hook,
+          singlePost: post.singlePost,
+          threadParts: Array.isArray(post.threadParts) && post.threadParts.length > 0 ? post.threadParts : [post.singlePost || ""],
+          category: post.category || activeCategory,
+          cta: post.cta,
+          postMode: Array.isArray(post.threadParts) && post.threadParts.length > 1 ? "thread" : "single",
+          platform: "threads",
+        })),
+      });
+
+      const scheduledByIndex = new Map<number, (typeof result.scheduled)[number]>();
+      const scheduledById = new Map(result.scheduled.map((s) => [s.id, s]));
+      const overflowById = new Map(result.overflowDrafts.map((o) => [o.id, o]));
+      let schedIdx = 0;
+      candidates.forEach((post, idx) => {
+        if (post.savedRecordId && scheduledById.has(post.savedRecordId)) {
+          scheduledByIndex.set(idx, scheduledById.get(post.savedRecordId)!);
+        } else if (schedIdx < result.scheduled.length) {
+          scheduledByIndex.set(idx, result.scheduled[schedIdx++]);
+        }
+      });
+
+      candidates.forEach((post, idx) => {
+        const match = scheduledByIndex.get(idx);
+        if (match) {
+          updateGeneratedPostInState(post.id, {
+            savedRecordId: match.id,
+            stage: "Scheduled",
+          });
+        } else if (post.savedRecordId && overflowById.has(post.savedRecordId)) {
+          updateGeneratedPostInState(post.id, {
+            savedRecordId: post.savedRecordId,
+            stage: "Draft",
+          });
+        }
+      });
+
+      setAutoScheduleSummary(result);
+      void refreshTodayAutoScheduleAvailability();
+    } catch (err: any) {
+      setAutoScheduleErrorBanner({
+        message: err?.message || "Unable to schedule generated posts right now. Try again.",
+        retryable: true,
+      });
+    } finally {
+      setRetryingAutoSchedule(false);
+    }
+  };
 
   const handleConfirmClearAllGeneratedPosts = () => {
     setAttentionPosts([]);
     setTrustPosts([]);
     setSalesPosts([]);
+    setAutoScheduleSummary(null);
+    setAutoScheduleErrorBanner(null);
     setIsClearAllModalOpen(false);
   };
 
-  const handleSuccessAddAll = (count: number) => {
-    // Clear only the active category's generated posts since they are now scheduled
-    setPostsForCategory(activeCategory, []);
+  const handleSuccessAddAll = (count: number, scheduledRecordIds?: Record<string, string>) => {
+    if (scheduledRecordIds && Object.keys(scheduledRecordIds).length > 0) {
+      Object.entries(scheduledRecordIds).forEach(([postId, recordId]) => {
+        updateGeneratedPostInState(postId, {
+          savedRecordId: recordId,
+          stage: "Scheduled",
+        });
+      });
+      const remaining = activeCategoryPosts.filter(
+        (p) => !scheduledRecordIds[p.id] && p.stage !== "Scheduled" && p.stage !== "Published"
+      );
+      if (remaining.length === 0) {
+        setPostsForCategory(activeCategory, []);
+      }
+    } else if (count >= activeCategoryPosts.length) {
+      setPostsForCategory(activeCategory, []);
+    }
     setIsAddAllModalOpen(false);
-    // Trigger usage refresh to reflect any changes if applicable
+    if (fillAfterGeneration) {
+      void refreshTodayAutoScheduleAvailability();
+    }
     if (typeof refreshUsage === "function") {
       refreshUsage();
     }
@@ -1798,16 +1934,10 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     }
     isGeneratingRef.current = true;
     const fillRequested = fillAfterGeneration;
-    const approvedPreview = gapPreview;
-    if (fillRequested && (!approvedPreview || approvedPreview.owner !== auth.currentUser?.uid || approvedPreview.day !== formatLocalDateKey(new Date()) || approvedPreview.count !== normalizedPostsToCreate)) {
-      isGeneratingRef.current = false;
-      setGapGenerationNotice("Preview today’s slots before generating.");
-      return;
-    }
-    setGapPreview(null);
-    const fillOwner = auth.currentUser?.uid;
-    const fillDay = new Date();
-    setGapGenerationNotice("");
+    const fillTimeZone = detectLocalTimeZone();
+    const fillDateKey = formatLocalDateKeyForDate(new Date());
+    setAutoScheduleSummary(null);
+    setAutoScheduleErrorBanner(null);
 
     let isPro = false;
     let effectiveUserId = "anonymous";
@@ -1951,7 +2081,20 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         email: profile?.email || auth.currentUser?.email || undefined,
         profile: profile || undefined,
         recentLibraryPosts: getRecentLibraryPostsForMemory(30),
-        allowPartialResults: true
+        allowPartialResults: true,
+        ...(fillRequested
+          ? {
+              autoSchedule: {
+                enabled: true,
+                timeZone: fillTimeZone,
+                dateKey: fillDateKey,
+                intervalMinutes: 20,
+                startHour: 6,
+                endHour: 24,
+                allowAdditionalDays: false,
+              },
+            }
+          : {}),
       };
 
       payloadString = JSON.stringify(requestPayload);
@@ -2177,7 +2320,9 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           ctaStrategy: p.ctaStrategy || "",
           preferredLinkId: p.preferredLinkId,
           angleId: p.angleId || p.contentUnitId,
-          hookId: p.hookId
+          hookId: p.hookId,
+          ...(p.savedRecordId ? { savedRecordId: p.savedRecordId } : {}),
+          ...(p.stage ? { stage: p.stage } : {}),
         };
       });
 
@@ -2217,37 +2362,31 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       }
       console.log(`[ThreadsWorks Pipeline] ${clientRequestId} • State update completed with ${parsedPosts.length} drafts.`);
 
-      if (fillRequested) {
-        try {
-          if (!fillOwner || auth.currentUser?.uid !== fillOwner) throw new Error("Account changed.");
-          const ids:string[]=[];
-          for (const [index,post] of parsedPosts.entries()) {
-            if (auth.currentUser?.uid !== fillOwner) throw new Error("Account changed.");
-            const bytes = new TextEncoder().encode(JSON.stringify([fillOwner,clientRequestId,index]));
-            const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-            const saved = await handleSaveToLibrary({...post,savedRecordId:`gapdraft_${hash}`},"Draft",null,true);
-            if (!saved) throw new Error("Draft saving could not be confirmed.");
-            if (saved.stage === "Draft") ids.push(saved.id);
-            else if (saved.stage !== "Scheduled" && saved.stage !== "Published") throw new Error("Existing draft changed. Review Calendar.");
-          }
-          const revisions = ids.length ? await verifyGapDrafts(fillOwner,ids) : [];
-          const snapshot = await getDocsFromServer(query(collection(db,"posts"),where("userId","==",fillOwner),where("status","==","Scheduled")));
-          const times = snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
-          const plan = planDailyGapAssignments(fillDay,ids,times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
-          if (plan.slots.some((slot,index)=>slot.scheduledFor!==approvedPreview?.times[index])) throw new Error("Calendar gaps changed. Generated posts were saved as drafts; review Calendar before scheduling.");
-          if (plan.slots.length) {
-            const slots=plan.slots.map(slot=>({...revisions.find(r=>r.id===slot.id)!,scheduledFor:slot.scheduledFor}));
-            const token=await auth.currentUser?.getIdToken();
-            if (!token || auth.currentUser?.uid!==fillOwner) throw new Error("Account changed.");
-            const response=await fetch("/api/posts/bulk-schedule",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({slots,fillGaps:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});
-            const result=await response.json();
-            if (!response.ok || !Array.isArray(result.scheduled) || result.scheduled.length!==slots.length || slots.some(s=>!result.scheduled.some((r:any)=>r.id===s.id&&r.scheduledFor===s.scheduledFor))) throw new Error("Scheduling outcome not confirmed. Refresh Calendar before retrying.");
-            if (auth.currentUser?.uid!==fillOwner) throw new Error("Account changed.");
-          }
-          setGapGenerationNotice(`${plan.slots.length} scheduled; ${plan.overflowIds.length} saved as drafts. Refresh Calendar to view the latest schedule.`);
-        } catch (error) {
-          setGapGenerationNotice(error instanceof Error?error.message:"Scheduling could not be confirmed. Review Calendar and drafts.");
+      if (data.autoScheduleResult) {
+        setAutoScheduleSummary(data.autoScheduleResult as UnifiedScheduleResult);
+        setAutoScheduleErrorBanner(null);
+        if (effectiveUserId && effectiveUserId !== "anonymous") {
+          invalidateCanonicalCache(effectiveUserId);
+          emitContentUpdatedEvent({
+            userId: effectiveUserId,
+            action: (data.autoScheduleResult as UnifiedScheduleResult).scheduledCount > 0 ? "schedule" : "refresh",
+          });
         }
+        void refreshTodayAutoScheduleAvailability();
+      } else if (data.autoScheduleError) {
+        setAutoScheduleErrorBanner({
+          message:
+            data.autoScheduleError.message ||
+            "Generated posts were created, but automatic calendar scheduling did not complete.",
+          retryable: data.autoScheduleError.retryable !== false,
+        });
+      } else if (fillRequested) {
+        // Fallback if server returned sync/legacy response without autoScheduleResult
+        setAutoScheduleErrorBanner({
+          message:
+            "Generated posts were created. Click Retry Scheduling below to place them into today's open calendar slots.",
+          retryable: true,
+        });
       }
 
       // Secondary non-critical operation: Pillar history tracking (safely isolated)
@@ -2384,13 +2523,33 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             ctaStrategy: p.ctaStrategy || "",
             preferredLinkId: p.preferredLinkId,
             angleId: p.angleId || p.contentUnitId,
-            hookId: p.hookId
+            hookId: p.hookId,
+            ...(p.savedRecordId ? { savedRecordId: p.savedRecordId } : {}),
+            ...(p.stage ? { stage: p.stage } : {}),
           };
         });
 
         setPostsForCategory(resolvedCategory, parsedPosts);
         setActiveCategory(resolvedCategory);
         setErrorCategory({ attention: null, trust: null, sales: null });
+        if (data.autoScheduleResult) {
+          setAutoScheduleSummary(data.autoScheduleResult as UnifiedScheduleResult);
+          setAutoScheduleErrorBanner(null);
+          if (effectiveUserId && effectiveUserId !== "anonymous") {
+            invalidateCanonicalCache(effectiveUserId);
+            emitContentUpdatedEvent({
+              userId: effectiveUserId,
+              action: (data.autoScheduleResult as UnifiedScheduleResult).scheduledCount > 0 ? "schedule" : "refresh",
+            });
+          }
+        } else if (data.autoScheduleError) {
+          setAutoScheduleErrorBanner({
+            message:
+              data.autoScheduleError.message ||
+              "Recovered generated posts, but automatic calendar scheduling did not complete.",
+            retryable: data.autoScheduleError.retryable !== false,
+          });
+        }
         console.log(
           `[ThreadsWorks Pipeline] Recovered ${parsedPosts.length} completed drafts from job ${recovered.jobId}.`
         );
@@ -3145,28 +3304,208 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-text-secondary">
-          <input type="checkbox" checked={fillAfterGeneration} disabled={isGeneratingRef.current} onChange={e=>{setFillAfterGeneration(e.target.checked);setGapPreview(null);}}/>
-          Fill today's available Calendar gaps after generation (overflow saved as drafts)
-        </label>
-        {fillAfterGeneration && <div className="space-y-2 text-xs">
-          <button type="button" disabled={gapPreviewBusy || isGeneratingRef.current} onClick={async()=>{
-            setGapPreviewBusy(true);setGapPreview(null);setGapGenerationNotice("");
-            try {
-              const owner=auth.currentUser?.uid;
-              if(!owner) throw new Error("Sign in first.");
-              const day=new Date();
-              const count=normalizedPostsToCreate;
-              const snapshot=await getDocsFromServer(query(collection(db,"posts"),where("userId","==",owner),where("status","==","Scheduled")));
-              if(auth.currentUser?.uid!==owner) throw new Error("Account changed.");
-              const times=snapshot.docs.map(d=>d.data().scheduledFor).map(t=>typeof t?.toDate==="function"?t.toDate():new Date(t)).filter(d=>Number.isFinite(d.getTime())).map(d=>d.toISOString());
-              const plan=planDailyGapAssignments(day,Array.from({length:Number(count)},(_,i)=>String(i)),times,isPro?Infinity:FREE_DAILY_SCHEDULE_LIMIT);
-              setGapPreview({owner,day:formatLocalDateKey(day),count,times:plan.slots.map(s=>s.scheduledFor)});
-            }catch(e){setGapGenerationNotice(e instanceof Error?e.message:"Preview failed.");}finally{setGapPreviewBusy(false);}
-          }} className="rounded-lg border border-border-primary px-3 py-2">{gapPreviewBusy?"Checking…":"Preview available slots"}</button>
-          {gapPreview && gapPreview.count===normalizedPostsToCreate && <p>{gapPreview.times.map(t=>new Date(t).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})).join(", ") || "No open slots"} · {Number(gapPreview.count)-gapPreview.times.length} overflow drafts</p>}
-        </div>}
-        {gapGenerationNotice && <p role="status" className="text-xs text-text-secondary">{gapGenerationNotice}</p>}
+        <div className="rounded-xl border border-border-primary bg-bg-app/60 px-3 py-2.5 space-y-2">
+          <label className="flex items-start sm:items-center gap-2.5 text-xs text-text-primary cursor-pointer select-none">
+            <input
+              type="checkbox"
+              id="auto-schedule-after-generation-toggle"
+              className="mt-0.5 sm:mt-0 h-4 w-4 rounded border-border-primary accent-purple-600 shrink-0"
+              checked={fillAfterGeneration}
+              disabled={isGeneratingRef.current}
+              onChange={(e) => {
+                setFillAfterGeneration(e.target.checked);
+                if (!e.target.checked) {
+                  setAutoScheduleAvailability(null);
+                }
+              }}
+            />
+            <span className="font-medium leading-snug">
+              Fill today's available Calendar gaps after generation (overflow saved as drafts)
+            </span>
+          </label>
+
+          {fillAfterGeneration && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pl-6 text-[11px] text-text-secondary">
+              {autoScheduleAvailabilityBusy ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Checking today's open 20-minute calendar slots…
+                </span>
+              ) : autoScheduleAvailability?.days?.[0] ? (
+                <span>
+                  <strong className="text-text-primary">
+                    {Math.min(
+                      autoScheduleAvailability.days[0].openSlotCount,
+                      autoScheduleAvailability.days[0].remainingAllowance
+                    )}{" "}
+                    schedulable slot{Math.min(autoScheduleAvailability.days[0].openSlotCount, autoScheduleAvailability.days[0].remainingAllowance) === 1 ? "" : "s"} today
+                  </strong>{" "}
+                  ({autoScheduleAvailability.days[0].scheduledCount} already scheduled ·{" "}
+                  {autoScheduleAvailability.isPro
+                    ? `up to ${autoScheduleAvailability.dailyLimit}/day`
+                    : `Free plan ${autoScheduleAvailability.days[0].remainingAllowance}/${autoScheduleAvailability.dailyLimit} left`}
+                  )
+                </span>
+              ) : (
+                <span>
+                  Automatically schedules eligible posts into today's earliest open 20-minute slots.
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={autoScheduleAvailabilityBusy || isGeneratingRef.current}
+                onClick={() => void refreshTodayAutoScheduleAvailability()}
+                className="inline-flex items-center gap-1 rounded-lg border border-border-primary bg-bg-card px-2 py-1 text-[11px] font-medium text-text-primary hover:bg-bg-card-hover disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${autoScheduleAvailabilityBusy ? "animate-spin" : ""}`} />
+                <span>Refresh slots</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Auto-Schedule Completion Summary Panel */}
+        {autoScheduleSummary && (
+          <div
+            role="status"
+            id="auto-schedule-completion-summary"
+            className="rounded-xl border border-status-success-border bg-status-success-bg/70 dark:bg-status-success-bg p-3.5 space-y-2.5 animate-fade-in"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CheckCircle2 className="h-4 w-4 text-status-success-text shrink-0 mt-0.5" />
+                <div className="space-y-0.5 text-left min-w-0">
+                  <p className="!text-left !mx-0 text-xs font-bold text-text-primary">
+                    {autoScheduleSummary.summaryText}
+                  </p>
+                  <p className="!text-left !mx-0 text-[11px] text-text-secondary">
+                    Timezone: {autoScheduleSummary.timeZone} · {autoScheduleSummary.dateKey}
+                    {autoScheduleSummary.deduplicated ? " · Deduplicated safe replay" : ""}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAutoScheduleSummary(null)}
+                aria-label="Dismiss scheduling summary"
+                className="p-1 rounded-lg text-text-secondary hover:text-text-primary hover:bg-bg-card/60 shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {autoScheduleSummary.scheduled.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {autoScheduleSummary.scheduled.map((slot) => (
+                  <span
+                    key={slot.id}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border-primary bg-bg-card px-2 py-1 text-[11px] font-medium text-text-primary"
+                  >
+                    <Calendar className="h-3 w-3 text-purple-600 dark:text-purple-400 shrink-0" />
+                    <span>{slot.localDateKey}</span>
+                    <span className="font-mono">{slot.localTimeLabel}</span>
+                    {slot.threadPartsCount > 1 && (
+                      <span className="text-[10px] text-text-secondary">({slot.threadPartsCount} parts)</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {autoScheduleSummary.unavailableReasons.length > 0 && (
+              <div className="rounded-lg border border-border-primary bg-bg-card/80 px-2.5 py-2 space-y-1">
+                {autoScheduleSummary.unavailableReasons.map((reason, idx) => (
+                  <p key={idx} className="!text-left !mx-0 text-[11px] text-text-secondary">
+                    • {reason}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onNavigateToTab("calendar")}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold px-3 py-1.5 text-xs transition"
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                <span>View Calendar</span>
+              </button>
+              {autoScheduleSummary.draftCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToTab("library")}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-primary bg-bg-card hover:bg-bg-card-hover text-text-primary font-semibold px-3 py-1.5 text-xs transition"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>View Remaining Drafts ({autoScheduleSummary.draftCount})</span>
+                </button>
+              )}
+              {autoScheduleSummary.draftCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsAddAllModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-primary bg-bg-card hover:bg-bg-card-hover text-text-secondary font-medium px-3 py-1.5 text-xs transition"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span>Schedule Drafts on Future Days</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Auto-Schedule Non-Fatal Error & Retry Panel */}
+        {autoScheduleErrorBanner && (
+          <div
+            role="status"
+            id="auto-schedule-error-banner"
+            className="rounded-xl border border-status-warning-border bg-status-warning-bg p-3.5 space-y-2.5 animate-fade-in"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-status-warning-text shrink-0 mt-0.5" />
+                <div className="space-y-0.5 text-left">
+                  <p className="!text-left !mx-0 text-xs font-bold text-text-primary">
+                    Posts Created — Automatic Scheduling Needs Retry
+                  </p>
+                  <p className="!text-left !mx-0 text-[11px] text-status-warning-text font-medium">
+                    {autoScheduleErrorBanner.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAutoScheduleErrorBanner(null)}
+                aria-label="Dismiss scheduling notice"
+                className="p-1 rounded-lg text-text-secondary hover:text-text-primary shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {autoScheduleErrorBanner.retryable && (
+                <button
+                  type="button"
+                  disabled={retryingAutoSchedule}
+                  onClick={() => void handleRetryAutoSchedule()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold px-3 py-1.5 text-xs transition disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${retryingAutoSchedule ? "animate-spin" : ""}`} />
+                  <span>{retryingAutoSchedule ? "Scheduling…" : "Retry Scheduling"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigateToTab("calendar")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border-primary bg-bg-card hover:bg-bg-card-hover text-text-primary font-semibold px-3 py-1.5 text-xs transition"
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                <span>View Calendar</span>
+              </button>
+            </div>
+          </div>
+        )}
         {/* Free Plan Allowance & Upgrade Display inside Card */}
         {!isPro && !dailyLimitReached && !isLimitReached && (
           <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-bg-app border border-border-primary text-[11px]">
@@ -3325,18 +3664,25 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                 <span>Clear All Generated Posts</span>
               </button>
 
-              <button
-                type="button"
-                id="add-all-to-calendar-header-btn"
-                onClick={() => setIsAddAllModalOpen(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-4 py-2 text-xs transition shadow-md shadow-purple-500/15 cursor-pointer active:scale-[0.98]"
-              >
-                <Calendar className="h-4 w-4 text-white/95" />
-                <span>Add All To Calendar</span>
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-mono">
-                  {activeCategoryPosts.length}
-                </span>
-              </button>
+              {(() => {
+                const unscheduledCount = activeCategoryPosts.filter(
+                  (p) => p.stage !== "Scheduled" && p.stage !== "Published"
+                ).length;
+                return (
+                  <button
+                    type="button"
+                    id="add-all-to-calendar-header-btn"
+                    onClick={() => setIsAddAllModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-4 py-2 text-xs transition shadow-md shadow-purple-500/15 cursor-pointer active:scale-[0.98]"
+                  >
+                    <Calendar className="h-4 w-4 text-white/95" />
+                    <span>{unscheduledCount > 0 ? "Schedule All to Calendar" : "Calendar Status"}</span>
+                    <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-mono">
+                      {unscheduledCount}
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
@@ -3746,22 +4092,27 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           </div>
 
           {/* Bottom Add All To Calendar Action (for easy access when scrolling large batches) */}
-          {activeCategoryPosts.length > 1 && (
-            <div className="flex items-center justify-center pt-2">
-              <button
-                type="button"
-                id="add-all-to-calendar-bottom-btn"
-                onClick={() => setIsAddAllModalOpen(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-4 py-2.5 text-xs transition shadow-md shadow-purple-500/15 cursor-pointer active:scale-[0.98]"
-              >
-                <Calendar className="h-4 w-4 text-white/95" />
-                <span>Add All To Calendar</span>
-                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-mono">
-                  {activeCategoryPosts.length}
-                </span>
-              </button>
-            </div>
-          )}
+          {activeCategoryPosts.length > 1 && (() => {
+            const unscheduledCount = activeCategoryPosts.filter(
+              (p) => p.stage !== "Scheduled" && p.stage !== "Published"
+            ).length;
+            return (
+              <div className="flex items-center justify-center pt-2">
+                <button
+                  type="button"
+                  id="add-all-to-calendar-bottom-btn"
+                  onClick={() => setIsAddAllModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold px-4 py-2.5 text-xs transition shadow-md shadow-purple-500/15 cursor-pointer active:scale-[0.98]"
+                >
+                  <Calendar className="h-4 w-4 text-white/95" />
+                  <span>{unscheduledCount > 0 ? "Schedule All to Calendar" : "Calendar Status"}</span>
+                  <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-mono">
+                    {unscheduledCount}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
       ) : null}
 

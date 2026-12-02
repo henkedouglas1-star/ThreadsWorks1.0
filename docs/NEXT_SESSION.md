@@ -1,32 +1,34 @@
 # Next Session Handoff — Start Here
 
-**Updated:** 2026-12-01 (End of Session 10 — Prompt 11 Consolidated Production Release Live on `threadsworks.com`)  
-**Live Production Revision (100% traffic):** **`threadsworks-00301-biq`** (`https://threadsworks.com`, commit `f721e7b9ea556257a973e34ee12cd3ad7afe1f43`, OCI `sha256:cb4c09fd...` / `linux/amd64` `sha256:f869af9b...`, `timeout=1800s`, background workers enabled, `CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`)  
+**Updated:** 2026-12-01 (Session 11 — Prompt 12 Intelligent Scheduling & Approved Success Roadmap V2.0)  
+**Live Production Revision (100% traffic — UNTOUCHED):** **`threadsworks-00301-biq`** (`https://threadsworks.com`, commit `f721e7b9ea556257a973e34ee12cd3ad7afe1f43`, OCI `sha256:cb4c09fd...`, `timeout=1800s`, background workers enabled, `CONTENTPAYS_FOUNDER_UID=SET`, `CONTENTPAYS_FOUNDER_EMAIL=SET`)  
 **Previous Production Revision (Instant Rollback Target):** **`threadsworks-00298-how`**  
-**Live Preview Revision (0% production traffic, tag `preview`):** **`threadsworks-00300-zul`** (`https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`)  
-**Baseline Health (`main`):** `npm run lint` PASS · `test:auth` **23/23 PASS** · `test:voice` **13/13 PASS** · `npm test` **456/456 PASS** · `npm run test:layout` **56/56 PASS** · `npm run build` PASS · Production Smoke **44/44 PASS**
+**Baseline Validation (Prompt 12):** `npm run lint` PASS · `test:auth` **23/23 PASS** · `test:voice` **13/13 PASS** · `npm test` **470/470 PASS** (incl. 14 new intelligent scheduling tests) · `npm run test:layout` **56/56 PASS** · `npm run build` + `node --check dist/server.cjs` PASS
 
-Read this file first at the start of any new session (Antigravity, Codex, or ChatGPT), followed by `AGENTS.md`, `docs/CURRENT_STATE.md`, `docs/DEPLOYMENT_RUNBOOK.md`, and `docs/MASTER_BACKLOG.md`.
+Read this file first at the start of any new session (Antigravity, Codex, or ChatGPT), followed by `AGENTS.md`, `docs/SUCCESS_ROADMAP.md`, `docs/CURRENT_STATE.md`, `docs/DEPLOYMENT_RUNBOOK.md`, and `docs/MASTER_BACKLOG.md`.
 
 ---
 
-## 1. Current Pull Request State
+## 1. Current Pull Request & Roadmap State
 
-- **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100**, **#101**, **#102**, **#103**, **#104**, **#105**, **#106**, **#107**, **#108**, **#109**, **#110**, **#111**, **#112** (Responsive header), **#113** (Reusable layout audit + 35 canonical URLs & shareable metadata), **#114** (Generation performance optimization)
-- **Verified & Closed (superseded):** PRs **#86**, **#89**, **#91**, **#92**
-- **Remaining Open PRs (2 Draft PRs only):**
-  - **PR #87** (`productworks/intelligence-recovery`, Draft, CI passing) — held for semantic reconciliation against `main`
-  - **PR #88** (`productworks/handoff-recovery`, Draft, stacked on #87) — held for semantic reconciliation after #87
+- **Authoritative Roadmap Saved:** [docs/SUCCESS_ROADMAP.md](SUCCESS_ROADMAP.md) (Founder-Approved Roadmap V2.0, Prompts 12–31 in exact Critical/High/Medium/Later order).
+- **Prompt 12 (Intelligent Scheduling & Success Roadmap):** Implemented, validated (`470/470` tests + `56/56` Chrome layout audit PASS), merged to `main`, and staged on zero-traffic Preview (`preview` tag) for founder verification. **Production traffic (`threadsworks-00301-biq`) remains untouched pending explicit founder authorization.**
+- **Remaining Open PRs (2 Draft PRs only — do NOT touch without explicit reconciliation task):**
+  - **PR #87** (`productworks/intelligence-recovery`, Draft, CI passing)
+  - **PR #88** (`productworks/handoff-recovery`, Draft, stacked on #87)
 
 ---
 
 ## 2. Immediate Next Actions
 
-1. **Founder Authenticated Live Verification on `https://threadsworks.com` (`threadsworks-00301-biq`):**
-   - Confirm responsive mobile/desktop header (`320px`–`1440px`), direct navigation + refresh + share links across canonical app URLs, and timed 1-post (target 5–15s), 4-post (target 15–30s), and 7-post (target 30–60s) generation.
-   - Instant rollback if ever needed: GitHub Actions → `Cloud Run production promote and rollback` → `action=rollback`, `target_revision=threadsworks-00298-how`, `confirm_action=ROLLBACK_PRODUCTION`.
-2. **Await Prompt 12** (queued separately by founder).
-3. **Ongoing Backlog Items:** Clean up stale `firebase.json` rewrite (`KI-001`) and reconcile Draft PRs **#87** & **#88**.
+1. **Founder Authenticated Live Preview QA on `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app` (Prompt 12):**
+   - Test **1-post**, **4-post**, and **7-post** generation with `"Fill today's available Calendar gaps after generation (overflow saved as drafts)"` enabled (confirm immediate generation with no blocking preview gate, real scheduled slots populated on Calendar, overflow drafts saved cleanly, and clear completion summary card).
+   - Test **Schedule All to Calendar** in Content Engine, Content Library, Daily Content Plan, and Weekly Content Plan (confirm real counts, atomic scheduling, overflow explanations, and instant refresh).
+   - Confirm **Daily Content Plan** displays live Scheduled / Published / Open / Unavailable states and reflects newly scheduled/canceled posts immediately.
+2. **Production Promotion (Only After Explicit Founder Authorization):**
+   - Execute `Cloud Run production promote and rollback` (`action=promote`, `confirm_action=PROMOTE_TO_PRODUCTION`) using the verified Prompt 12 preview revision while keeping **`threadsworks-00301-biq`** preserved for instant rollback.
+3. **Next Approved Roadmap Prompt (Wait for Founder Authorization):**
+   - **Prompt 13 — ProductWorks Studio Completion, Mobile UX & Production Acceptance** (`docs/SUCCESS_ROADMAP.md`).
 
 ---
 
