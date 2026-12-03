@@ -10,6 +10,7 @@
 
 export const SITE_ORIGIN = "https://threadsworks.com";
 export const SITE_NAME = "ThreadsWorks";
+export const LEGAL_OPERATOR_STATEMENT = "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor.";
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
 export const DEFAULT_LOGO_URL = `${SITE_ORIGIN}/threadsworks-logo.svg`;
 
@@ -1081,7 +1082,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     platformNote: "Public compliance document.",
     h1: "ThreadsWorks Privacy Policy",
     lead:
-      "This Privacy Policy explains how ThreadsWorks collects, protects, uses, and deletes account and Meta Threads integration data in accordance with Meta Developer Platform Policies and applicable privacy standards.",
+      "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor. This Privacy Policy explains how ThreadsWorks collects, protects, uses, and deletes account and Meta Threads integration data in accordance with Meta Developer Platform Policies and applicable privacy standards.",
     primaryCtaLabel: "Sign In",
     sectionsHeading: "Privacy and Data Handling Guidelines",
     sectionsIntro:
@@ -1154,7 +1155,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     platformNote: "Public compliance document.",
     h1: "ThreadsWorks Terms of Service",
     lead:
-      "These Terms of Service govern your access to and use of the ThreadsWorks web application and Meta Threads publishing integrations.",
+      "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor. These Terms of Service govern your access to and use of the ThreadsWorks web application and Meta Threads publishing integrations.",
     primaryCtaLabel: "Sign In",
     sectionsHeading: "Terms and Platform Responsibilities",
     sectionsIntro:

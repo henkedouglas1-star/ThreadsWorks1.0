@@ -1,3 +1,4 @@
+import { LEGAL_OPERATOR_STATEMENT } from "../marketing/marketingRoutes";
 import React from "react";
 import { X, ShieldAlert, FileText, CheckCircle } from "lucide-react";
 
@@ -42,7 +43,7 @@ export function PrivacyPolicyModal({ isOpen, onClose }: ModalProps) {
           <div>
             <h4 className="text-sm font-bold text-text-primary mb-2">1. Introduction & Scope</h4>
             <p className="text-text-secondary">
-              ThreadsWorks ("we", "our", "us") values your privacy. This Privacy Policy outlines our strict operational guidelines regarding the processing, security, and lifecycle of user data in connection with our Meta Threads publishing services. This policy is established to satisfy the transparency guidelines of the Meta General Developer Terms and California Consumer Privacy Act (CCPA).
+              {LEGAL_OPERATOR_STATEMENT} ThreadsWorks ("we", "our", "us") values your privacy. This Privacy Policy outlines our strict operational guidelines regarding the processing, security, and lifecycle of user data in connection with our Meta Threads publishing services. This policy is established to satisfy the transparency guidelines of the Meta General Developer Terms and California Consumer Privacy Act (CCPA).
             </p>
           </div>
 
@@ -164,7 +165,7 @@ export function TermsOfServiceModal({ isOpen, onClose }: ModalProps) {
           <div>
             <h4 className="text-sm font-bold text-text-primary mb-2">1. Binding Agreement</h4>
             <p className="text-text-secondary">
-              By registering an account and connecting your Meta Threads account with ThreadsWorks ("Service"), you explicitly agree to make usage of our capabilities according to these Terms of Service. If you do not agree to be bound by these legal policies, please cease using our software immediately.
+              {LEGAL_OPERATOR_STATEMENT} By registering an account and connecting your Meta Threads account with ThreadsWorks ("Service"), you explicitly agree to make usage of our capabilities according to these Terms of Service. If you do not agree to be bound by these legal policies, please cease using our software immediately.
             </p>
           </div>
 

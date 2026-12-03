@@ -317,3 +317,16 @@ test("shared public footer displays updated description and excludes Hook Genera
     );
   }
 });
+
+
+test("legal operator identity is visible in crawlable public HTML and legal pages", () => {
+  const statement = "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor.";
+  for (const route of PUBLIC_MARKETING_ROUTES) {
+    const html = renderPublicRouteHtml(BASE_TEMPLATE, route);
+    const footer = html.slice(html.indexOf("<footer"), html.indexOf("</footer>") + "</footer>".length);
+    assert.ok(footer.includes(statement), route.path + " missing visible operator in footer");
+    if (route.path === "/privacy" || route.path === "/terms") {
+      assert.ok(html.split("<footer")[0].includes(statement), route.path + " missing legal operator in policy body");
+    }
+  }
+});
