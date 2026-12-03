@@ -1,9 +1,9 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-03T11:12:04Z`  
+**Updated:** `2026-12-03T11:21:10Z`  
 **Execution Mode:** `continuous_integration`  
-**Queue Enabled (`main`):** `false`  
-**Controller State:** `disabled` (next prompt: `None`)  
+**Queue Enabled (`main`):** `true`  
+**Controller State:** `eligible` (next prompt: `14`)  
 **Prompts 14–31 Completed:** **`0 / 18`** (overall 13–31: `1 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
