@@ -39,10 +39,10 @@
 
 ## 3. Pull Request Status
 
-- **Merged into `main`:** PRs **#93**, **#95–#120**, **#122** (Prompt 13 Marketplace Improvements & Approved Roadmap V2.1)
-- **Closed as Superseded:** PRs **#86**, **#89**, **#91**, **#92**
+- **Merged into `main`:** PRs **#93**, **#95–#122** (Prompt 13 Marketplace Improvements & Roadmap V2.1 infrastructure), **#126** (`e434d81` — `threadsworks-dev-bot` identity & preview/WIF workflow guards)
+- **Closed as Superseded / Retired / Smoke Tests:** PRs **#86**, **#89**, **#91**, **#92**, **#124** (superseded by #126), **#125** (retired unnecessary broker), **#127** (superseded by `threadsworks-dev-bot`-authored evidence PR), **#128** (live stale-approval dismissal verified & closed without merge)
 - **Remaining Open Draft PRs:** **#87** (`productworks/intelligence-recovery`) and **#88** (`productworks/handoff-recovery`) — untouched
 
 ## Roadmap V2.1 execution
 
-The disabled controller tracks Prompt 13 at its authenticated preview QA and founder release gate. Use the existing PR #122 evidence and preview checkpoint before advancing to Prompt 14. See [controller operations](roadmap-v2.1/OPERATIONS.md).
+The disabled controller (`enabled: false`) tracks Prompt 13 at its authenticated preview QA and founder release gate. Dedicated non-admin `threadsworks-dev-bot` authentication, `preview` and `production` GitHub environment gates (`henkedouglas1-star` required reviewer, `can_admins_bypass: false`, `main`-only branch policy), live stale-approval dismissal (PR #128), and live atomic checkpoint/duplicate-claim/restart/stop-control checks are all verified. Keep autonomous execution disabled until founder-only GCP WIF/IAM verification, Antigravity Desktop UI one-shot `Run Now`, and authenticated Prompt 12/13 QA are recorded. See [controller operations](roadmap-v2.1/OPERATIONS.md).
