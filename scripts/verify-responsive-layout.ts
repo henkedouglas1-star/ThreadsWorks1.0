@@ -21,6 +21,7 @@
  *   # or: npx tsx scripts/verify-responsive-layout.ts [--chrome /path/to/chrome]
  */
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
@@ -238,10 +239,12 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
 
+  const profileDir = fs.mkdtempSync(path.join(tmpdir(), "threadsworks-layout-"));
   const chrome = spawn(
     chromeBin,
     [
       "--headless=new",
+      `--user-data-dir=${profileDir}`,
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
@@ -250,6 +253,10 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
     ],
     { stdio: ["ignore", "pipe", "pipe"] }
   );
+
+  chrome.once("close", () => {
+    void fs.promises.rm(profileDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  });
 
   let wsUrl: string | null = null;
   for (let i = 0; i < 40; i++) {
