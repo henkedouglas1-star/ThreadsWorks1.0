@@ -1,3 +1,5 @@
+import { normalizeThreadsScopes, requestedThreadsScopes, DEFAULT_THREADS_SCOPES } from "../lib/threadsScopes";
+export { DEFAULT_THREADS_SCOPES } from "../lib/threadsScopes";
 /**
  * Threads API Client Handler Utilities
  * Expert Senior Refactoring for Resolving Meta Authorization Error 4476002
@@ -33,7 +35,7 @@ export interface ThreadsConnectionInfo {
  * Standard production Meta Threads OAuth Scopes requested by ThreadsWorks.
  * Includes basic profile, content publishing, and analytics insights capabilities.
  */
-export const DEFAULT_THREADS_SCOPES = "threads_basic,threads_content_publish,threads_manage_insights,threads_read_replies,threads_manage_replies";
+
 
 // Memory cache for connection status to minimize Firestore read units and respect quota limits
 const connectionCache = new Map<string, { data: ThreadsConnectionInfo; timestamp: number }>();
@@ -154,13 +156,13 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
         localStorage.setItem(userKeyUsername, connData.threadsUsername || "threads_user");
         localStorage.removeItem("is_connected");
         localStorage.removeItem("threads_connected_username");
-        const rawScopes: string[] = connData.tokenMetadata?.grantedScopes || connData.grantedScopes || [];
+        const rawScopes = normalizeThreadsScopes(connData.tokenMetadata?.grantedScopes ?? connData.grantedScopes);
         const hasInsights = connData.tokenMetadata?.hasInsightsPermission !== undefined 
           ? Boolean(connData.tokenMetadata.hasInsightsPermission)
-          : (rawScopes.length === 0 || rawScopes.includes("threads_manage_insights"));
+          : rawScopes.includes("threads_manage_insights");
         const hasPublish = connData.tokenMetadata?.hasPublishPermission !== undefined
           ? Boolean(connData.tokenMetadata.hasPublishPermission)
-          : (rawScopes.length === 0 || rawScopes.includes("threads_content_publish"));
+          : rawScopes.includes("threads_content_publish");
 
         const info: ThreadsConnectionInfo = {
           connected: true,
@@ -285,8 +287,10 @@ export async function initiateThreadsOAuthFlow(options: {
   userId: string;
   returnTo?: string;
   scope?: string;
+  enableReplies?: boolean;
 }): Promise<{ success: boolean; data?: any; error?: string; cancelled?: boolean }> {
-  const { userId, returnTo = "/analytics", scope = DEFAULT_THREADS_SCOPES } = options;
+  const { userId, returnTo = "/analytics", enableReplies = false } = options;
+  const scope = requestedThreadsScopes(enableReplies);
   if (!userId) {
     return { success: false, error: "User is not authenticated." };
   }
@@ -297,7 +301,7 @@ export async function initiateThreadsOAuthFlow(options: {
     const res = await fetch("/api/threads/auth-url", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, returnTo, scope, origin: currentOrigin })
+      body: JSON.stringify({ userId, returnTo, scope, enableReplies, origin: currentOrigin })
     });
     if (res.ok) {
       const data = await res.json();
@@ -344,9 +348,9 @@ export async function initiateThreadsOAuthFlow(options: {
         const payload = event.data.payload || event.data.data || {};
         invalidateThreadsConnectionCache(userId);
 
-        const granted = payload.grantedScopes || ["threads_basic", "threads_content_publish", "threads_manage_insights"];
+        const granted = normalizeThreadsScopes(payload.grantedScopes);
         const hasInsights = Boolean(payload.hasInsightsPermission ?? granted.includes("threads_manage_insights"));
-        const hasPublish = Boolean(payload.hasPublishPermission ?? (granted.length === 0 || granted.includes("threads_content_publish")));
+        const hasPublish = Boolean(payload.hasPublishPermission ?? granted.includes("threads_content_publish"));
 
         const info: ThreadsConnectionInfo = {
           connected: true,
@@ -497,7 +501,7 @@ export async function checkThreadsPermissionsStatus(userId?: string): Promise<{
   const conn = await checkThreadsConnection(effectiveUserId);
   const granted = conn.grantedScopes || [];
   const hasInsights = Boolean(conn.hasInsightsPermission || granted.includes("threads_manage_insights"));
-  const hasPublish = Boolean(conn.hasPublishPermission || granted.includes("threads_content_publish") || granted.length === 0);
+  const hasPublish = Boolean(conn.hasPublishPermission || granted.includes("threads_content_publish"));
 
   return {
     connected: conn.connected,
