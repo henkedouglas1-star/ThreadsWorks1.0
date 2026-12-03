@@ -39,7 +39,7 @@ Read this file first at the start of any new session (Antigravity, Codex, or Cha
 
 ## Roadmap V2.1 execution
 
-The disabled controller (`enabled: false`) tracks Prompt 13 at its authenticated preview QA and founder release gate. Antigravity runtime authentication runs exclusively under the dedicated non-admin collaborator `threadsworks-dev-bot` (`id: 364348556`), and all GCP WIF workflows require founder actor plus `preview`/`production` environment gates. Keep autonomous execution disabled until live Google Cloud WIF/IAM isolation, Antigravity Desktop UI one-shot `Run Now`, and authenticated Prompt 12/13 release QA are verified. See [controller operations](roadmap-v2.1/OPERATIONS.md).
+The controller is adapted for **continuous sequential development** (`execution_mode: continuous_integration`, Prompts 14–31 consecutively on isolated integration branch `roadmap/v2.1-integration` with frozen milestone PRs at `15, 17, 23, 28, 31`, atomic remote lease `roadmap/v2.1-lock`, mobile progress dashboard `docs/roadmap-v2.1/PROGRESS.md`, and 2-tap mobile emergency stop `roadmap/v2.1-stop`). Prompt 13 development is reconciled as `engineering_complete` (PR #122 `6a506a9`) while its production release status remains independently tracked as `preview_ready` (`threadsworks-00307-viw`). The queue remains **`enabled: false`** until live Google Cloud WIF/IAM credential isolation is verified and explicitly authorized by the founder. See [controller operations](roadmap-v2.1/OPERATIONS.md).
 
 ### Verified activation evidence (`threadsworks-dev-bot`)
 
