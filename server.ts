@@ -10287,6 +10287,29 @@ app.get("/api/threads/status", async (req, res) => {
   }
 });
 
+async function validateThreadsOAuthState(raw: unknown): Promise<{userId: string; returnTo: string; origin: string; nonce: string} | null> {
+  if (typeof raw !== "string" || raw.length > 4096) return null;
+  const pieces = raw.split(".");
+  if (pieces.length !== 2 || !pieces.every(p => /^[A-Za-z0-9_-]+$/.test(p))) return null;
+  const [payload, signature] = pieces;
+  try {
+    const config = await getThreadsConfig();
+    const signingSecret = String(config.appSecret || "").trim();
+    if (!signingSecret) return null;
+    const expected = createHmac("sha256", signingSecret).update(payload).digest("base64url");
+    const a = Buffer.from(signature);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (typeof decoded.userId !== "string" || !decoded.userId.trim() || !/^[a-f0-9]{24}$/.test(decoded.nonce) || typeof decoded.ts !== "number" || !Number.isFinite(decoded.ts)) return null;
+    const age = Date.now() - decoded.ts;
+    if (age < -60000 || age > 20 * 60000) return null;
+    const origin = sanitizeOAuthOrigin(decoded.origin);
+    if (!origin) return null;
+    return { userId: decoded.userId, returnTo: sanitizeReturnTo(decoded.returnTo), origin, nonce: decoded.nonce };
+  } catch { return null; }
+}
+
 // 6. Obtain Real Threads OAuth authorization URL (Supporting both GET and POST with returnTo preservation)
 const handleThreadsAuthUrl = async (req: express.Request, res: express.Response) => {
   const rawUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query.userId);
@@ -10305,6 +10328,7 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
 
     const rawOrigin = req.body?.origin || req.headers.origin || req.headers.referer || "";
     const origin = sanitizeOAuthOrigin(rawOrigin);
+    if (!origin) return res.status(400).json({ error: "Untrusted OAuth origin." });
 
     const statePayload = {
       userId: String(rawUserId),
@@ -10315,9 +10339,8 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
     };
     const payloadB64 = Buffer.from(JSON.stringify(statePayload)).toString("base64url");
     const signingSecret = String(config.appSecret || "").trim();
-    const stateStr = signingSecret
-      ? `${payloadB64}.${createHmac("sha256", signingSecret).update(payloadB64).digest("base64url")}`
-      : payloadB64;
+    if (!signingSecret) return res.status(503).json({ error: "OAuth configuration unavailable." });
+    const stateStr = `${payloadB64}.${createHmac("sha256", signingSecret).update(payloadB64).digest("base64url")}`;
 
     logOAuthDiagnostic("oauth_started", {
       userId: String(rawUserId),
@@ -10511,14 +10534,16 @@ app.all("/api/threads/verify-connection", async (req, res) => {
 // 8. Exchange OAuth code for access token via direct JSON payload fetch
 app.post("/api/threads/exchange-code", async (req, res) => {
   try {
-    const { code, returnTo } = req.body;
+    const { code, state } = req.body;
     const targetUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
     if (!targetUserId) return;
     if (!code) {
       return res.status(400).json({ error: "Missing authorization code parameter" });
     }
 
-    const safeReturnTo = sanitizeReturnTo(returnTo);
+    const verifiedState = await validateThreadsOAuthState(state);
+    if (!verifiedState || verifiedState.userId !== targetUserId) return res.status(403).json({ error: "Invalid or expired OAuth session. Reconnect Threads." });
+    const safeReturnTo = verifiedState.returnTo;
     const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
     const config = await getThreadsConfig();
     const clientId = config.appId || "2270750866796278";
@@ -10739,48 +10764,13 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
   const { code, state: rawState, error, error_reason, error_description } = req.query;
   const rawStateStr = typeof rawState === "string" ? rawState : "";
 
-  let stateValid = false;
-  let parsedState: { userId: string; returnTo: string; origin?: string; nonce?: string; ts?: number } = {
-    userId: "",
-    returnTo: "/analytics"
-  };
-
-  try {
-    const config = await getThreadsConfig();
-    const signingSecret = String(config.appSecret || "").trim();
-    if (signingSecret && rawStateStr.includes(".")) {
-      const [payloadB64, providedSig] = rawStateStr.split(".");
-      if (payloadB64 && providedSig) {
-        const expectedSig = createHmac("sha256", signingSecret).update(payloadB64).digest("base64url");
-        const a = Buffer.from(providedSig, "utf8");
-        const b = Buffer.from(expectedSig, "utf8");
-        if (a.length === b.length && timingSafeEqual(a, b)) {
-          const decoded = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8"));
-          const ageMs = typeof decoded?.ts === "number" ? Date.now() - decoded.ts : Infinity;
-          if (decoded && typeof decoded.userId === "string" && decoded.userId.trim() && ageMs >= -60_000 && ageMs <= 20 * 60_000) {
-            parsedState = {
-              userId: String(decoded.userId),
-              returnTo: sanitizeReturnTo(decoded.returnTo),
-              origin: sanitizeOAuthOrigin(decoded.origin) || undefined,
-              nonce: decoded.nonce,
-              ts: decoded.ts
-            };
-            stateValid = true;
-          }
-        }
-      }
-    } else if (!signingSecret && rawStateStr) {
-      const legacy = parseOAuthState(rawStateStr);
-      parsedState = { ...legacy, origin: sanitizeOAuthOrigin(legacy.origin) || undefined };
-      stateValid = Boolean(parsedState.userId);
-    }
-  } catch {
-    stateValid = false;
-  }
+  const parsed = await validateThreadsOAuthState(rawStateStr);
+  const stateValid = parsed !== null;
+  const parsedState = parsed ?? { userId: "", returnTo: "/analytics", origin: "" };
 
   const { userId, returnTo, origin } = parsedState;
   const safeReturnTo = sanitizeReturnTo(returnTo);
-  const appOrigin = sanitizeOAuthOrigin(origin) || sanitizeOAuthOrigin(req.headers.referer);
+  const appOrigin = sanitizeOAuthOrigin(origin);
 
   logOAuthDiagnostic("oauth_callback_received", {
     hasCode: Boolean(code),
@@ -10818,8 +10808,8 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
 
   // Redirect directly to the active ThreadsWorks application with the authorization CODE
   const redirectTarget = appOrigin 
-    ? `${appOrigin}${safeReturnTo}?code=${encodeURIComponent(String(code))}`
-    : `${safeReturnTo}?code=${encodeURIComponent(String(code))}`;
+    ? `${appOrigin}${safeReturnTo}?code=${encodeURIComponent(String(code))}&state=${encodeURIComponent(rawStateStr)}`
+    : `${safeReturnTo}?code=${encodeURIComponent(String(code))}&state=${encodeURIComponent(rawStateStr)}`;
 
   return res.redirect(302, redirectTarget);
 });
