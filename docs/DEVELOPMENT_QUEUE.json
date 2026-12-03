@@ -3,6 +3,24 @@
   "roadmap": "V2.1",
   "repository": "henkedouglas1-star/ThreadsWorks1.0",
   "enabled": false,
+  "execution_mode": "continuous_integration",
+  "integration_branch": "roadmap/v2.1-integration",
+  "lock_branch": "roadmap/v2.1-lock",
+  "stop_branch": "roadmap/v2.1-stop",
+  "milestones": [
+    15,
+    17,
+    23,
+    28,
+    31
+  ],
+  "max_attempts_per_prompt": 3,
+  "retry_backoff_seconds": [
+    30,
+    60,
+    120
+  ],
+  "lease_ttl_seconds": 5400,
   "baseline": {
     "prompt": 12,
     "status": "reported_live",
@@ -17,17 +35,30 @@
       "depends_on": [
         12
       ],
-      "status": "awaiting_review",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "feat/prompt13-marketplace-improvements",
       "pr": 122,
+      "milestone_pr": 122,
       "commit": "6a506a92652912e93e309fb3512d740379fdf2e8",
-      "tests": null,
-      "blockers": [
-        "Authenticated preview QA, founder release approval and post-release verification outstanding. Reconcile existing work before advancement."
-      ],
+      "tests": {
+        "typescript": "npm run lint PASS (0 errors)",
+        "authentication": "npm run test:auth 23/23 PASS",
+        "regression": "THREADSWORKS_TEST_OFFLINE=1 npm test 480/480 PASS; test:voice 13/13 PASS",
+        "production_build": "npm run build PASS (2460 Vite modules, 16 prerendered pages)",
+        "server_syntax": "node --check dist/server.cjs PASS",
+        "responsive": "npm run test:layout 56/56 PASS (320-1440px x 3 tiers x 2 themes)",
+        "feature_tests": "tests/marketplaceImprovementsPrompt13.test.ts 6/6 + tests/freeMarketplace.test.ts 9/9 PASS",
+        "authorization": "5/5 creator & moderation /me/* endpoints verified 401 unauthenticated; owner moderation gated via hasOwnerEntitlement",
+        "ci": "PR #122 run 47064557113 PASS + main push run 47064810898 PASS",
+        "documentation": "Updated NEXT_SESSION, CURRENT_STATE, DEVELOPMENT_LOG, SUCCESS_ROADMAP in PR #122/#123/#129"
+      },
+      "blockers": [],
       "release_status": "preview_ready",
-      "checkpoint": "Preview threadsworks-00307-viw, documented in PR #123"
+      "release_blockers": [
+        "Authenticated preview QA, founder release approval and post-release verification outstanding for threadsworks-00307-viw."
+      ],
+      "checkpoint": "Merged to main in PR #122 (6a506a9); zero-traffic preview threadsworks-00307-viw live (run 47065855995)"
     },
     {
       "id": 14,
@@ -40,10 +71,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 15,
@@ -56,10 +89,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 16,
@@ -72,10 +107,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 17,
@@ -88,10 +125,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 18,
@@ -104,10 +143,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 19,
@@ -120,10 +161,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 20,
@@ -136,10 +179,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 21,
@@ -152,10 +197,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 22,
@@ -168,10 +215,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 23,
@@ -184,10 +233,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 24,
@@ -200,10 +251,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 25,
@@ -216,10 +269,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 26,
@@ -232,10 +287,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 27,
@@ -248,10 +305,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 28,
@@ -264,10 +323,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 29,
@@ -280,10 +341,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 30,
@@ -296,10 +359,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     },
     {
       "id": 31,
@@ -312,10 +377,12 @@
       "attempts": 0,
       "branch": null,
       "pr": null,
+      "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
-      "release_status": "not_built"
+      "release_status": "not_built",
+      "release_blockers": []
     }
   ]
 }
