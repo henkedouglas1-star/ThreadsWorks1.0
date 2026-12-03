@@ -29,10 +29,25 @@ def _complete_tests() -> dict[str, str]:
 
 class RoadmapTests(unittest.TestCase):
     def setUp(self):
-        self.q = json.loads((ROOT / QUEUE).read_text(encoding="utf-8"))
+        self.live_q = json.loads((ROOT / QUEUE).read_text(encoding="utf-8"))
+        self.q = copy.deepcopy(self.live_q)
         self.q["enabled"] = True
+        for task in self.q["tasks"]:
+            if task["id"] >= 14:
+                task["status"] = "pending"
+                task["attempts"] = 0
+                task["branch"] = None
+                task["pr"] = None
+                task["milestone_pr"] = None
+                task["commit"] = None
+                task["tests"] = {}
+                task["blockers"] = []
+                task["release_status"] = "not_built"
+                task["release_blockers"] = []
+                task["checkpoint"] = None
 
     def test_integrity_and_branch_safety(self):
+        validate(ROOT, self.live_q)
         validate(ROOT, self.q)
 
         broken_dep = copy.deepcopy(self.q)
