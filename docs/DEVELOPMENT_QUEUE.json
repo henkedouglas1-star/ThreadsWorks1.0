@@ -100,19 +100,31 @@
       "depends_on": [
         14
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "8443d307ee003199320f33f778e14e1d3f806ad3",
+      "tests": {
+        "authentication": "npm run test:auth 23/23 PASS",
+        "authorization": "All /api/ecosystem/first-sale-* endpoints require verified Firebase Bearer token; verified_first_sale rejects self-report/skip",
+        "ci": "Frozen Milestone 14-15 PR triggers validate, roadmap, and engineering CI",
+        "documentation": "Updated docs/DEVELOPMENT_LOG.md, DEVELOPMENT_QUEUE.json, and PROGRESS.md",
+        "feature_tests": "tests/firstSaleEnginePrompt15.test.ts 3/3 + tests/contentPaysUsEcosystem.test.ts 7/7 PASS",
+        "production_build": "npm run build PASS (16 prerendered pages + dist/server.cjs)",
+        "regression": "THREADSWORKS_TEST_OFFLINE=1 npm test 487/487 PASS; test:voice 13/13 PASS",
+        "responsive": "npm run test:layout 56/56 PASS",
+        "server_syntax": "node --check dist/server.cjs PASS",
+        "typescript": "npm run lint PASS (0 errors)"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261203T114515Z",
-      "updated_at": "2026-12-03T11:59:29Z",
-      "checkpoint": "Implementing Prompt 15 \u2014 First Sale Engine & Success Score"
+      "updated_at": "2026-12-03T12:08:08Z",
+      "checkpoint": "Prompt 15 engineering complete on roadmap/v2.1-integration (8443d307ee003199320f33f778e14e1d3f806ad3); 487/487 tests + 56/56 layout PASS",
+      "completed_at": "2026-12-03T12:08:08Z"
     },
     {
       "id": 16,
