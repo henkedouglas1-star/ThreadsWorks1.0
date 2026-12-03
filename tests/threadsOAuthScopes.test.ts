@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DEFAULT_THREADS_SCOPES, requestedThreadsScopes, normalizeThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants } from "../src/lib/threadsScopes";
+import { DEFAULT_THREADS_SCOPES, requestedThreadsScopes, normalizeThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "../src/lib/threadsScopes";
 
 const core = ["threads_basic", "threads_content_publish", "threads_manage_insights"];
 const replies = ["threads_read_replies", "threads_manage_replies"];
@@ -33,7 +33,20 @@ test("verified grant response preserves existing reply grants and honors revocat
   assert.equal(parseThreadsTokenGrants({error:{code:190}}, "123"), null);
 });
 
-test("server and browser entry points use the shared scope contract", () => {
+test("OAuth callback origin allowlist blocks open redirects and accepts trusted hosts", () => {
+  assert.equal(sanitizeOAuthOrigin("https://threadsworks.com/analytics"), "https://threadsworks.com");
+  assert.equal(sanitizeOAuthOrigin("https://www.threadsworks.com"), "https://www.threadsworks.com");
+  assert.equal(sanitizeOAuthOrigin("https://preview.threadsworks.com"), "https://preview.threadsworks.com");
+  assert.equal(sanitizeOAuthOrigin("https://threadsworks-preview.us-west2.run.app"), "https://threadsworks-preview.us-west2.run.app");
+  assert.equal(sanitizeOAuthOrigin("http://localhost:3000"), "http://localhost:3000");
+  assert.equal(sanitizeOAuthOrigin("https://evil.example"), "");
+  assert.equal(sanitizeOAuthOrigin("https://threadsworks.com.evil.example"), "");
+  assert.equal(sanitizeOAuthOrigin("http://threadsworks.com"), "");
+  assert.equal(sanitizeOAuthOrigin("javascript:alert(1)"), "");
+  assert.equal(sanitizeOAuthOrigin(undefined), "");
+});
+
+test("server and browser entry points use the shared scope contract and safe Firestore merges", () => {
   const server = readFileSync("server.ts", "utf8");
   const client = readFileSync("src/utils/threadsApi.ts", "utf8");
   const app = readFileSync("src/App.tsx", "utf8");
@@ -44,6 +57,12 @@ test("server and browser entry points use the shared scope contract", () => {
   assert.ok(server.includes("if (grantsVerified)"));
   assert.ok(server.includes("if (!grantsVerified)"));
   assert.ok(!server.includes('grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish")'));
+  // Ensure Firestore set({ merge: true }) uses nested tokenMetadata rather than dotted top-level keys
+  assert.ok(!server.includes('"tokenMetadata.grantedScopes"'));
+  // Ensure OAuth state is HMAC-signed and callback verifies signature + origin allowlist
+  assert.ok(server.includes('createHmac("sha256", signingSecret)'));
+  assert.ok(server.includes("timingSafeEqual(a, b)"));
+  assert.ok(server.includes("sanitizeOAuthOrigin(origin)"));
 });
 
 test("OAuth identity checks require verified Firebase tokens before connection mutation", () => {

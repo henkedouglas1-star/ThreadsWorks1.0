@@ -1,4 +1,5 @@
-import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants } from "./src/lib/threadsScopes";
+import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "./src/lib/threadsScopes";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
@@ -10303,21 +10304,20 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
     const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
 
     const rawOrigin = req.body?.origin || req.headers.origin || req.headers.referer || "";
-    let origin = "";
-    if (typeof rawOrigin === "string" && rawOrigin.startsWith("http")) {
-      try {
-        origin = new URL(rawOrigin).origin;
-      } catch (e) {}
-    }
+    const origin = sanitizeOAuthOrigin(rawOrigin);
 
     const statePayload = {
       userId: String(rawUserId),
       returnTo: safeReturnTo,
-      origin: origin,
-      nonce: Math.random().toString(36).substring(2, 10),
+      origin,
+      nonce: randomBytes(12).toString("hex"),
       ts: Date.now()
     };
-    const stateStr = Buffer.from(JSON.stringify(statePayload)).toString("base64url");
+    const payloadB64 = Buffer.from(JSON.stringify(statePayload)).toString("base64url");
+    const signingSecret = String(config.appSecret || "").trim();
+    const stateStr = signingSecret
+      ? `${payloadB64}.${createHmac("sha256", signingSecret).update(payloadB64).digest("base64url")}`
+      : payloadB64;
 
     logOAuthDiagnostic("oauth_started", {
       userId: String(rawUserId),
@@ -10475,9 +10475,11 @@ app.all("/api/threads/verify-connection", async (req, res) => {
       const updateData = {
         verificationStatus: "verified",
         lastVerifiedAt: new Date().toISOString(),
-        "tokenMetadata.grantedScopes": liveScopes,
-        "tokenMetadata.hasInsightsPermission": hasInsights,
-        "tokenMetadata.hasPublishPermission": hasPublish
+        tokenMetadata: {
+          grantedScopes: liveScopes,
+          hasInsightsPermission: hasInsights,
+          hasPublishPermission: hasPublish
+        }
       };
       if (serverDb) {
         try {
@@ -10703,9 +10705,11 @@ app.all("/api/threads/permissions", async (req, res) => {
     if (grantsVerified) {
       try {
         const updateData = {
-          "tokenMetadata.grantedScopes": liveScopes,
-          "tokenMetadata.hasInsightsPermission": hasInsights,
-          "tokenMetadata.hasPublishPermission": hasPublish
+          tokenMetadata: {
+            grantedScopes: liveScopes,
+            hasInsightsPermission: hasInsights,
+            hasPublishPermission: hasPublish
+          }
         };
         if (serverDb) {
           try {
@@ -10733,19 +10737,55 @@ app.all("/api/threads/permissions", async (req, res) => {
 // 10. Official Meta Threads OAuth Callback Redirection URL
 app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/threads/callback/"], async (req, res) => {
   const { code, state: rawState, error, error_reason, error_description } = req.query;
-  const { userId, returnTo, origin } = parseOAuthState(rawState as string);
-  const safeReturnTo = sanitizeReturnTo(returnTo);
+  const rawStateStr = typeof rawState === "string" ? rawState : "";
 
-  let appOrigin = origin || "";
-  if (!appOrigin && req.headers.referer) {
-    try {
-      appOrigin = new URL(req.headers.referer as string).origin;
-    } catch (e) {}
+  let stateValid = false;
+  let parsedState: { userId: string; returnTo: string; origin?: string; nonce?: string; ts?: number } = {
+    userId: "",
+    returnTo: "/analytics"
+  };
+
+  try {
+    const config = await getThreadsConfig();
+    const signingSecret = String(config.appSecret || "").trim();
+    if (signingSecret && rawStateStr.includes(".")) {
+      const [payloadB64, providedSig] = rawStateStr.split(".");
+      if (payloadB64 && providedSig) {
+        const expectedSig = createHmac("sha256", signingSecret).update(payloadB64).digest("base64url");
+        const a = Buffer.from(providedSig, "utf8");
+        const b = Buffer.from(expectedSig, "utf8");
+        if (a.length === b.length && timingSafeEqual(a, b)) {
+          const decoded = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8"));
+          const ageMs = typeof decoded?.ts === "number" ? Date.now() - decoded.ts : Infinity;
+          if (decoded && typeof decoded.userId === "string" && decoded.userId.trim() && ageMs >= -60_000 && ageMs <= 20 * 60_000) {
+            parsedState = {
+              userId: String(decoded.userId),
+              returnTo: sanitizeReturnTo(decoded.returnTo),
+              origin: sanitizeOAuthOrigin(decoded.origin) || undefined,
+              nonce: decoded.nonce,
+              ts: decoded.ts
+            };
+            stateValid = true;
+          }
+        }
+      }
+    } else if (!signingSecret && rawStateStr) {
+      const legacy = parseOAuthState(rawStateStr);
+      parsedState = { ...legacy, origin: sanitizeOAuthOrigin(legacy.origin) || undefined };
+      stateValid = Boolean(parsedState.userId);
+    }
+  } catch {
+    stateValid = false;
   }
+
+  const { userId, returnTo, origin } = parsedState;
+  const safeReturnTo = sanitizeReturnTo(returnTo);
+  const appOrigin = sanitizeOAuthOrigin(origin) || sanitizeOAuthOrigin(req.headers.referer);
 
   logOAuthDiagnostic("oauth_callback_received", {
     hasCode: Boolean(code),
-    hasState: Boolean(rawState),
+    hasState: Boolean(rawStateStr),
+    stateValid,
     userId,
     appOrigin,
     returnTo: safeReturnTo,
@@ -10764,12 +10804,12 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
     return res.redirect(302, cancelTarget);
   }
 
-  if (!code || !rawState) {
-    logOAuthDiagnostic("oauth_error", { error: "Missing authorization code or state parameter." });
+  if (!code || !rawStateStr || !stateValid) {
+    logOAuthDiagnostic("oauth_error", { error: "Missing or invalid OAuth state/code parameter." });
 
     const errorTarget = appOrigin 
-      ? `${appOrigin}${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Missing OAuth parameters")}`
-      : `${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Missing OAuth parameters")}`;
+      ? `${appOrigin}${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Invalid or expired OAuth session. Please try connecting again.")}`
+      : `${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Invalid or expired OAuth session. Please try connecting again.")}`;
 
     return res.redirect(302, errorTarget);
   }

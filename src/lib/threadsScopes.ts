@@ -24,3 +24,35 @@ export function parseThreadsTokenGrants(payload: unknown, expectedAppId: string)
   if (data.is_valid !== true || !Array.isArray(data.scopes)) return null;
   return normalizeThreadsScopes(data.scopes);
 }
+
+/**
+ * Strictly allowlists OAuth callback redirect origins to ThreadsWorks domains,
+ * Cloud Run preview hosts, and local development origins. Returns "" for any
+ * untrusted or malformed origin so callbacks fall back to a same-host relative path.
+ */
+export function sanitizeOAuthOrigin(rawOrigin: unknown): string {
+  if (typeof rawOrigin !== "string") return "";
+  const trimmed = rawOrigin.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === "https:") {
+      if (
+        host === "threadsworks.com" ||
+        host === "www.threadsworks.com" ||
+        host.endsWith(".threadsworks.com") ||
+        host.endsWith(".run.app")
+      ) {
+        return parsed.origin;
+      }
+      return "";
+    }
+    if (parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) {
+      return parsed.origin;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
