@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 15

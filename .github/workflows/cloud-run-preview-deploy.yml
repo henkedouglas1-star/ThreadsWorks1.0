@@ -20,22 +20,6 @@ on:
         required: false
         default: true
         type: boolean
-  workflow_call:
-    inputs:
-      image_digest:
-        required: true
-        type: string
-      source_commit:
-        required: true
-        type: string
-      preview_tag:
-        required: false
-        default: "preview"
-        type: string
-      configure_founder_uid_if_authorized:
-        required: false
-        default: true
-        type: boolean
 
 permissions:
   contents: read
@@ -48,7 +32,8 @@ concurrency:
 
 jobs:
   deploy-preview:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
+    environment: preview
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
