@@ -1,6 +1,6 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-03T12:38:58Z`  
+**Updated:** `2026-12-03T12:39:04Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
 **Controller State:** `eligible` (next prompt: `18`)  
@@ -21,8 +21,8 @@
 | 13 | Marketplace Improvements | `engineering_complete` | `preview_ready` | 0/3 | #122 | `6a506a9` | Merged to main in PR #122 (6a506a9); zero-traffic preview threadsworks-00307-viw live (... |
 | 14 | Shared Intelligence & Memory | `engineering_complete` | `not_built` | 0/3 | #132 | `bc0f5c8` | Prompt 14 engineering complete on roadmap/v2.1-integration (bc0f5c84c2f8d62193fbbfa3d95... |
 | 15 | First Sale Engine & Success Score | `engineering_complete` | `not_built` | 0/3 | #132 | `8443d30` | Prompt 15 engineering complete on roadmap/v2.1-integration (8443d307ee003199320f33f778e... |
-| 16 | OfferWorks & SalesWorks | `engineering_complete` | `not_built` | 0/3 | — | `d265522` | Prompt 16 engineering complete (d265522f838d999bfc6fb593d2bb45caa5803baa): OfferWorks v... |
-| 17 | Paid Marketplace & DeliveryWorks | `engineering_complete` | `not_built` | 0/3 | — | `8805dcd` | Prompt 17 engineering complete (8805dcd0d75ad57ae6af2988e93511b8b56e9094): Paid Marketp... |
+| 16 | OfferWorks & SalesWorks | `engineering_complete` | `not_built` | 0/3 | #133 | `d265522` | Prompt 16 engineering complete (d265522f838d999bfc6fb593d2bb45caa5803baa): OfferWorks v... |
+| 17 | Paid Marketplace & DeliveryWorks | `engineering_complete` | `not_built` | 0/3 | #133 | `8805dcd` | Prompt 17 engineering complete (8805dcd0d75ad57ae6af2988e93511b8b56e9094): Paid Marketp... |
 | 18 | ProductWorks Expansion | `pending` | `not_built` | 0/3 | — | — | — |
 | 19 | FunnelWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 20 | Content Intelligence | `pending` | `not_built` | 0/3 | — | — | — |
