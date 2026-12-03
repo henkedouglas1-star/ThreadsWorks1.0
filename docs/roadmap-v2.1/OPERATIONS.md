@@ -35,7 +35,7 @@ In the Antigravity App, /automation starts the documented setup conversation. Ea
 
 ## Restricted development identity
 
-Use a private GitHub App installed only on ThreadsWorks1.0. Grant Contents and Pull requests read/write, Actions read, and the mandatory Metadata read. Leave all other repository, organization and account permissions unset, including Workflows, Administration, Environments, Deployments and Secrets. Leave webhooks disabled. Keep the App off bypass lists and production reviewer lists. A dedicated user would add another interactive login and repository role to maintain.
+GitHub confirmed installation of the private ThreadsWorks Antigravity Dev App on ThreadsWorks1.0 only (installation 188567726). Its installation screen listed Actions and Metadata read access plus Contents and Pull requests read/write. Runtime authentication and the App-authored smoke test remain pending. Grant Contents and Pull requests read/write, Actions read, and the mandatory Metadata read. Leave all other repository, organization and account permissions unset, including Workflows, Administration, Environments, Deployments and Secrets. Leave webhooks disabled. Keep the App off bypass lists and production reviewer lists. A dedicated user would add another interactive login and repository role to maintain.
 
 Keep the signing key in an administrator-controlled broker outside the agent workspace. Give the isolated Antigravity process a short-lived installation token through its credential helper or process environment. Keep owner credentials, cloud CLI sessions, cloud metadata credentials and signing keys out of that environment. Record only the App slug, installation ID, selected repository, effective permission names, expiry interval and verification results.
 
