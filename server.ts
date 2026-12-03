@@ -11652,6 +11652,19 @@ export async function publishToThreads(options: PublishToThreadsOptions): Promis
     };
   }
 
+  // Explicit replies require live reply permission. Self-thread continuation is ordinary publishing.
+  if (replyToId) {
+    const grants = await determineLiveThreadsScopes(accessToken);
+    if (!grants.grantsVerified || !grants.scopes.includes("threads_manage_replies")) {
+      return {
+        success: false,
+        error: "Reply permission is unavailable. Copy your response into Threads or reconnect with reply access when available.",
+        errorType: "AUTH_ERROR",
+        isTransient: !grants.grantsVerified
+      };
+    }
+  }
+
   // 2. Parse and clean parts list
   let partsList: string[] = [];
   if (parts && Array.isArray(parts)) {
