@@ -314,5 +314,25 @@ Permanent chronological log maintained across all AI and human development sessi
   - Zero-Traffic Preview (`cloud-run-preview-deploy.yml`, Run `47065855995` — PASS in 51s): **`threadsworks-00307-viw`** (`0%` prod traffic, `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, **16/16** smoke PASS + **5/5** live Firestore listings verified `zeroBytes: 0` & `withShortDesc: 5` + **5/5** new creator/moderation auth guards `401`).
   - **Production Untouched:** **`threadsworks-00305-fer`** confirmed active at `100%` traffic on `https://threadsworks.com` and preserved as rollback target pending explicit founder promotion approval.
 
+---
+
+## Session 14 — 2026-12-03 (Google Antigravity — Restricted `threadsworks-dev-bot` Identity, Preview/WIF Guards & Live Activation Verification)
+
+### Summary
+- **Dedicated Non-Admin Development Identity (`threadsworks-dev-bot`, `id: 364348556`):**
+  - Confirmed Antigravity Desktop executes in a Google-managed remote Linux VM without platform caller-secret/OIDC injection; stopped before provisioning Cloud Run/Secret Manager broker infrastructure and retired unnecessary PR #125 after preserving its repository-list validation hardening (`6f61a03`) in `docs/roadmap-v2.1/OPERATIONS.md`.
+  - Revoked founder (`henkedouglas1-star`) GitHub App authorization (`HTTP 401` verified) and reconnected Antigravity exclusively to `threadsworks-dev-bot` (`write` collaborator on `ThreadsWorks1.0` only; `admin: false`, `maintain: false`, `HTTP 403` on `branches/main/protection`, zero access to other founder repos, zero GCP/Firebase/Stripe/Gemini credentials in VM).
+- **Preview Approval & WIF Workflow Hardening (`PR #126` — merged at `e434d81` via independent founder approval):**
+  - Audited all 8 workflows in `.github/workflows/`; removed unused `workflow_call` from `cloud-run-preview-deploy.yml`; enforced `environment: preview` + `github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'` across `cloud-run-preview-deploy.yml`, `cloud-run-build.yml` (`publish`), `cloud-run-connection.yml`, and `cloud-run-release-inspection.yml`; added founder actor guard to `cloud-run-production-promote.yml` and `repair-lockfile.yml`; locked invariants in `tests/previewReleaseVerification.test.ts`.
+  - Retired PR #124 (superseded by PR #126) and PR #125 (retired broker).
+  - Verified live GitHub Environments: both `preview` and `production` enforce `henkedouglas1-star` required reviewer, `can_admins_bypass: false`, and explicit `main`-only deployment branch policy.
+- **Live Activation Verifications Under `threadsworks-dev-bot`:**
+  - **Stale-Approval Dismissal (PR #128, closed without merging):** Opened harmless smoke PR #128 (`smoke/stale-approval-dismissal-test`, commit `38bd46e9191c0b72d1333e83247f920c4c5f3efb`; `roadmap` PASS 7s, `validate` PASS 58s). `henkedouglas1-star` approved (`PRR_kwDOV5Jia88AAAABb6o8eA`, `reviewDecision: APPROVED`). `threadsworks-dev-bot` pushed follow-up commit `500ab8216d4cdce40e1a58e959c3436f71c6a8de`; GitHub automatically transitioned `PRR_kwDOV5Jia88AAAABb6o8eA` to `DISMISSED` and `reviewDecision` to `REVIEW_REQUIRED`. PR #128 was closed without merge and `smoke/stale-approval-dismissal-test` deleted.
+  - **Identity Persistence, Stop Controls, Checkpoint Recovery & Duplicate Claim Prevention:** Verified `threadsworks-dev-bot` persisted across session restart and two clean clones; `controller.py` returned `disabled`, `--claim` exited `1` (`Claim refused: disabled`), `test_controller.py` **4/4 PASS**, `gh pr checks 126 --required` passed under `threadsworks-dev-bot`, Invocation #1 atomically created `38bd46e` via `--force-with-lease=<ref>:`, Invocation #2 competing duplicate claim (`fa8aae2`) was rejected by GitHub (`stale info`), and Invocation #2 recovered exact checkpoint `38bd46e`.
+- **PR #127 Replacement & Remaining Founder Gates:**
+  - Preserved all PR #127 release-readiness and environment-gate evidence in a `threadsworks-dev-bot`-authored replacement PR and retired founder-authored PR #127.
+  - Autonomous queue (`docs/DEVELOPMENT_QUEUE.json`) remains **`enabled: false`**; production **`threadsworks-00305-fer`** remains untouched. Remaining founder-only checks: (1) GCP Console WIF/IAM policy verification with redacted evidence, (2) Antigravity Desktop UI one-shot read-only `Run Now` check (recurring OFF), and (3) Prompt 12/13 authenticated QA & release approval.
+
+
 
 
