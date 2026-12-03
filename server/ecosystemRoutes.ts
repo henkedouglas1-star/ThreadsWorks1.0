@@ -48,6 +48,22 @@ import {
   saveFirstSaleStepOverride,
   saveWeeklyReview
 } from "./firstSaleSuccessService";
+import {
+  OFFERWORKS_COLLECTION,
+  OfferSalesError,
+  createOffer,
+  createOfferHandoffDraft,
+  createOrDeduplicateCrmContact,
+  deduplicateUserContacts,
+  generateGroundedOfferDraft,
+  generateSalesContactDraft,
+  getOfferById,
+  listCrmContacts,
+  listOffers,
+  restoreOfferRevision,
+  updateCrmContact,
+  updateOffer
+} from "./offerSalesService";
 import { getToolDefinition } from "../src/data/ecosystemToolRegistry";
 import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
@@ -777,83 +793,183 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   });
 
   // =========================================================================
-  // 3. SALESWORKS CRM & FUNNELWORKS LEAD CAPTURE
+  // 3. OFFERWORKS & SALESWORKS CRM (Prompt 16 — Canonical Offer & Lead Records)
   // =========================================================================
+  const runOptionalDraftAi = async (prompt: string): Promise<string | null> => {
+    if (!process.env.GEMINI_API_KEY || process.env.THREADSWORKS_TEST_OFFLINE === "1") {
+      return null;
+    }
+    try {
+      const response = await callGenerateContentWithRetry(
+        getAI(),
+        {
+          model: process.env.ECOSYSTEM_AI_MODEL || "gemini-2.5-flash",
+          contents: prompt,
+          config: { maxOutputTokens: 1200 }
+        },
+        1
+      );
+      return typeof response?.text === "string" ? response.text : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleOfferSalesError = (res: express.Response, err: unknown) => {
+    if (err instanceof OfferSalesError) {
+      return res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.meta || {})
+      });
+    }
+    return res.status(500).json({ error: "OfferWorks/SalesWorks operation failed." });
+  };
+
+  router.get("/offers", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offers = await listOffers(db, caller.uid, {
+        projectId: typeof req.query.projectId === "string" ? req.query.projectId : undefined,
+        productId: typeof req.query.productId === "string" ? req.query.productId : undefined,
+        includeArchived: req.query.includeArchived === "true"
+      });
+      return res.json({ offers });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers/draft", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await generateGroundedOfferDraft(db, caller.uid, req.body || {}, runOptionalDraftAi);
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offer = await createOffer(db, caller.uid, req.body || {});
+      return res.status(201).json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.get("/offers/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offer = await getOfferById(db, caller.uid, req.params.id);
+      return res.json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.put("/offers/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offer = await updateOffer(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers/:id/restore/:version", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const targetVersion = Number(req.params.version);
+      if (!Number.isInteger(targetVersion) || targetVersion < 1) {
+        return res.status(400).json({ error: "Valid revision version number is required." });
+      }
+      const offer = await restoreOfferRevision(db, caller.uid, req.params.id, targetVersion);
+      return res.json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers/:id/handoff", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const target = String(req.body?.targetApp || "").trim().toLowerCase();
+      if (target !== "productworks" && target !== "threadsworks" && target !== "storeworks") {
+        return res.status(400).json({
+          error: 'targetApp must be one of "productworks", "threadsworks", or "storeworks".'
+        });
+      }
+      const handoff = await createOfferHandoffDraft(db, caller.uid, req.params.id, target);
+      return res.json({ handoff });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
   router.get("/crm/contacts", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
-    const snap = await db.collection("crm_contacts").where("userId", "==", caller.uid).limit(100).get();
-    const contacts = snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a: any, b: any) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
-    return res.json({ contacts });
+    try {
+      const contacts = await listCrmContacts(db, caller.uid, {
+        includeArchived: req.query.includeArchived === "true",
+        stage: typeof req.query.stage === "string" ? req.query.stage : undefined
+      });
+      return res.json({ contacts });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
   });
 
   router.post("/crm/contacts", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
-    const name = cleanString(req.body?.name, 120);
-    if (!name) return res.status(400).json({ error: "Contact name is required." });
-
-    // Prevent direct client writes from falsely asserting transaction_verified status
-    if (req.body?.verificationStatus === "transaction_verified") {
-      return res.status(403).json({
-        error: 'Direct client writes cannot assign "transaction_verified" status. Verified status is assigned strictly by verified payment records.'
-      });
+    try {
+      const result = await createOrDeduplicateCrmContact(db, caller.uid, req.body || {});
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
     }
+  });
 
-    const allowedStages = new Set(["lead", "qualified", "meeting_booked", "proposal_sent", "won_verified", "closed_lost"]);
-    const stage = allowedStages.has(req.body?.stage) ? req.body.stage : "lead";
-    const now = new Date().toISOString();
-    const ref = db.collection("crm_contacts").doc();
-    const contact = {
-      id: ref.id,
-      userId: caller.uid,
-      name,
-      email: cleanString(req.body?.email, 160),
-      handle: cleanString(req.body?.handle, 80),
-      source: cleanString(req.body?.source, 80) || "threads",
-      stage,
-      offerInterest: cleanString(req.body?.offerInterest, 160),
-      dealValueCents: Math.max(0, Math.round(Number(req.body?.dealValueCents || 0))),
-      verificationStatus:
-        req.body?.verificationStatus === "evidence_supported"
-          ? "evidence_supported"
-          : "self_reported",
-      isTestRecord: req.body?.isTestRecord === true,
-      notes: cleanString(req.body?.notes, 2000),
-      nextAction: cleanString(req.body?.nextAction, 240),
-      createdAt: now,
-      updatedAt: now
-    };
-    await ref.set(contact);
-    return res.json({ contact });
+  router.post("/crm/contacts/deduplicate", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await deduplicateUserContacts(db, caller.uid);
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
   });
 
   router.put("/crm/contacts/:id", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
-    const ref = db.collection("crm_contacts").doc(req.params.id);
-    const snap = await ref.get();
-    if (!snap.exists) return res.status(404).json({ error: "Contact not found." });
-    if (snap.data()?.userId !== caller.uid) return res.status(403).json({ error: "Access denied." });
+    try {
+      const result = await updateCrmContact(db, caller.uid, req.params.id, req.body || {});
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
 
-    if (req.body?.verificationStatus === "transaction_verified") {
-      return res.status(403).json({
-        error: 'Direct client writes cannot assign "transaction_verified" status.'
-      });
+  router.post("/crm/contacts/:id/drafts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const draft = await generateSalesContactDraft(
+        db,
+        caller.uid,
+        req.params.id,
+        {
+          draftType: req.body?.draftType,
+          extraContext: req.body?.extraContext
+        },
+        runOptionalDraftAi
+      );
+      return res.json({ draft });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
     }
-
-    const patch: Record<string, any> = { updatedAt: new Date().toISOString() };
-    for (const key of ["name", "email", "handle", "source", "stage", "offerInterest", "notes", "nextAction"]) {
-      if (typeof req.body?.[key] === "string") patch[key] = cleanString(req.body[key], 2000);
-    }
-    if (req.body?.verificationStatus === "self_reported" || req.body?.verificationStatus === "evidence_supported") {
-      patch.verificationStatus = req.body.verificationStatus;
-    }
-    if (typeof req.body?.dealValueCents === "number") {
-      patch.dealValueCents = Math.max(0, Math.round(req.body.dealValueCents));
-    }
-    await ref.set(patch, { merge: true });
-    const updated = await ref.get();
-    return res.json({ contact: { id: updated.id, ...updated.data() } });
   });
 
   router.delete("/crm/contacts/:id", async (req, res) => {
@@ -1933,6 +2049,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       businessLoaded,
       userSnap,
       assetsSnap,
+      offersSnap,
       productsSnap,
       canonicalProductsSnap,
       postsSnap,
@@ -1949,6 +2066,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       loadBusinessProfile(db, caller.uid, DEFAULT_BUSINESS_ID),
       db.collection("users").doc(caller.uid).get(),
       db.collection("ecosystem_assets").where("userId", "==", caller.uid).limit(100).get(),
+      db.collection(OFFERWORKS_COLLECTION).where("userId", "==", caller.uid).limit(20).get().catch(() => ({ size: 0, docs: [] })),
       db.collection("funnelworks_projects").doc(caller.uid).collection("projects").limit(20).get(),
       db.collection("productworks_products").where("ownerId", "==", caller.uid).limit(20).get().catch(() => ({ size: 0, docs: [] })),
       db.collection("posts").where("userId", "==", caller.uid).limit(20).get(),
@@ -2007,6 +2125,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
           assets.some((a) => a.appId === "demandworks") ||
           Boolean(bp.targetAudience.customerProblems || personalState.baseline?.coreProblem),
         hasOfferBlueprint:
+          (offersSnap.size || 0) > 0 ||
           bp.productsAndOffers.length > 0 ||
           Boolean(userData.offer || personalState.baseline?.starterOffer) ||
           assets.some((a) => a.appId === "offerworks"),

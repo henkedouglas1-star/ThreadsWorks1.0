@@ -25,7 +25,10 @@ export type DomainEventType =
   | "marketplace.listing_published"
   | "marketplace.download_recorded"
   | "offer.created"
+  | "offer.revised"
   | "lead.captured"
+  | "lead.suppressed"
+  | "sales.deal_won"
   | "sale.recorded"
   | "milestone.completed"
   | "handoff.dispatched";
