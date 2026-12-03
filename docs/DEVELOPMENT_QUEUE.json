@@ -2,7 +2,7 @@
   "schema_version": 1,
   "roadmap": "V2.1",
   "repository": "henkedouglas1-star/ThreadsWorks1.0",
-  "enabled": false,
+  "enabled": true,
   "execution_mode": "continuous_integration",
   "integration_branch": "roadmap/v2.1-integration",
   "lock_branch": "roadmap/v2.1-lock",
