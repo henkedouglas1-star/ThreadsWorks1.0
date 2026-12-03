@@ -8,6 +8,7 @@ permissions:
   contents: write
 jobs:
   repair-lockfile:
+    if: github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

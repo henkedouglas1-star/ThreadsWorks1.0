@@ -32,3 +32,46 @@ Pause at release groups ending at 13, 15, 17, 23, 28 and 31. Only a separately a
 Disable the Antigravity trigger and set enabled to false in the main queue through review. Cancel the active invocation for an immediate stop and inspect its last pushed checkpoint. Preserve task branches and existing records. To pause one assignment set its status to paused or blocked with a reason. To resume, reconcile branch, owner, open PR, exact commit, CI and remaining repair budget, clear the resolved blocker through review, and re-enable only under founder authorization. Never reset an interrupted task to pending to acquire a new branch.
 
 In the Antigravity App, /automation starts the documented setup conversation. Each scheduled run starts a fresh conversation. Point it at the same repository and controller on every run. Keep recurring execution off until Run Now succeeds with the development identity and a second harmless invocation reads the first invocation's committed checkpoint. See https://antigravity.google/docs/commands/automation/ . The installation PR runs the roadmap tests and configures application validation and the existing responsive audit on installation and canonical task PRs. Attach any additional feature-specific layout and access-control results before marking complete.
+
+## Restricted development identity (`threadsworks-dev-bot`)
+
+Antigravity Desktop executes inside a Google-managed remote Linux VM without platform caller-secret or OIDC injection for external brokers. Rather than deploying additional cloud broker infrastructure, autonomous development runs under the dedicated non-administrator GitHub account `threadsworks-dev-bot` (`id: 364348556`), connected directly to Antigravity after revoking `henkedouglas1-star`'s GitHub App user authorization.
+
+Verified runtime isolation under `threadsworks-dev-bot`:
+
+- **Active GitHub identity:** `threadsworks-dev-bot` only (`henkedouglas1-star` OAuth authorization revoked and verified `HTTP 401` prior to reconnect; zero local `~/.config/gh` cache; git author pinned to `threadsworks-dev-bot`).
+- **Repository grant:** Collaborator `write` (`admin: false`, `maintain: false`, `push: true`, `triage: true`, `pull: true`) on `henkedouglas1-star/ThreadsWorks1.0` exclusively; zero access to other founder repositories.
+- **Confirmed restrictions:** Cannot read or modify `main` branch protection (`HTTP 403 Forbidden`), off all bypass lists, and excluded from `production` and `preview` environment reviewer lists.
+- **Confirmed capabilities:** Can push feature/task branches, open independently reviewable PRs for `henkedouglas1-star` to approve, read Actions runs/jobs for exact head commits, and run `python3 scripts/roadmap/controller.py` and `scripts/roadmap` unit tests.
+- **No cloud credentials in VM:** No `gcloud`, Firebase, Stripe, or Gemini credentials exist in the remote VM runtime.
+
+### Preserved security findings (retired PR #124 and PR #125)
+
+- **Why PR #125 (custom GitHub App credential broker) was retired:** Antigravity's remote Linux VM does not expose platform caller-secret/OIDC injection across conversations, and wrapper scripts inside a VM cannot isolate founder OAuth credentials if the founder's GitHub account remains connected. Switching the platform GitHub connection to `threadsworks-dev-bot` provides real platform-level founder credential isolation with zero additional infrastructure or recurring cost.
+- **Preserved App-broker hardening rule (if a GitHub App token broker is ever adopted later):** Always fail closed on missing, empty, malformed, or `repository_selection != "selected"` installation token responses; never accept tokens granting `actions:write`, `administration`, `environments`, `workflows`, `secrets`, or `deployments`; and never store signing keys inside the repository workspace.
+- **Optional GitHub App cleanup:** The private `ThreadsWorks Antigravity Dev` App (App ID `6039086`, Installation ID `188567726`) is not used by Antigravity remote VMs and may be left inactive or uninstalled by the founder if not needed for future GitHub Actions automation.
+
+### Workflow and cloud credential isolation audit
+
+Every workflow in `.github/workflows/` was audited for alternative production credential (`contentpaysus-deployer` WIF) and write-token execution paths:
+
+| Workflow | Trigger & Branch Guard | Permissions / Cloud Identity | Protection Applied |
+| --- | --- | --- | --- |
+| `threadsworks-validation.yml` | PR / push (`main`) / manual | `contents: read`; no GCP/WIF | Safe (required check `validate`) |
+| `roadmap-validation.yml` | PR (`roadmap` always; `engineering` on `roadmap/v2.1-*`) | `contents: read`; no GCP/WIF | Safe (required check `roadmap`) |
+| `cloud-run-build.yml` (`build`) | PR (Docker/workflow paths) / manual | `contents: read`; no GCP/WIF | Safe (PR code never reaches WIF) |
+| `cloud-run-build.yml` (`publish`) | `workflow_dispatch` on `refs/heads/main` | `id-token: write` → `contentpaysus-deployer` | Requires `environment: preview` + `actor == triggering_actor == henkedouglas1-star` |
+| `cloud-run-preview-deploy.yml` | `workflow_dispatch` on `refs/heads/main` (`workflow_call` removed) | `id-token: write` → `contentpaysus-deployer` | Requires `environment: preview` + `actor == triggering_actor == henkedouglas1-star` |
+| `cloud-run-connection.yml` | `workflow_dispatch` on `refs/heads/main` | `id-token: write` → `contentpaysus-deployer` | Requires `environment: preview` + `actor == triggering_actor == henkedouglas1-star` |
+| `cloud-run-release-inspection.yml` | `workflow_dispatch` on `refs/heads/main` | `id-token: write` → `contentpaysus-deployer` | Requires `environment: preview` + `actor == triggering_actor == henkedouglas1-star` |
+| `cloud-run-production-promote.yml` | `workflow_dispatch` on `refs/heads/main` | `id-token: write` → `contentpaysus-deployer` | Requires `environment: production` (`henkedouglas1-star`, `can_admins_bypass: false`), `actor == triggering_actor == henkedouglas1-star`, typed confirmation, immutable digest |
+| `repair-lockfile.yml` | Legacy `feature/integrate-funnelworks` / manual | `contents: write`; no GCP/WIF | Restricted to `actor == triggering_actor == henkedouglas1-star`; candidate for deletion once legacy branch is retired |
+
+### Remaining founder verification gates before activating autonomous execution
+
+Keep `enabled: false` in `docs/DEVELOPMENT_QUEUE.json` until all remaining founder-only checks are verified and recorded:
+
+1. **Create and protect the `preview` GitHub Environment:** In GitHub Settings → Environments, create `preview`, add `henkedouglas1-star` as required reviewer, and disable administrator bypass so every `environment: preview` WIF job requires explicit founder approval (matching `production`).
+2. **Verify Google Cloud Workload Identity Federation & IAM isolation (`studio-6594275665-9cb0f`):** In Google Cloud Console → IAM & Admin → Workload Identity Federation → `contentpaysus-github` → `github-actions`, confirm the provider `attribute_condition` restricts `assertion.repository == 'henkedouglas1-star/ThreadsWorks1.0'` and `assertion.ref == 'refs/heads/main'` (and verify `contentpaysus-deployer` IAM bindings; optionally split preview vs. production deployer service accounts bound to `assertion.environment == 'production'`).
+3. **Live review-dismissal & supervised restart evidence:** Confirm on a harmless `threadsworks-dev-bot` PR that a new commit dismisses prior approval, run one supervised read-only invocation via Antigravity `Run Now` under `threadsworks-dev-bot`, and confirm a second invocation reads the committed checkpoint before enabling the queue through a reviewed PR.
+

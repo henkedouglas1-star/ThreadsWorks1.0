@@ -19,7 +19,8 @@ jobs:
       - name: Verify packaged server
         run: docker run --rm --entrypoint node threadsworks-candidate --check dist/server.cjs
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
+    environment: preview
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30

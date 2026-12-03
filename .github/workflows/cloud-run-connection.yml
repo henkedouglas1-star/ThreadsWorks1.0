@@ -5,7 +5,8 @@ permissions:
   contents: read
 jobs:
   connection:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
+    environment: preview
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

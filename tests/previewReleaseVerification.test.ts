@@ -143,23 +143,45 @@ describe("Preview release verification script & workflow safety invariants", () 
   });
 
   it("enforces preview safety & production promotion invariants in GitHub Actions workflows", () => {
+    const founderGuard =
+      /github\.ref == 'refs\/heads\/main' && github\.actor == 'henkedouglas1-star' && github\.triggering_actor == 'henkedouglas1-star'/;
+
     const previewWf = readFileSync(".github/workflows/cloud-run-preview-deploy.yml", "utf8");
     assert.match(previewWf, /--no-traffic/);
     assert.match(previewWf, /--tag="\$PREVIEW_TAG"/);
     assert.match(previewWf, /--timeout=1800/);
     assert.match(previewWf, /THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1/);
-    assert.match(previewWf, /workflow_call:/);
+    assert.match(previewWf, /environment:\s*preview/);
+    assert.match(previewWf, founderGuard);
+    assert.doesNotMatch(previewWf, /workflow_call:/);
     assert.match(previewWf, /threadsworks-validation\.yml/);
     assert.match(previewWf, /::add-mask::/);
     assert.doesNotMatch(previewWf, /PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=true/);
     assert.doesNotMatch(previewWf, /--allow-unauthenticated/);
 
+    for (const wfPath of [
+      ".github/workflows/cloud-run-build.yml",
+      ".github/workflows/cloud-run-connection.yml",
+      ".github/workflows/cloud-run-release-inspection.yml",
+    ]) {
+      const wf = readFileSync(wfPath, "utf8");
+      assert.match(wf, /environment:\s*preview/, `${wfPath} must require preview environment approval`);
+      assert.match(wf, founderGuard, `${wfPath} must restrict WIF execution to main and founder actor`);
+    }
+
     const promoteWf = readFileSync(".github/workflows/cloud-run-production-promote.yml", "utf8");
     assert.match(promoteWf, /environment:\s*production/);
+    assert.match(promoteWf, founderGuard);
     assert.match(promoteWf, /PROMOTE_TO_PRODUCTION/);
     assert.match(promoteWf, /ROLLBACK_PRODUCTION/);
     assert.match(promoteWf, /--remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS/);
     assert.match(promoteWf, /gcloud run services update-traffic/);
     assert.doesNotMatch(promoteWf, /docker build/);
+
+    const lockfileWf = readFileSync(".github/workflows/repair-lockfile.yml", "utf8");
+    assert.match(
+      lockfileWf,
+      /github\.actor == 'henkedouglas1-star' && github\.triggering_actor == 'henkedouglas1-star'/
+    );
   });
 });
