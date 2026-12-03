@@ -140,6 +140,41 @@ class GitHubAppBrokerTests(unittest.TestCase):
         with self.assertRaises(broker.BrokerAuthError):
             broker.validate_installation_token_response(multi_repo_payload)
 
+        for invalid_repo_payload in (
+            {
+                "token": "ghs_missing_repos_0123456789abcdef",
+                "expires_at": "2099-01-01T01:00:00Z",
+                "permissions": {"contents": "write", "metadata": "read"},
+            },
+            {
+                "token": "ghs_empty_repos_0123456789abcdef",
+                "expires_at": "2099-01-01T01:00:00Z",
+                "permissions": {"contents": "write", "metadata": "read"},
+                "repositories": [],
+            },
+            {
+                "token": "ghs_all_repos_sel_0123456789abcdef",
+                "expires_at": "2099-01-01T01:00:00Z",
+                "permissions": {"contents": "write", "metadata": "read"},
+                "repository_selection": "all",
+                "repositories": [{"full_name": "henkedouglas1-star/ThreadsWorks1.0"}],
+            },
+            {
+                "token": "ghs_malformed_repo_0123456789abcdef",
+                "expires_at": "2099-01-01T01:00:00Z",
+                "permissions": {"contents": "write", "metadata": "read"},
+                "repositories": [{}],
+            },
+            {
+                "token": "ghs_wrong_repo_str_0123456789abcdef",
+                "expires_at": "2099-01-01T01:00:00Z",
+                "permissions": {"contents": "write", "metadata": "read"},
+                "repositories": ["henkedouglas1-star/OtherRepo"],
+            },
+        ):
+            with self.assertRaises(broker.BrokerAuthError):
+                broker.validate_installation_token_response(invalid_repo_payload)
+
     def test_isolated_env_prevents_founder_credential_and_cloud_fallback(self):
         base_env = {
             "PATH": "/opt/antigravity/bin:/usr/bin:/bin",

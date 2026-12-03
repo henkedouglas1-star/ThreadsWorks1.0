@@ -258,20 +258,44 @@ def validate_installation_token_response(payload: dict[str, Any]) -> dict[str, A
     else:
         raise BrokerAuthError("Installation token response missing permissions map.")
 
-    if isinstance(repositories, list):
-        repo_names = [
-            str(r.get("full_name") or "") for r in repositories if isinstance(r, dict)
-        ]
-        if repo_names and repo_names != [EXPECTED_REPO_FULL]:
+    repo_selection = payload.get("repository_selection")
+    if repo_selection is not None and str(repo_selection) != "selected":
+        raise BrokerAuthError(
+            f"Refusing installation token with non-selected repository scope: '{repo_selection}'."
+        )
+
+    if not isinstance(repositories, list) or len(repositories) == 0:
+        raise BrokerAuthError(
+            f"Refusing installation token without explicit repository scope for {EXPECTED_REPO_FULL}."
+        )
+
+    repo_names: list[str] = []
+    for entry in repositories:
+        if isinstance(entry, dict):
+            full_name = entry.get("full_name")
+            if not isinstance(full_name, str) or not full_name.strip():
+                raise BrokerAuthError(
+                    "Refusing installation token with malformed repository entry."
+                )
+            repo_names.append(full_name.strip())
+        elif isinstance(entry, str) and entry.strip():
+            repo_names.append(entry.strip())
+        else:
             raise BrokerAuthError(
-                f"Refusing installation token scoped beyond {EXPECTED_REPO_FULL}: {repo_names}"
+                "Refusing installation token with invalid repository entry type."
             )
+
+    if repo_names != [EXPECTED_REPO_FULL]:
+        raise BrokerAuthError(
+            f"Refusing installation token scoped beyond {EXPECTED_REPO_FULL}: {repo_names}"
+        )
 
     return {
         "token": token,
         "expires_at": expires_at,
         "expires_epoch": expires_epoch,
         "permissions": permissions,
+        "repository_selection": "selected",
         "repositories": [EXPECTED_REPO_FULL],
     }
 
