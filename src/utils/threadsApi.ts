@@ -114,9 +114,9 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
           connected: true,
           threadsUserId: String(sData.threadsUserId),
           threadsUsername: sData.threadsUsername || "",
-          grantedScopes: sData.grantedScopes || [],
-          hasInsightsPermission: Boolean(sData.hasInsightsPermission),
-          hasPublishPermission: Boolean(sData.hasPublishPermission),
+          grantedScopes: normalizeThreadsScopes(sData.grantedScopes),
+          hasInsightsPermission: normalizeThreadsScopes(sData.grantedScopes).includes("threads_manage_insights"),
+          hasPublishPermission: normalizeThreadsScopes(sData.grantedScopes).includes("threads_content_publish"),
           verificationStatus: "verified"
         };
         connectionCache.set(effectiveUserId, { data: info, timestamp: now });
@@ -157,12 +157,8 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
         localStorage.removeItem("is_connected");
         localStorage.removeItem("threads_connected_username");
         const rawScopes = normalizeThreadsScopes(connData.tokenMetadata?.grantedScopes ?? connData.grantedScopes);
-        const hasInsights = connData.tokenMetadata?.hasInsightsPermission !== undefined 
-          ? Boolean(connData.tokenMetadata.hasInsightsPermission)
-          : rawScopes.includes("threads_manage_insights");
-        const hasPublish = connData.tokenMetadata?.hasPublishPermission !== undefined
-          ? Boolean(connData.tokenMetadata.hasPublishPermission)
-          : rawScopes.includes("threads_content_publish");
+        const hasInsights = rawScopes.includes("threads_manage_insights");
+        const hasPublish = rawScopes.includes("threads_content_publish");
 
         const info: ThreadsConnectionInfo = {
           connected: true,
@@ -348,78 +344,18 @@ export async function initiateThreadsOAuthFlow(options: {
         event.data?.type === "THREADS_AUTH_SUCCESS"
       ) {
         cleanup();
-        const payload = event.data.payload || event.data.data || {};
         invalidateThreadsConnectionCache(userId);
-
-        const granted = normalizeThreadsScopes(payload.grantedScopes);
-        const hasInsights = Boolean(payload.hasInsightsPermission ?? granted.includes("threads_manage_insights"));
-        const hasPublish = Boolean(payload.hasPublishPermission ?? granted.includes("threads_content_publish"));
-
-        const info: ThreadsConnectionInfo = {
-          connected: true,
-          threadsUserId: String(payload.threadsUserId || ""),
-          threadsUsername: payload.threadsUsername || "",
-          threadsProfilePictureUrl: payload.threadsProfilePictureUrl || "",
-          threadsBiography: payload.threadsBiography || "",
-          accessToken: payload.accessToken || payload.threadsAccessToken,
-          grantedScopes: granted,
-          hasInsightsPermission: hasInsights,
-          hasPublishPermission: hasPublish,
-          verificationStatus: "verified"
-        };
-        connectionCache.set(userId, { data: info, timestamp: Date.now() });
-
         try {
-          localStorage.setItem(`threads_is_connected_${userId}`, "true");
-          localStorage.setItem(`threads_connected_username_${userId}`, payload.threadsUsername || "threads_user");
-        } catch (_) {}
-
-        try {
-          if (userId && (payload.threadsUserId || payload.threadsUsername)) {
-            const clientPayload = {
-              userId: String(userId),
-              threadsUserId: String(payload.threadsUserId || ""),
-              threadsUsername: payload.threadsUsername || "",
-              threadsProfilePictureUrl: payload.threadsProfilePictureUrl || "",
-              threadsBiography: payload.threadsBiography || "",
-              connectionStatus: "connected",
-              verificationStatus: "verified",
-              lastConnectedAt: new Date().toISOString(),
-              lastVerifiedAt: new Date().toISOString(),
-              tokenMetadata: {
-                generatedAt: new Date().toISOString(),
-                expiresAt: new Date(Date.now() + (payload.expiresIn || 5184000) * 1000).toISOString(),
-                sandbox: false,
-                grantedScopes: granted,
-                hasInsightsPermission: hasInsights,
-                hasPublishPermission: hasPublish
-              }
-            };
-            await withTimeout(setDoc(doc(db, "connections", userId), clientPayload, { merge: true }), 4000, true);
-            const activeToken = payload.accessToken || payload.threadsAccessToken;
-            if (activeToken) {
-              await withTimeout(setDoc(doc(db, "connections_secure", userId), { 
-                threadsAccessToken: activeToken 
-              }, { merge: true }), 4000, true);
-
-              // Immediately sync to server cache and disk persistence
-              fetch("/api/threads/sync-credentials", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` },
-                body: JSON.stringify({
-                  userId: String(userId),
-                  accessToken: activeToken,
-                  threadsUserId: String(payload.threadsUserId || ""),
-                  threadsUsername: payload.threadsUsername || ""
-                })
-              }).catch(() => {});
-            }
+          const info = await checkThreadsConnection(userId, true);
+          if (!info.connected || !info.grantedScopes?.includes("threads_basic")) {
+            resolve({ success: false, error: "Connection could not be verified. Please reconnect." });
+            return;
           }
-        } catch (persErr) {
-          console.warn("Client Firestore connection persistence note:", persErr);
+          resolve({ success: true, data: info });
+        } catch {
+          resolve({ success: false, error: "Unable to verify Threads connection." });
         }
 
-        resolve({ success: true, data: info });
       } else if (
         event.data?.type === "OAUTH_AUTH_CANCELLED" || 
         event.data?.type === "THREADS_AUTH_CANCELLED"
@@ -505,8 +441,8 @@ export async function checkThreadsPermissionsStatus(userId?: string): Promise<{
   // Fallback to local cached connection check
   const conn = await checkThreadsConnection(effectiveUserId);
   const granted = conn.grantedScopes || [];
-  const hasInsights = Boolean(conn.hasInsightsPermission || granted.includes("threads_manage_insights"));
-  const hasPublish = Boolean(conn.hasPublishPermission || granted.includes("threads_content_publish"));
+  const hasInsights = granted.includes("threads_manage_insights");
+  const hasPublish = granted.includes("threads_content_publish");
 
   return {
     connected: conn.connected,
