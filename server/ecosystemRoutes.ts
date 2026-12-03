@@ -85,6 +85,7 @@ import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
 import { findAcceleratorPrompt } from "../src/data/academy";
+import { createOwnerFunnelRouter, createPublicFunnelRouter } from "./funnelPagesRoutes";
 
 interface AuthedCaller {
   uid: string;
@@ -130,6 +131,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   const router = express.Router();
 
   router.use("/marketplace", marketplaceRoutes(db, bucketName, "public", { auth }));
+  router.use("/funnel-pages", createPublicFunnelRouter(db));
 
   // Authorized expiring paid-product download (strictly signed token + live entitlement check; never public URL)
   router.get("/delivery/download/:entitlementId", async (req, res) => {
@@ -167,6 +169,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
 
   // =========================================================================
   router.use("/marketplace/me", marketplaceRoutes(db, bucketName, "creator", { auth }));
+  router.use("/funnels", createOwnerFunnelRouter(db));
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
   // =========================================================================
