@@ -37,12 +37,14 @@ export function sanitizeOAuthOrigin(rawOrigin: unknown): string {
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
+    if (parsed.username || parsed.password || (parsed.protocol === "https:" && parsed.port)) return "";
     if (parsed.protocol === "https:") {
       if (
         host === "threadsworks.com" ||
         host === "www.threadsworks.com" ||
-        host.endsWith(".threadsworks.com") ||
-        host.endsWith(".run.app")
+        host === "preview.threadsworks.com" ||
+        host === "threadsworks-w6rbim5tsa-uw.a.run.app" ||
+        host === "preview---threadsworks-w6rbim5tsa-uw.a.run.app"
       ) {
         return parsed.origin;
       }
