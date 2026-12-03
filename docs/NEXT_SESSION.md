@@ -38,3 +38,7 @@ Read this file first at the start of any new session (Antigravity, Codex, or Cha
    - GitHub Repo → **Settings → Environments → `production`** → Enable **Required reviewers** and add yourself.
 3. **Optional Cloud Logging Read Access for CI Diagnostics:**
    - Grant `roles/logging.viewer` to `contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com` if automated Cloud Run log inspection is desired in future sessions.
+
+## Roadmap V2.1 execution
+
+On merge of this installation the V2.1 prompt files are available under `docs/prompts/`. Treat the earlier instruction to await the full Prompt 13 as satisfied for file availability only. Activation, baseline QA, active-work reconciliation and release approvals remain separate.
