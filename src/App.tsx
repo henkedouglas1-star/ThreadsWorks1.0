@@ -917,7 +917,7 @@ function MainApp() {
       if (code) {
         const cleanCode = String(code).trim();
         if (processedCodesRef.current.has(cleanCode)) {
-          console.log("[OAUTH_HANDSHAKE] Skipping duplicate exchange request for authorization code:", cleanCode);
+          console.log("[OAUTH_HANDSHAKE] Skipping duplicate exchange request.");
           return;
         }
         processedCodesRef.current.add(cleanCode);
@@ -937,7 +937,8 @@ function MainApp() {
             method: "POST",
             headers,
             body: JSON.stringify({ 
-              code: cleanCode, 
+              code: cleanCode,
+              state: queryParams.get("state"),
               userId: user.uid,
               returnTo: window.location.pathname || "/analytics"
             })
@@ -951,31 +952,6 @@ function MainApp() {
             const grantedScopes = normalizeThreadsScopes(data.grantedScopes);
             const hasInsights = grantedScopes.includes("threads_manage_insights");
             const hasPublish = grantedScopes.includes("threads_content_publish");
-
-            // Save non-sensitive profile UI metadata in client Firestore (guarded so client Firestore rule notices do not block a verified backend exchange)
-            try {
-              await setDoc(doc(db, "connections", user.uid), {
-                userId: user.uid,
-                threadsUserId: String(data.threadsUserId || ""),
-                threadsUsername: data.threadsUsername || "threads_user",
-                threadsProfilePictureUrl: data.threadsProfilePictureUrl || "",
-                threadsBiography: data.threadsBiography || "",
-                connectionStatus: "connected",
-                verificationStatus: "verified",
-                lastConnectedAt: new Date().toISOString(),
-                lastVerifiedAt: new Date().toISOString(),
-                tokenMetadata: {
-                  generatedAt: new Date().toISOString(),
-                  expiresAt: new Date(Date.now() + (data.expiresIn || 5184000) * 1000).toISOString(),
-                  sandbox: false,
-                  grantedScopes,
-                  hasInsightsPermission: hasInsights,
-                  hasPublishPermission: hasPublish
-                }
-              });
-            } catch (clientFsErr) {
-              console.warn("[OAUTH_CLIENT_FS_SYNC_NOTE] Client Firestore sync note (server-side persistence already succeeded):", clientFsErr);
-            }
 
             safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
             safeSetLocalStorage(`threads_connected_username_${user.uid}`, data.threadsUsername || "threads_user");
@@ -993,7 +969,6 @@ function MainApp() {
                     threadsUsername: data.threadsUsername || "",
                     threadsProfilePictureUrl: data.threadsProfilePictureUrl || "",
                     threadsBiography: data.threadsBiography || "",
-                    accessToken: data.accessToken,
                     grantedScopes,
                     hasInsightsPermission: hasInsights,
                     hasPublishPermission: hasPublish,
@@ -1025,9 +1000,7 @@ function MainApp() {
           alert(`Threads Connection Notice: ${err.message || String(err)}`);
         } finally {
           setHandshakeStatus(null);
-          if (isResolvedSuccessfully) {
-            window.history.replaceState(null, "", returnDestination);
-          }
+          window.history.replaceState(null, "", isResolvedSuccessfully ? returnDestination : window.location.pathname);
           handleRefreshProfile();
         }
       }
