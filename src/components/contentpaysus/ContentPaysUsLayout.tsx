@@ -363,6 +363,11 @@ export function ContentPaysUsLayout({
                     Terms of Service
                   </a>
                 </li>
+                <li>
+                  <a href="/data-deletion" onClick={(e) => handleLinkClick(e, "/data-deletion")} className="hover:text-slate-950 dark:hover:text-white transition-colors">
+                    Data Deletion
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
