@@ -232,16 +232,31 @@
       "depends_on": [
         18
       ],
-      "status": "pending",
+      "status": "engineering_complete",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "ba301cc9a4d927455952b4f3227ea502690efa9e",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261203T175500Z",
+      "updated_at": "2026-12-03T18:11:29Z",
+      "checkpoint": "Prompt 19 engineering_complete: FunnelWorks pages, consent-logged deduplicated CRM lead capture, permanent unsubscribe, XSS sanitization, disabled email provider state, truthful stats.",
+      "completed_at": "2026-12-03T18:11:29Z"
     },
     {
       "id": 20,

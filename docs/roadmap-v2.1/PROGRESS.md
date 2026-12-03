@@ -1,10 +1,10 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-03T17:56:04Z`  
+**Updated:** `2026-12-03T18:11:29Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `19`)  
-**Prompts 14–31 Completed:** **`5 / 18`** (overall 13–31: `6 / 19`)  
+**Controller State:** `eligible` (next prompt: `20`)  
+**Prompts 14–31 Completed:** **`6 / 18`** (overall 13–31: `7 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
 **Emergency Stop (`roadmap/v2.1-stop`):** `clear`  
@@ -24,7 +24,7 @@
 | 16 | OfferWorks & SalesWorks | `engineering_complete` | `not_built` | 0/3 | #133 | `d265522` | Prompt 16 engineering complete (d265522f838d999bfc6fb593d2bb45caa5803baa): OfferWorks v... |
 | 17 | Paid Marketplace & DeliveryWorks | `engineering_complete` | `not_built` | 0/3 | #133 | `8805dcd` | Prompt 17 engineering complete (8805dcd0d75ad57ae6af2988e93511b8b56e9094): Paid Marketp... |
 | 18 | ProductWorks Expansion | `engineering_complete` | `not_built` | 0/3 | — | `b91edc8` | Prompt 18 engineering_complete: templates, 16:10 cover safe-area + cost cap, lock-safe ... |
-| 19 | FunnelWorks | `pending` | `not_built` | 0/3 | — | — | — |
+| 19 | FunnelWorks | `engineering_complete` | `not_built` | 0/3 | — | `ba301cc` | Prompt 19 engineering_complete: FunnelWorks pages, consent-logged deduplicated CRM lead... |
 | 20 | Content Intelligence | `pending` | `not_built` | 0/3 | — | — | — |
 | 21 | DemandWorks & TopicSniper | `pending` | `not_built` | 0/3 | — | — | — |
 | 22 | Analytics & GrowthWorks | `pending` | `not_built` | 0/3 | — | — | — |
