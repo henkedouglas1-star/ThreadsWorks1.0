@@ -228,3 +228,7 @@ You are the ThreadsWorks Core Engine, specializing in persuasive, high-authority
 13. **Security:** Apply least-privilege guidelines and validate environment/auth integrity first.
 14. **Deployment / Production:** Build, verify compiled artifacts locally, validate preview, preserve rollback revision.
 15. **Architecture:** Establish dependency map and ADR (`docs/DECISIONS.md`) before major structural changes.
+
+## Roadmap V2.1 execution
+
+Roadmap agents must read `docs/MASTER_CONTROLLER.md`, `docs/DEVELOPMENT_QUEUE.json` and `docs/roadmap-v2.1/OPERATIONS.md`. Begin with the read-only preflight. Preserve active work and follow all existing release and review controls.
