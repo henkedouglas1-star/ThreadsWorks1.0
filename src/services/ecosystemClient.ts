@@ -27,7 +27,7 @@ function formatProxySafeError(status: number): string {
 
 export async function ecosystemFetch<T = any>(
   path: string,
-  options: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}
+  options: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<T> {
   const serializedBody = options.body !== undefined ? JSON.stringify(options.body) : undefined;
   let headers = await getBearerHeaders(false);

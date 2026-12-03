@@ -49,3 +49,13 @@
 | SEC-004 | Legacy `/api/stripe/create-checkout-session` and `/api/stripe/create-portal-session` email-only lookup & unvalidated redirect URLs | P0 | **Fixed on `main`** (PR #98 `29cf7ca` — delegated to `server/billingCheckoutService.ts` with trusted origin + `tests/legacyStripeSecurity.test.ts`) |
 | SEC-005 | `firebase.json` `/api/**` rewrite points to preview service `us-west2` | P0 | **Open** — confirm production DNS/Hosting setup before modifying |
 | SEC-006 | `generationLimitService.ts` retains legacy `ENTITLED_PRO_EMAILS` / `ENTITLED_PRO_USERNAMES` fallback for backwards compatibility | P1 | **Open** — audit active grandfathered accounts with founder before removing |
+
+---
+
+## 3. Shared Intelligence & Domain Events Privacy Boundaries (Prompt 14)
+
+- **Ownership:** Every record in `business_profiles`, `intelligence_consent`, `intelligence_contributions`, `intelligence_backfill_snapshots`, and `ecosystem_domain_events` is strictly scoped to `userId` (verified server-side via Firebase ID token; cross-user reads/writes throw `ProjectOwnershipError` → HTTP `403`).
+- **Consent & Opt-Out:** Creators control global opt-out (`optedOutAll`), per-app opt-out (`optedOutApps`), per-domain opt-out (`optedOutDomains`), inference review gating (`requireApprovalForInferences`, default `true`), and sensitive memory opt-in (`allowSensitiveMemory`, default `false`). Opted-out or deleted records are never injected into prompts or cross-app context.
+- **Provenance & Injection Boundary:** AI-inferred (`ai_hypothesis`, `recommendation`) and sensitive records default to `pending_review` and are excluded until explicitly approved. Direct client writes cannot assign `verified_platform_data` (`IntelligenceIntegrityError` → HTTP `403`). All stored creator text is escaped and wrapped in `<untrusted_creator_context>` so stored content is never treated as system instructions.
+- **Retention & Redaction:** Optional `retentionDays` is stored on `intelligence_consent`; domain events redact emails, phone numbers, and secret/token keys before persistence (`server/domainEventService.ts`). Backfills write reversible pre-migration snapshots (`intelligence_backfill_snapshots`) and never destructively erase legacy `users/{uid}` records.
+
