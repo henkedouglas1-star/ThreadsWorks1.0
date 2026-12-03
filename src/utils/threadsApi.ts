@@ -295,12 +295,14 @@ export async function initiateThreadsOAuthFlow(options: {
     return { success: false, error: "User is not authenticated." };
   }
 
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken || auth.currentUser?.uid !== userId) return { success: false, error: "Please sign in again." };
   const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
   let authUrl = "";
   try {
     const res = await fetch("/api/threads/auth-url", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
       body: JSON.stringify({ userId, returnTo, scope, enableReplies, origin: currentOrigin })
     });
     if (res.ok) {
@@ -312,7 +314,7 @@ export async function initiateThreadsOAuthFlow(options: {
   }
 
   if (!authUrl) {
-    authUrl = generateThreadsAuthUrl(userId, scope, returnTo);
+    return { success: false, error: "Unable to start secure Threads authorization. Please try again." };
   }
 
   return new Promise((resolve) => {
@@ -340,6 +342,7 @@ export async function initiateThreadsOAuthFlow(options: {
     let resolved = false;
 
     const handleOAuthMessage = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== popup || auth.currentUser?.uid !== userId) return;
       if (
         event.data?.type === "OAUTH_AUTH_SUCCESS" || 
         event.data?.type === "THREADS_AUTH_SUCCESS"
@@ -402,7 +405,7 @@ export async function initiateThreadsOAuthFlow(options: {
               // Immediately sync to server cache and disk persistence
               fetch("/api/threads/sync-credentials", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` },
                 body: JSON.stringify({
                   userId: String(userId),
                   accessToken: activeToken,
@@ -479,7 +482,9 @@ export async function checkThreadsPermissionsStatus(userId?: string): Promise<{
   }
 
   try {
-    const res = await fetch(`/api/threads/permissions?userId=${encodeURIComponent(effectiveUserId)}`);
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken || auth.currentUser?.uid !== effectiveUserId) throw new Error("Sign in again.");
+    const res = await fetch(`/api/threads/permissions?userId=${encodeURIComponent(effectiveUserId)}`, { headers: { Authorization: `Bearer ${idToken}` } });
     if (res.ok) {
       const data = await res.json();
       const granted = data.grantedScopes || [];
