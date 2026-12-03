@@ -1,3 +1,4 @@
+import { normalizeThreadsScopes } from "./lib/threadsScopes";
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from "react";
 import { auth, db, withTimeout, handleFirestoreError, OperationType, ensureGoogleUserProfile } from "./firebase";
 import { doc, getDoc, setDoc, addDoc, collection, query, where, onSnapshot, limit } from "firebase/firestore";
@@ -892,9 +893,9 @@ function MainApp() {
       let returnDestination = payload.returnTo || "/analytics";
       const targetTab = urlToTab[returnDestination] || "analytics";
 
-      const grantedScopes = payload.grantedScopes || ["threads_basic", "threads_content_publish"];
+      const grantedScopes = normalizeThreadsScopes(payload.grantedScopes);
       const hasInsights = grantedScopes.includes("threads_manage_insights");
-      const hasPublish = grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish");
+      const hasPublish = grantedScopes.includes("threads_content_publish");
 
       // Write directly to Firestore collections to synchronize immediately
       await setDoc(doc(db, "connections", user.uid), {
@@ -1010,9 +1011,9 @@ function MainApp() {
             returnDestination = data.returnTo || window.location.pathname || "/analytics";
             const targetTab = urlToTab[returnDestination] || "analytics";
             
-            const grantedScopes = data.grantedScopes || ["threads_basic", "threads_content_publish"];
+            const grantedScopes = normalizeThreadsScopes(data.grantedScopes);
             const hasInsights = grantedScopes.includes("threads_manage_insights");
-            const hasPublish = grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish");
+            const hasPublish = grantedScopes.includes("threads_content_publish");
 
             // Save non-sensitive profile UI metadata in client Firestore (guarded so client Firestore rule notices do not block a verified backend exchange)
             try {
