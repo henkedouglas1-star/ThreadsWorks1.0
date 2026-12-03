@@ -265,19 +265,31 @@
       "depends_on": [
         19
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "27f2d6da65c9d41e459e4b20105c060ba2d5b7cb",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261203T175500Z",
-      "updated_at": "2026-12-03T18:11:29Z",
-      "checkpoint": "Started Prompt 20 on roadmap/v2.1-integration by threadsworks-dev-bot-20261203T175500Z"
+      "updated_at": "2026-12-03T22:52:09Z",
+      "checkpoint": "Prompt 20 engineering_complete: reproducible idempotent campaign plans, exclusion/opt-out enforcement, subjective quality feedback, per-channel limits, brand art cost caps (509/509 tests, 56/56 layout). Paused cleanly for P0 Meta App Review blockers.",
+      "completed_at": "2026-12-03T22:52:09Z"
     },
     {
       "id": 21,
