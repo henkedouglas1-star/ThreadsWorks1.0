@@ -21,6 +21,7 @@
  *   # or: npx tsx scripts/verify-responsive-layout.ts [--chrome /path/to/chrome]
  */
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
@@ -240,24 +241,40 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
 
+  const profileDir = fs.mkdtempSync(path.join(tmpdir(), "threadsworks-layout-"));
   const chrome = spawn(
     chromeBin,
     [
       "--headless=new",
+      `--user-data-dir=${profileDir}`,
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
       `--remote-debugging-port=${debugPort}`,
       "about:blank"
     ],
-    { stdio: ["ignore", "pipe", "pipe"] }
+    { stdio: ["ignore", "ignore", "inherit"] }
   );
 
+  chrome.once("close", () => {
+    void fs.promises.rm(profileDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  });
+
   let wsUrl: string | null = null;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 200 && chrome.exitCode === null && chrome.signalCode === null; i++) {
     try {
-      const r = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
-      const list = (await r.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+      const payload = await new Promise<string>((resolve, reject) => {
+        const request = http.get(`http://127.0.0.1:${debugPort}/json/list`, (response) => {
+          let body = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => { body += chunk; });
+          response.on("end", () => resolve(body));
+          response.on("error", reject);
+        });
+        request.setTimeout(1000, () => request.destroy(new Error("CDP discovery timed out")));
+        request.on("error", reject);
+      });
+      const list = JSON.parse(payload) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
       const page = list.find((t) => t.type === "page");
       if (page?.webSocketDebuggerUrl) {
         wsUrl = page.webSocketDebuggerUrl;
@@ -304,6 +321,21 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
   await cdp("Page.enable");
   await cdp("Runtime.enable");
 
+  async function navigateAndWait(url: string) {
+    const navigation = await cdp("Page.navigate", { url });
+    if (navigation.errorText) throw new Error(navigation.errorText);
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const ready = await cdp("Runtime.evaluate", {
+        expression: `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`,
+        returnByValue: true
+      });
+      if (ready.result.value === true) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`Layout audit page did not finish loading: ${url}`);
+  }
+
   const failures: Array<Record<string, unknown>> = [];
   let checked = 0;
 
@@ -320,8 +352,7 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
         // 1. Audit App Hub + Global TopNav across all 3 membership states
         for (const state of AUDIT_MEMBERSHIP_STATES) {
           const url = `http://127.0.0.1:${port}/?surface=apphub&state=${state.key}&theme=${theme}&w=${width}`;
-          await cdp("Page.navigate", { url });
-          await new Promise((r) => setTimeout(r, 90));
+          await navigateAndWait(url);
 
           const evalRes = await cdp("Runtime.evaluate", {
             returnByValue: true,
@@ -437,8 +468,7 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
 
         // 2. Audit StoreWorks MarketplaceShell header overflow & unclipped Publish & Import nav across all widths & themes
         const mpUrl = `http://127.0.0.1:${port}/?surface=marketplace&theme=${theme}&w=${width}`;
-        await cdp("Page.navigate", { url: mpUrl });
-        await new Promise((r) => setTimeout(r, 70));
+        await navigateAndWait(mpUrl);
         const mpEval = await cdp("Runtime.evaluate", {
           returnByValue: true,
           expression: `(() => {

@@ -102,3 +102,7 @@ Every prompt executed under Roadmap V2.1 must uphold these 11 non-negotiable eng
 - This file (`docs/SUCCESS_ROADMAP.md`) is referenced by [AGENTS.md](../AGENTS.md) and [docs/NEXT_SESSION.md](NEXT_SESSION.md) as a mandatory session-start document.
 - Only update prompt priority order, pricing targets, or strategic scope upon explicit founder approval.
 - After completing each prompt, update the **Status** column above, record completed work in [COMPLETED_TASKS.md](COMPLETED_TASKS.md) and [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md), and advance [NEXT_SESSION.md](NEXT_SESSION.md) to the next approved prompt.
+
+## Roadmap V2.1 execution
+
+V2.1 preserves the Prompt 13–31 order above. [Prompt 13](prompts/13-marketplace.md) covers up to 10,000 Unicode grapheme clusters, emoji and special characters, safe rich text, editable AI card descriptions, field-specific validation, reliable uploads, professional 1600 × 1000 covers, analytics and moderation. The [queue](DEVELOPMENT_QUEUE.json) links each complete specification. Release groups end at 13, 15, 17, 23, 28 and 31.

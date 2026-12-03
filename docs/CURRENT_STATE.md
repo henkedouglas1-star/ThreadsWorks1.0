@@ -42,3 +42,7 @@
 - **Merged into `main`:** PRs **#93**, **#95–#120**, **#122** (Prompt 13 Marketplace Improvements & Approved Roadmap V2.1)
 - **Closed as Superseded:** PRs **#86**, **#89**, **#91**, **#92**
 - **Remaining Open Draft PRs:** **#87** (`productworks/intelligence-recovery`) and **#88** (`productworks/handoff-recovery`) — untouched
+
+## Roadmap V2.1 execution
+
+The disabled controller tracks Prompt 13 at its authenticated preview QA and founder release gate. Use the existing PR #122 evidence and preview checkpoint before advancing to Prompt 14. See [controller operations](roadmap-v2.1/OPERATIONS.md).

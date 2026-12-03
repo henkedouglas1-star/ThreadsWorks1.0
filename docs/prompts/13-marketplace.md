@@ -1,0 +1,25 @@
+# Prompt 13 — Marketplace Improvements
+
+## Objective
+Make free product publication and discovery reliable.
+
+## Execution contract
+Read repository AGENTS.md and permanent docs, inspect actual implementation and current main before coding. Follow MASTER_CONTROLLER.md. Reuse existing services, contracts, auth, entitlement checks, design system and event infrastructure; avoid duplicate systems. Preserve user data, legacy records, drafts, scheduled posts, public listings, billing and owner protections. No new production permissions or destructive migrations. Treat this specification as a proposed implementation boundary; pause on material product decisions not covered here. Work in isolated branch; parallelize only independent work within this prompt. Add server-side validation, authorization, idempotency where applicable, structured redacted errors, bounded AI cost, responsive/accessibility tests. Verify current official provider documentation when integrating APIs. Do not claim live verification from mocks.
+
+## Required validation and handoff
+Run repository-supported lint/typecheck, auth/voice, full regression, production build/server syntax and responsive layout tests; add focused regression tests for acceptance criteria, failure paths and security. Record exact commands, counts, failures, skipped tests and live limitations. CI must pass for exact commit before merge. Update existing permanent docs and queue checkpoint; report PR, commit, changed files, measured results, unresolved risks and next eligible assignment. No production promotion. If preview is needed use immutable reviewed artifact and zero production traffic, no real customer writes. Never bypass gates.
+
+## Implementation scope
+- Reproduce the founder's failed long-description submission and successful short-description retry. Identify exact server rejection, request shape and limit; do not assume root cause.
+- Support full descriptions up to 10,000 Unicode grapheme clusters with a shared counting contract, byte-size guard, field-specific errors, live counters, focus/scroll to invalid field, preserved draft and successful upload references. Test 9,999/10,000/10,001 and multicodepoint emoji. Allow international scripts, ™ © ® currency arrows curly quotes and legitimate Unicode in titles, descriptions and bios; keep appropriate separate field limits. Do not normalize away meaningful characters.
+- Support safe formatted headings, paragraphs, bold, italics, ordered/unordered lists and links; sanitize on server and render safely, with plain-text fallback and paste from ChatGPT/Docs. Reject dangerous protocols, scripts, HTML injection and oversized payloads. Preserve legacy descriptions.
+- Full description on detail page; editable AI-generated short description for cards, generated on demand with deterministic excerpt fallback; never overwrite manual edits or block publish on AI. Use existing AI gateway and creator context.
+- Fix PDF 0 KB using authoritative stored byte metadata; enforce existing 10 MB product and 5 MB cover limits consistently, MIME/signature checks, progress, retries, authorized downloads and immutable ProductWorks export references. Support external files and ProductWorks imports; keep approved types. Idempotent publish, replace, unpublish and republish; prevent duplicates and preserve old listings.
+- 1600×1000 (16:10) cover presentation with fit/fill and adjustable crop, high-quality compression, generous title safe area below badge overlay, preview and replacement. Never bake marketplace badges into art or crop important text by default.
+- Streamline select/import → review → cover → preview → publish; explicit confirmation. Repair clipped Publish & Import mobile tab, responsive header/forms/cards/search/storefront/My Products, light/dark and loading/empty/error states. Reuse existing creator identity and public profile consent; include bio/avatar/social/website/shareable storefront and published library, never private email.
+- Search/filter by keyword/category/type/format; recent, actual popular, related and same-creator products; deterministic recommendations, pagination and efficient reads. Track detail views, successful downloads, storefront visits, publish/update/share (when observable) and promotional handoff, with privacy-safe dedup and real measured counts. Surface My Products analytics and reusable outcome events.
+- Minimal report flow for spam/misleading/copyright/inappropriate/broken downloads; rate limit/dedup, authorized review, visibility controls and audit trail; no automatic removal on unverified report.
+- Improve Promote in ThreadsWorks draft handoff with title, benefits, description, audience, URL and creator context; no automatic publish. No paid transactions in this prompt.
+
+## Acceptance criteria
+Long formatted Unicode description publishes at boundary; invalid field explained; retry creates one listing; old listings render; stored size accurate; unauthorized files inaccessible; mobile no clipping; analytics dedup and reports admin-only.

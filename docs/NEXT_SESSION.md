@@ -35,3 +35,7 @@ Read this file first at the start of any new session (Antigravity, Codex, or Cha
 1. **Verify ProductWorks Durable Worker Infrastructure (`KI-006`):** Confirm Cloud Tasks queue, Cloud Scheduler sweep job OIDC flags, runtime SA roles, and deploy `firestore.rules` + `firestore.indexes.json` before enabling `PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=true`.
 2. **GitHub `production` Environment Required Reviewer:** Enable under Repo Settings → Environments → `production`.
 3. **Optional Cloud Logging Read Access for CI:** Grant `roles/logging.viewer` to `contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com` if automated Cloud Run log reading is desired.
+
+## Roadmap V2.1 execution
+
+The disabled controller tracks Prompt 13 at its authenticated preview QA and founder release gate. Use the existing PR #122 evidence and preview checkpoint before advancing to Prompt 14. See [controller operations](roadmap-v2.1/OPERATIONS.md).
