@@ -46,3 +46,7 @@
 - **Merged into `main`:** PRs **#93**, **#95**, **#96**, **#97**, **#98**, **#99**, **#100**, **#101**, **#102**, **#103**, **#104**, **#105**, **#106**, **#107**, **#108**, **#109**, **#110**, **#111**, **#112**, **#113**, **#114**, **#115**, **#116** (Prompt 12 Intelligent Scheduling & Roadmap V2.0), **#117** (Prompt 12 Pre-Promotion Hardening), **#118** & **#119** (CI provenance fallback)
 - **Closed as Superseded:** PRs **#86**, **#89**, **#91**, **#92**
 - **Remaining Open Draft PRs:** **#87** (`productworks/intelligence-recovery`) and **#88** (`productworks/handoff-recovery`) — untouched
+
+## Roadmap V2.1 execution
+
+The V2.1 installation defaults to disabled. The selector, checksum manifest, exclusive Git branch claim and dry-run tests are included. Unattended Antigravity execution and live permission boundaries require environment verification. Prompt 13 implementation was not started by this installation.
