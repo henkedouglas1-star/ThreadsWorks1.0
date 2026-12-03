@@ -41,7 +41,18 @@ test("server and browser entry points use the shared scope contract", () => {
   assert.ok(client.includes("requestedThreadsScopes(enableReplies)"));
   assert.ok(client.includes("normalizeThreadsScopes(payload.grantedScopes)"));
   assert.ok(app.includes("normalizeThreadsScopes(data.grantedScopes)"));
-  assert.ok(server.includes("if (userId && grantsVerified)"));
+  assert.ok(server.includes("if (grantsVerified)"));
   assert.ok(server.includes("if (!grantsVerified)"));
   assert.ok(!server.includes('grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish")'));
+});
+
+test("OAuth identity checks require verified Firebase tokens before connection mutation", () => {
+  const server = readFileSync("server.ts", "utf8");
+  for (const endpoint of ["sync-credentials", "status", "verify-connection", "exchange-code", "permissions", "disconnect"]) {
+    const index = server.indexOf('/api/threads/' + endpoint + '"');
+    assert.ok(index >= 0, endpoint);
+    assert.ok(server.slice(index, index + 600).includes("requireThreadsOAuthIdentity"), endpoint);
+  }
+  assert.ok(server.includes("verifyAuthUser(req, target as string | undefined, { requiredToken: true })"));
+  assert.ok(!server.includes("authUser?.uid || req.body?.userId;"));
 });
