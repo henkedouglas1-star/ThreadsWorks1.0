@@ -1,3 +1,4 @@
+import { LEGAL_OPERATOR_STATEMENT } from "../marketing/marketingRoutes";
 import React from "react";
 import {
   HEADER_NAV_ROUTES,
@@ -707,7 +708,8 @@ export default function PublicMarketingPage({
           </div>
 
           <div className="mt-10 border-t border-zinc-900 pt-6 text-xs text-zinc-500">
-            © {new Date().getFullYear()} {SITE_NAME}. Built for Meta Threads creators.
+            <p>© {new Date().getFullYear()} {SITE_NAME}. Built for Meta Threads creators.</p>
+            <p className="mt-2 text-zinc-400">{LEGAL_OPERATOR_STATEMENT}</p>
           </div>
         </div>
       </footer>
