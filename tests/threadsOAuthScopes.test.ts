@@ -37,7 +37,10 @@ test("OAuth callback origin allowlist blocks open redirects and accepts trusted 
   assert.equal(sanitizeOAuthOrigin("https://threadsworks.com/analytics"), "https://threadsworks.com");
   assert.equal(sanitizeOAuthOrigin("https://www.threadsworks.com"), "https://www.threadsworks.com");
   assert.equal(sanitizeOAuthOrigin("https://preview.threadsworks.com"), "https://preview.threadsworks.com");
-  assert.equal(sanitizeOAuthOrigin("https://threadsworks-preview.us-west2.run.app"), "https://threadsworks-preview.us-west2.run.app");
+  assert.equal(sanitizeOAuthOrigin("https://preview---threadsworks-w6rbim5tsa-uw.a.run.app"), "https://preview---threadsworks-w6rbim5tsa-uw.a.run.app");
+  assert.equal(sanitizeOAuthOrigin("https://untrusted-service.run.app"), "");
+  assert.equal(sanitizeOAuthOrigin("https://threadsworks.com:8443"), "");
+  assert.equal(sanitizeOAuthOrigin("https://attacker:password@threadsworks.com"), "");
   assert.equal(sanitizeOAuthOrigin("http://localhost:3000"), "http://localhost:3000");
   assert.equal(sanitizeOAuthOrigin("https://evil.example"), "");
   assert.equal(sanitizeOAuthOrigin("https://threadsworks.com.evil.example"), "");
@@ -52,7 +55,9 @@ test("server and browser entry points use the shared scope contract and safe Fir
   const app = readFileSync("src/App.tsx", "utf8");
   assert.ok(server.includes("requestedThreadsScopes(req.body?.enableReplies === true"));
   assert.ok(client.includes("requestedThreadsScopes(enableReplies)"));
-  assert.ok(client.includes("normalizeThreadsScopes(payload.grantedScopes)"));
+  assert.ok(client.includes("normalizeThreadsScopes(sData.grantedScopes)"));
+  assert.ok(client.includes("checkThreadsConnection(userId, true)"));
+  assert.ok(!client.includes("payload.accessToken || payload.threadsAccessToken"));
   assert.ok(app.includes("normalizeThreadsScopes(data.grantedScopes)"));
   assert.ok(server.includes("if (grantsVerified)"));
   assert.ok(server.includes("if (!grantsVerified)"));
@@ -63,6 +68,10 @@ test("server and browser entry points use the shared scope contract and safe Fir
   assert.ok(server.includes('createHmac("sha256", signingSecret)'));
   assert.ok(server.includes("timingSafeEqual(a, b)"));
   assert.ok(server.includes("sanitizeOAuthOrigin(origin)"));
+  assert.ok(server.includes("verifiedState.userId !== targetUserId"));
+  assert.ok(server.includes("validateThreadsOAuthState(rawStateStr)"));
+  assert.ok(app.includes('state: queryParams.get("state")'));
+  assert.ok(!server.includes("else if (!signingSecret && rawStateStr)"));
 });
 
 test("OAuth identity checks require verified Firebase tokens before connection mutation", () => {
