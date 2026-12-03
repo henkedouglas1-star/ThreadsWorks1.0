@@ -86,6 +86,16 @@ import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
 import { findAcceleratorPrompt } from "../src/data/academy";
 import { createOwnerFunnelRouter, createPublicFunnelRouter } from "./funnelPagesRoutes";
+import {
+  BRAND_ART_PROMPT_TEMPLATES,
+  CHANNEL_LIMITS,
+  CONTENT_CAMPAIGN_TEMPLATES,
+  ContentIntelligenceError,
+  checkChannelConstraints,
+  createOrGetCampaignPlan,
+  evaluateContentQualityFeedback,
+  recordCampaignImageAttempt
+} from "./contentIntelligenceService";
 
 interface AuthedCaller {
   uid: string;
@@ -170,6 +180,60 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   // =========================================================================
   router.use("/marketplace/me", marketplaceRoutes(db, bucketName, "creator", { auth }));
   router.use("/funnels", createOwnerFunnelRouter(db));
+
+  // Prompt 20 — Content Intelligence & Reusable Campaign Planning
+  router.get("/content-intelligence/templates", (_req, res) => {
+    return res.json({
+      success: true,
+      campaignTemplates: CONTENT_CAMPAIGN_TEMPLATES,
+      brandArtTemplates: BRAND_ART_PROMPT_TEMPLATES,
+      channelLimits: CHANNEL_LIMITS
+    });
+  });
+
+  router.post("/content-intelligence/campaigns", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await createOrGetCampaignPlan(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof ContentIntelligenceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Could not create campaign plan." });
+    }
+  });
+
+  router.post("/content-intelligence/quality-feedback", (req, res) => {
+    const body = req.body || {};
+    const parts = Array.isArray(body.parts) ? body.parts : typeof body.text === "string" ? [body.text] : [];
+    const channel = body.channel && body.channel in CHANNEL_LIMITS ? body.channel : "threads";
+    const feedback = evaluateContentQualityFeedback({
+      parts,
+      channel,
+      recentDrafts: Array.isArray(body.recentDrafts) ? body.recentDrafts : [],
+      requireCta: body.requireCta === true
+    });
+    const channelCheck = checkChannelConstraints(channel, parts);
+    return res.json({ success: true, feedback, channelCheck });
+  });
+
+  router.post("/content-intelligence/campaigns/:id/image-attempt", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const result = await recordCampaignImageAttempt(db, caller.uid, req.params.id, {
+        isRetry: body.isRetry === true,
+        reuseAlbumAssetId: typeof body.reuseAlbumAssetId === "string" ? body.reuseAlbumAssetId : undefined
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof ContentIntelligenceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Could not record image attempt." });
+    }
+  });
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
   // =========================================================================
