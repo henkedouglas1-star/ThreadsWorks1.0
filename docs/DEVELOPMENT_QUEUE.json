@@ -1,0 +1,318 @@
+{
+  "schema_version": 1,
+  "roadmap": "V2.1",
+  "repository": "henkedouglas1-star/ThreadsWorks1.0",
+  "enabled": false,
+  "baseline": {
+    "prompt": 12,
+    "status": "reported_live",
+    "revision": "threadsworks-00305-fer",
+    "authenticated_qa": "pending"
+  },
+  "tasks": [
+    {
+      "id": 13,
+      "title": "Marketplace Improvements",
+      "path": "docs/prompts/13-marketplace.md",
+      "depends_on": [
+        12
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 14,
+      "title": "Shared Intelligence & Memory",
+      "path": "docs/prompts/14-shared-intelligence.md",
+      "depends_on": [
+        13
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 15,
+      "title": "First Sale Engine & Success Score",
+      "path": "docs/prompts/15-first-sale-engine.md",
+      "depends_on": [
+        14
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 16,
+      "title": "OfferWorks & SalesWorks",
+      "path": "docs/prompts/16-offer-sales.md",
+      "depends_on": [
+        15
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 17,
+      "title": "Paid Marketplace & DeliveryWorks",
+      "path": "docs/prompts/17-paid-marketplace.md",
+      "depends_on": [
+        16
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 18,
+      "title": "ProductWorks Expansion",
+      "path": "docs/prompts/18-productworks.md",
+      "depends_on": [
+        17
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 19,
+      "title": "FunnelWorks",
+      "path": "docs/prompts/19-funnelworks.md",
+      "depends_on": [
+        18
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 20,
+      "title": "Content Intelligence",
+      "path": "docs/prompts/20-content-intelligence.md",
+      "depends_on": [
+        19
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 21,
+      "title": "DemandWorks & TopicSniper",
+      "path": "docs/prompts/21-demand-topic.md",
+      "depends_on": [
+        20
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 22,
+      "title": "Analytics & GrowthWorks",
+      "path": "docs/prompts/22-analytics-growth.md",
+      "depends_on": [
+        21
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 23,
+      "title": "Connected Application Workflows",
+      "path": "docs/prompts/23-connected-workflows.md",
+      "depends_on": [
+        22
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 24,
+      "title": "Academy",
+      "path": "docs/prompts/24-academy.md",
+      "depends_on": [
+        23
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 25,
+      "title": "Community",
+      "path": "docs/prompts/25-community.md",
+      "depends_on": [
+        24
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 26,
+      "title": "Partner Hub & AffiliateWorks",
+      "path": "docs/prompts/26-partner-affiliate.md",
+      "depends_on": [
+        25
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 27,
+      "title": "Unified Account & Mobile Experience",
+      "path": "docs/prompts/27-account-mobile.md",
+      "depends_on": [
+        26
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 28,
+      "title": "AutomationWorks",
+      "path": "docs/prompts/28-automationworks.md",
+      "depends_on": [
+        27
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 29,
+      "title": "MeetingWorks & TeamWorks",
+      "path": "docs/prompts/29-meeting-team.md",
+      "depends_on": [
+        28
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 30,
+      "title": "FinanceWorks",
+      "path": "docs/prompts/30-financeworks.md",
+      "depends_on": [
+        29
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    },
+    {
+      "id": 31,
+      "title": "AdsWorks",
+      "path": "docs/prompts/31-adsworks.md",
+      "depends_on": [
+        30
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "branch": null,
+      "pr": null,
+      "commit": null,
+      "tests": null,
+      "blockers": [],
+      "release_status": "not_built"
+    }
+  ]
+}
