@@ -10197,9 +10197,29 @@ async function saveThreadsConnectionToFirestore(userId: string, data: {
   }
 }
 
+async function requireThreadsOAuthIdentity(req: express.Request, res: express.Response, target?: unknown): Promise<string | null> {
+  if (target !== undefined && (typeof target !== "string" || !target.trim() || target === "anonymous")) {
+    res.status(400).json({ error: "Invalid account identity." });
+    return null;
+  }
+  try {
+    const identity = await verifyAuthUser(req, target as string | undefined, { requiredToken: true });
+    if (identity) return identity.uid;
+  } catch (error: any) {
+    if (error?.message === "FORBIDDEN_USER_MISMATCH") {
+      res.status(403).json({ error: "Account identity mismatch." });
+      return null;
+    }
+  }
+  res.status(401).json({ error: "Sign in to ThreadsWorks again." });
+  return null;
+}
+
 app.post("/api/threads/sync-credentials", async (req, res) => {
   try {
-    const { userId, accessToken, threadsUserId, threadsUsername } = req.body || {};
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
+    if (!userId) return;
+    const { accessToken, threadsUserId, threadsUsername } = req.body || {};
     if (userId && accessToken) {
       threadsCredentialsCache.set(String(userId), {
         accessToken: String(accessToken),
@@ -10218,10 +10238,8 @@ app.post("/api/threads/sync-credentials", async (req, res) => {
 // 5. Connection Status Endpoint
 app.get("/api/threads/status", async (req, res) => {
   try {
-    const userId = req.query.userId;
-    if (!userId || userId === "anonymous") {
-      return res.json({ connected: false, status: "not_connected" });
-    }
+    const userId = await requireThreadsOAuthIdentity(req, res, req.query.userId);
+    if (!userId) return;
     let connData: any = null;
     let secureData: any = null;
 
@@ -10270,15 +10288,15 @@ app.get("/api/threads/status", async (req, res) => {
 
 // 6. Obtain Real Threads OAuth authorization URL (Supporting both GET and POST with returnTo preservation)
 const handleThreadsAuthUrl = async (req: express.Request, res: express.Response) => {
-  const rawUserId = req.body?.userId || req.query.userId || "anonymous";
+  const rawUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query.userId);
+  if (!rawUserId) return;
   const rawReturnTo = req.body?.returnTo || req.query.returnTo || "/analytics";
-  const customAppId = req.body?.appId || req.query.appId;
   const requestedScope = requestedThreadsScopes(req.body?.enableReplies === true || req.query?.enableReplies === "true");
   const safeReturnTo = sanitizeReturnTo(rawReturnTo);
 
   try {
     const config = await getThreadsConfig();
-    let clientId = customAppId || config.appId || "2270750866796278";
+    let clientId = config.appId || "2270750866796278";
     if (!clientId || clientId === "PLACEHOLDER" || clientId === "1688886785689455" || clientId.trim() === "") {
       clientId = "2270750866796278";
     }
@@ -10340,14 +10358,12 @@ app.post("/api/threads/auth-url", handleThreadsAuthUrl);
 // 7. Live Server-Authoritative Connection Verification Endpoint
 app.all("/api/threads/verify-connection", async (req, res) => {
   try {
-    const userId = req.body?.userId || req.query?.userId;
-    if (!userId || userId === "anonymous") {
-      return res.status(400).json({ connected: false, status: "not_connected", error: "Missing or invalid userId" });
-    }
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query?.userId);
+    if (!userId) return;
 
-    let token = req.body?.accessToken || req.query?.accessToken;
-    let threadsUserId = req.body?.threadsUserId || req.query?.threadsUserId;
-    let threadsUsername = req.body?.threadsUsername || req.query?.threadsUsername;
+    let token: string | undefined;
+    let threadsUserId: string | undefined;
+    let threadsUsername: string | undefined;
     let storedScopes: string[] = [];
 
     // Look up in Firestore (Check serverDb first)
@@ -10450,6 +10466,10 @@ app.all("/api/threads/verify-connection", async (req, res) => {
 
     const { scopes: liveScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(token, storedScopes, String(userId), String(threadsUserId));
 
+    if (grantsVerified && !liveScopes.includes("threads_basic")) {
+      return res.json({ connected: false, status: "reauthorization_required", grantedScopes: [], hasPublishPermission: false, hasInsightsPermission: false });
+    }
+
     // Sync only provider-verified grants; transient failures must not erase existing grants.
     if (grantsVerified) try {
       const updateData = {
@@ -10489,7 +10509,9 @@ app.all("/api/threads/verify-connection", async (req, res) => {
 // 8. Exchange OAuth code for access token via direct JSON payload fetch
 app.post("/api/threads/exchange-code", async (req, res) => {
   try {
-    const { code, userId, returnTo } = req.body;
+    const { code, returnTo } = req.body;
+    const targetUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
+    if (!targetUserId) return;
     if (!code) {
       return res.status(400).json({ error: "Missing authorization code parameter" });
     }
@@ -10568,14 +10590,6 @@ app.post("/api/threads/exchange-code", async (req, res) => {
       console.warn("Could not query extended Threads profile parameters on REST endpoint:", profileErr);
     }
 
-    let authUser: { uid: string } | null = null;
-    try {
-      authUser = await verifyAuthUser(req, req.body?.userId);
-    } catch (authErr: any) {
-      console.warn("Auth verification note in exchange-code:", authErr?.message || authErr);
-    }
-    const targetUserId = authUser?.uid || req.body?.userId;
-
     // D. Fetch granted permission scopes from Meta Graph API
     const { scopes: grantedScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId || "me");
     if (!grantsVerified) {
@@ -10622,10 +10636,11 @@ app.post("/api/threads/exchange-code", async (req, res) => {
 // 9. Live Permissions Inspection endpoint for Threads connection
 app.all("/api/threads/permissions", async (req, res) => {
   try {
-    const userId = req.body?.userId || req.query?.userId;
-    let token = req.body?.accessToken || req.query?.accessToken;
-    let threadsUserId = req.body?.threadsUserId || req.query?.threadsUserId;
-    let threadsUsername = req.body?.threadsUsername || req.query?.threadsUsername;
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query?.userId);
+    if (!userId) return;
+    let token: string | undefined;
+    let threadsUserId: string | undefined;
+    let threadsUsername: string | undefined;
     let storedScopes: string[] = [];
 
     if (!token && userId) {
@@ -10681,7 +10696,11 @@ app.all("/api/threads/permissions", async (req, res) => {
     // Determine live scopes
     const { scopes: liveScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(token, storedScopes, String(userId || ""), String(threadsUserId || ""));
 
-    if (userId && grantsVerified) {
+    if (grantsVerified && !liveScopes.includes("threads_basic")) {
+      return res.json({ connected: false, status: "reauthorization_required", grantedScopes: [], hasPublishPermission: false, hasInsightsPermission: false, needsInsightsUpgrade: false });
+    }
+
+    if (grantsVerified) {
       try {
         const updateData = {
           "tokenMetadata.grantedScopes": liveScopes,
@@ -10768,10 +10787,8 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
 // 6. Disconnect Threads account (handled on client side, this is a stateless cleanup utility)
 app.post("/api/threads/disconnect", async (req, res) => {
   try {
-    const { userId } = req.body;
-    if (!userId) {
-      return res.status(400).json({ error: "Missing userId parameter" });
-    }
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
+    if (!userId) return;
     return res.json({ success: true, message: "Disconnected successfully" });
   } catch (err: any) {
     console.error("Error/Exception disconnecting Threads:", err);
