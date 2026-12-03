@@ -133,16 +133,19 @@
       "depends_on": [
         15
       ],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261203T114515Z",
+      "updated_at": "2026-12-03T12:08:15Z",
+      "checkpoint": "Implementing Prompt 16 \u2014 OfferWorks & SalesWorks"
     },
     {
       "id": 17,
