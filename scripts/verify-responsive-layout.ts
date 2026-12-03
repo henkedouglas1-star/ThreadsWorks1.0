@@ -142,6 +142,8 @@ function renderAuditHtml(
         React.createElement(MarketplaceShell, {
           activeSection: "discover",
           user: null,
+          myCreatorId: "audit-creator-1",
+          myCreatorName: "Douglas Henke",
           onNavigate: () => {},
           onRequestSignIn: () => {},
           children: React.createElement("div", { className: "p-4 text-sm" }, "StoreWorks Audit Content")
@@ -464,23 +466,51 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
           }
         }
 
-        // 2. Audit StoreWorks MarketplaceShell header overflow across all widths & themes
+        // 2. Audit StoreWorks MarketplaceShell header overflow & unclipped Publish & Import nav across all widths & themes
         const mpUrl = `http://127.0.0.1:${port}/?surface=marketplace&theme=${theme}&w=${width}`;
         await navigateAndWait(mpUrl);
         const mpEval = await cdp("Runtime.evaluate", {
           returnByValue: true,
           expression: `(() => {
             const header = document.querySelector('header');
+            const subnav = document.querySelector('[data-testid="marketplace-subnav"]');
+            const publishBtn = document.querySelector('[data-testid="marketplace-nav-publish"]');
+            const navLinks = Array.from(subnav ? subnav.querySelectorAll('a') : []);
+            const clippedLinks = navLinks
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  text: (el.textContent || '').trim(),
+                  left: Math.round(r.left),
+                  right: Math.round(r.right),
+                  width: Math.round(r.width),
+                  clipped: r.right > window.innerWidth + 1 || r.left < -1 || r.width < 20
+                };
+              })
+              .filter((x) => x.clipped);
+            const pubRect = publishBtn ? publishBtn.getBoundingClientRect() : null;
             return {
+              width: window.innerWidth,
               docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-              headerOverflow: header ? header.scrollWidth > header.clientWidth + 1 : true
+              headerOverflow: header ? header.scrollWidth > header.clientWidth + 1 : true,
+              subnavOverflow: subnav ? subnav.scrollWidth > subnav.clientWidth + 1 : true,
+              publishVisible: Boolean(pubRect && pubRect.width >= 60 && pubRect.right <= window.innerWidth + 1),
+              clippedLinks
             };
           })()`
         });
         checked++;
         const mp = mpEval.result.value;
-        if (mp.docOverflow || mp.headerOverflow) {
-          failures.push({ surface: "marketplace", width, theme, errs: ["marketplaceHeaderOverflow"], mp });
+        const mpErrs: string[] = [];
+        if (mp.docOverflow) mpErrs.push("marketplaceDocOverflow");
+        if (mp.headerOverflow) mpErrs.push("marketplaceHeaderOverflow");
+        if (mp.subnavOverflow) mpErrs.push("marketplaceSubnavOverflow");
+        if (!mp.publishVisible) mpErrs.push("publishAndImportClipped");
+        if (mp.clippedLinks && mp.clippedLinks.length > 0) {
+          mpErrs.push(`clippedNavLinks(${mp.clippedLinks.map((c: any) => c.text).join(",")})`);
+        }
+        if (mpErrs.length > 0) {
+          failures.push({ surface: "marketplace", width, theme, errs: mpErrs, mp });
         }
       }
     }

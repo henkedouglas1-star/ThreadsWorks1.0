@@ -67,7 +67,10 @@ export function MarketplaceDiscoveryView({ user, onNavigate }: MarketplaceDiscov
     return () => controller.abort();
   }, [reloadTick]);
 
-  const hasDownloadData = useMemo(() => items.some((i) => i.downloadCount > 0), [items]);
+  const hasActivityData = useMemo(
+    () => items.some((i) => (i.downloadCount || 0) > 0 || (i.viewCount || 0) > 0),
+    [items]
+  );
   const hasActiveFilters = Boolean(search.trim() || category || productType || format);
 
   const results = useMemo(() => {
@@ -231,9 +234,9 @@ export function MarketplaceDiscoveryView({ user, onNavigate }: MarketplaceDiscov
               <option className={MK_OPTION} value="newest">
                 Newest first
               </option>
-              {hasDownloadData && (
+              {hasActivityData && (
                 <option className={MK_OPTION} value="popular">
-                  Most downloaded
+                  Most popular
                 </option>
               )}
               <option className={MK_OPTION} value="relevance">

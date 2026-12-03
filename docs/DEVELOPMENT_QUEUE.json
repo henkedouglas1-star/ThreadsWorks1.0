@@ -17,14 +17,17 @@
       "depends_on": [
         12
       ],
-      "status": "pending",
+      "status": "awaiting_review",
       "attempts": 0,
-      "branch": null,
-      "pr": null,
-      "commit": null,
+      "branch": "feat/prompt13-marketplace-improvements",
+      "pr": 122,
+      "commit": "6a506a92652912e93e309fb3512d740379fdf2e8",
       "tests": null,
-      "blockers": [],
-      "release_status": "not_built"
+      "blockers": [
+        "Authenticated preview QA, founder release approval and post-release verification outstanding. Reconcile existing work before advancement."
+      ],
+      "release_status": "preview_ready",
+      "checkpoint": "Preview threadsworks-00307-viw, documented in PR #123"
     },
     {
       "id": 14,

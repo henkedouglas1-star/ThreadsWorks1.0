@@ -3,10 +3,15 @@ import type { User } from "firebase/auth";
 import { Check, Download, Share2, Sparkles } from "lucide-react";
 import {
   buildPublicListingUrl,
-  formatBytesCompact,
+  formatFileMetadataBadge,
+  getListingCardSummary,
   type MarketplaceListing
 } from "../../types/freeMarketplace";
-import { copyShareUrl, getPublicListingDownloadUrl } from "../../lib/marketplaceClient";
+import {
+  copyShareUrl,
+  getPublicListingDownloadUrl,
+  trackPublicListingEvent
+} from "../../lib/marketplaceClient";
 import {
   CreatorAvatar,
   MK_BTN_GHOST,
@@ -19,6 +24,7 @@ interface MarketplaceProductCardProps {
   listing: MarketplaceListing;
   user?: User | null;
   previewOnly?: boolean;
+  pendingFileSizeLabel?: string;
   onOpenDetail?: (listingId: string) => void;
   onOpenCreator?: (creatorId: string) => void;
 }
@@ -27,6 +33,7 @@ export function MarketplaceProductCard({
   listing,
   user,
   previewOnly = false,
+  pendingFileSizeLabel,
   onOpenDetail,
   onOpenCreator
 }: MarketplaceProductCardProps) {
@@ -37,18 +44,27 @@ export function MarketplaceProductCard({
     const ok = await copyShareUrl(buildPublicListingUrl(listing.id));
     if (ok) {
       setCopied(true);
+      if (!previewOnly) {
+        void trackPublicListingEvent(listing.id, "share");
+      }
       window.setTimeout(() => setCopied(false), 2000);
     }
   };
 
   const detailHref = `/marketplace/products/${encodeURIComponent(listing.id)}`;
   const creatorHref = `/marketplace/creators/${encodeURIComponent(listing.creator.id)}`;
+  const cardSummary = getListingCardSummary(listing);
+  const fileBadge = formatFileMetadataBadge(
+    listing.format,
+    listing.bytes,
+    previewOnly ? pendingFileSizeLabel : undefined
+  );
 
   return (
     <article
       className={`${MK_CARD} overflow-hidden flex flex-col transition-all hover:border-violet-400/70 dark:hover:border-violet-500/50 hover:shadow-md dark:hover:shadow-none`}
     >
-      {/* Cover Image */}
+      {/* Clean 16:10 Cover Artwork — zero badges embedded or overlaid on uploaded artwork */}
       <a
         href={previewOnly ? undefined : detailHref}
         onClick={(e) => {
@@ -68,38 +84,44 @@ export function MarketplaceProductCard({
           title={listing.title}
           category={listing.category}
           format={listing.format}
+          fitMode={listing.coverFitMode}
+          focalX={listing.coverFocalX}
+          focalY={listing.coverFocalY}
           user={user}
           className="aspect-[16/10]"
         />
-        <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[11px] font-bold shadow-xs">
-            Free
-          </span>
-          <span className="rounded-full bg-white/95 dark:bg-zinc-950/90 text-slate-800 dark:text-zinc-200 border border-slate-200/80 dark:border-zinc-700/80 px-2.5 py-0.5 text-[11px] font-semibold">
-            {listing.category}
-          </span>
-        </div>
-        {listing.sourceType === "productworks" && (
-          <span
-            title="Created in ProductWorks"
-            className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-violet-600/95 text-white px-2 py-0.5 text-[10px] font-semibold shadow-xs"
-          >
-            <Sparkles className="h-3 w-3" aria-hidden="true" />
-            <span>ProductWorks</span>
-          </span>
-        )}
       </a>
 
       {/* Body */}
       <div className="p-4 sm:p-5 flex-1 flex flex-col gap-3">
+        {/* Clean Metadata Badges Row (separated from cover artwork) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[11px] font-bold">
+            Free
+          </span>
+          <span className="rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border border-slate-200/80 dark:border-zinc-700/80 px-2.5 py-0.5 text-[11px] font-semibold">
+            {listing.category}
+          </span>
+          {listing.sourceType === "productworks" && (
+            <span
+              title="Created in ProductWorks"
+              className="inline-flex items-center gap-1 rounded-full bg-brand-surface border border-brand-border text-brand-text-strong px-2 py-0.5 text-[10px] font-semibold"
+            >
+              <Sparkles className="h-3 w-3 text-brand-text" aria-hidden="true" />
+              <span>ProductWorks</span>
+            </span>
+          )}
+        </div>
+
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
             <span className="uppercase tracking-wide font-semibold text-violet-700 dark:text-violet-400">
-              {listing.format.toUpperCase()} · {formatBytesCompact(listing.bytes)}
+              {fileBadge}
             </span>
             {listing.downloadCount > 0 && (
               <span className="tabular-nums">
-                {listing.downloadCount.toLocaleString()} {listing.downloadCount === 1 ? "download" : "downloads"}
+                {listing.downloadCount.toLocaleString()}{" "}
+                {listing.downloadCount === 1 ? "download" : "downloads"}
               </span>
             )}
           </div>
@@ -123,9 +145,9 @@ export function MarketplaceProductCard({
             )}
           </h3>
 
-          {listing.description && (
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 line-clamp-2 leading-relaxed break-words">
-              {listing.description}
+          {cardSummary && (
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 line-clamp-3 leading-relaxed break-words">
+              {cardSummary}
             </p>
           )}
         </div>

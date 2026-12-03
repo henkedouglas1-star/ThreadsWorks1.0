@@ -10,6 +10,8 @@ from controller import GATES, ROOT, QUEUE, select, validate
 class RoadmapTests(unittest.TestCase):
     def setUp(self):
         self.q = json.loads((ROOT / QUEUE).read_text())
+        for task in self.q["tasks"]:
+            task.update(status="pending", blockers=[], attempts=0, tests=None, commit=None, pr=None, release_status="not_built")
         self.q.update(enabled=True)
         self.q["baseline"]["authenticated_qa"] = "verified"
 
