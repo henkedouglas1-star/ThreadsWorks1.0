@@ -1,10 +1,10 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-03T12:28:47Z`  
+**Updated:** `2026-12-03T12:38:58Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `resume` (next prompt: `17`)  
-**Prompts 14–31 Completed:** **`3 / 18`** (overall 13–31: `4 / 19`)  
+**Controller State:** `eligible` (next prompt: `18`)  
+**Prompts 14–31 Completed:** **`4 / 18`** (overall 13–31: `5 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
 **Emergency Stop (`roadmap/v2.1-stop`):** `clear`  
@@ -22,7 +22,7 @@
 | 14 | Shared Intelligence & Memory | `engineering_complete` | `not_built` | 0/3 | #132 | `bc0f5c8` | Prompt 14 engineering complete on roadmap/v2.1-integration (bc0f5c84c2f8d62193fbbfa3d95... |
 | 15 | First Sale Engine & Success Score | `engineering_complete` | `not_built` | 0/3 | #132 | `8443d30` | Prompt 15 engineering complete on roadmap/v2.1-integration (8443d307ee003199320f33f778e... |
 | 16 | OfferWorks & SalesWorks | `engineering_complete` | `not_built` | 0/3 | — | `d265522` | Prompt 16 engineering complete (d265522f838d999bfc6fb593d2bb45caa5803baa): OfferWorks v... |
-| 17 | Paid Marketplace & DeliveryWorks | `in_progress` | `not_built` | 0/3 | — | — | Implementing Prompt 17 — Paid Marketplace & DeliveryWorks |
+| 17 | Paid Marketplace & DeliveryWorks | `engineering_complete` | `not_built` | 0/3 | — | `8805dcd` | Prompt 17 engineering complete (8805dcd0d75ad57ae6af2988e93511b8b56e9094): Paid Marketp... |
 | 18 | ProductWorks Expansion | `pending` | `not_built` | 0/3 | — | — | — |
 | 19 | FunnelWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 20 | Content Intelligence | `pending` | `not_built` | 0/3 | — | — | — |

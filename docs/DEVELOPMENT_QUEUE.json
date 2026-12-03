@@ -166,19 +166,31 @@
       "depends_on": [
         16
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "8805dcd0d75ad57ae6af2988e93511b8b56e9094",
+      "tests": {
+        "authentication": "npm run test:auth 23/23 PASS",
+        "authorization": "Raw webhook HMAC verified; seller/buyer 403 enforced; zero public paid URLs; live checkout gated off",
+        "ci": "Frozen Milestone 16-17 PR triggers validate, roadmap, and engineering CI",
+        "documentation": "Created docs/PAID_MARKETPLACE_READINESS.md; updated DEVELOPMENT_LOG, DEVELOPMENT_QUEUE, PROGRESS",
+        "feature_tests": "tests/paidMarketplacePrompt17.test.ts 3/3 PASS (default-off flags, live block, server pricing, forged/replayed webhook rejection, expiring downloads, refund/dispute out-of-order revocation, seller/buyer 403 isolation)",
+        "production_build": "npm run build PASS (16 prerendered pages + dist/server.cjs)",
+        "regression": "THREADSWORKS_TEST_OFFLINE=1 npm test 493/493 PASS; test:voice 13/13 PASS",
+        "responsive": "npm run test:layout 56/56 PASS",
+        "server_syntax": "node --check dist/server.cjs PASS",
+        "typescript": "npm run lint PASS (0 errors)"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261203T114515Z",
-      "updated_at": "2026-12-03T12:28:47Z",
-      "checkpoint": "Implementing Prompt 17 \u2014 Paid Marketplace & DeliveryWorks"
+      "updated_at": "2026-12-03T12:38:58Z",
+      "checkpoint": "Prompt 17 engineering complete (8805dcd0d75ad57ae6af2988e93511b8b56e9094): Paid Marketplace sandbox + DeliveryWorks expiring access (live blocked by default-off flags); 493/493 tests + 56/56 layout PASS",
+      "completed_at": "2026-12-03T12:38:58Z"
     },
     {
       "id": 18,
