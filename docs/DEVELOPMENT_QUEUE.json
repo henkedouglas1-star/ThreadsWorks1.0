@@ -67,16 +67,31 @@
       "depends_on": [
         13
       ],
-      "status": "pending",
+      "status": "engineering_complete",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "bc0f5c84c2f8d62193fbbfa3d95d1a781b771601",
+      "tests": {
+        "authentication": "npm run test:auth 23/23 PASS",
+        "authorization": "ProjectOwnershipError 403 + IntelligenceIntegrityError 403 + /api/intelligence/* Bearer 401 verified",
+        "ci": "Verified locally on roadmap/v2.1-integration; full CI runs on Milestone 14-15 PR",
+        "documentation": "Updated docs/SECURITY.md privacy boundaries, DEVELOPMENT_QUEUE.json, and PROGRESS.md",
+        "feature_tests": "tests/sharedIntelligencePrompt14.test.ts 4/4 + ecosystem/discovery 21/21 PASS",
+        "production_build": "npm run build PASS (16 prerendered pages + dist/server.cjs)",
+        "regression": "THREADSWORKS_TEST_OFFLINE=1 npm test 484/484 PASS; test:voice 13/13 PASS",
+        "responsive": "npm run test:layout 56/56 PASS",
+        "server_syntax": "node --check dist/server.cjs PASS",
+        "typescript": "npm run lint PASS (0 errors)"
+      },
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261203T114515Z",
+      "updated_at": "2026-12-03T11:59:27Z",
+      "checkpoint": "Prompt 14 engineering complete on roadmap/v2.1-integration (bc0f5c84c2f8d62193fbbfa3d95d1a781b771601); 484/484 tests + 56/56 layout PASS",
+      "completed_at": "2026-12-03T11:59:27Z"
     },
     {
       "id": 15,
