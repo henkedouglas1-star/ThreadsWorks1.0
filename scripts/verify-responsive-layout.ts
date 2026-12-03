@@ -319,6 +319,21 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
   await cdp("Page.enable");
   await cdp("Runtime.enable");
 
+  async function navigateAndWait(url: string) {
+    const navigation = await cdp("Page.navigate", { url });
+    if (navigation.errorText) throw new Error(navigation.errorText);
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const ready = await cdp("Runtime.evaluate", {
+        expression: `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`,
+        returnByValue: true
+      });
+      if (ready.result.value === true) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`Layout audit page did not finish loading: ${url}`);
+  }
+
   const failures: Array<Record<string, unknown>> = [];
   let checked = 0;
 
@@ -335,8 +350,7 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
         // 1. Audit App Hub + Global TopNav across all 3 membership states
         for (const state of AUDIT_MEMBERSHIP_STATES) {
           const url = `http://127.0.0.1:${port}/?surface=apphub&state=${state.key}&theme=${theme}&w=${width}`;
-          await cdp("Page.navigate", { url });
-          await new Promise((r) => setTimeout(r, 90));
+          await navigateAndWait(url);
 
           const evalRes = await cdp("Runtime.evaluate", {
             returnByValue: true,
@@ -452,8 +466,7 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
 
         // 2. Audit StoreWorks MarketplaceShell header overflow across all widths & themes
         const mpUrl = `http://127.0.0.1:${port}/?surface=marketplace&theme=${theme}&w=${width}`;
-        await cdp("Page.navigate", { url: mpUrl });
-        await new Promise((r) => setTimeout(r, 70));
+        await navigateAndWait(mpUrl);
         const mpEval = await cdp("Runtime.evaluate", {
           returnByValue: true,
           expression: `(() => {
