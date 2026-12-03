@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { ecosystemFetch, exportInvoiceHtml, exportStructuredAsset } from "../../services/ecosystemClient";
 import type { ToolTransferPayload } from "./UniversalToolWorkspace";
+import { BuyerDeliveryLibraryPanel, SellerPaidMarketplacePanel } from "./PaidMarketplacePanels";
 
 const CARD_CLS =
   "rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 sm:p-6 space-y-4";
@@ -832,6 +833,8 @@ export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string
           ))}
         </div>
       )}
+
+      <SellerPaidMarketplacePanel />
     </div>
   );
 }
@@ -943,6 +946,8 @@ export function DeliveryWorksModule({ focusedRecordId }: { focusedRecordId?: str
           Create buyer welcome portals, access tokens, and structured delivery checklists for your digital products.
         </p>
       </div>
+
+      <BuyerDeliveryLibraryPanel />
 
       {statusMessage && <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{statusMessage}</div>}
       {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}

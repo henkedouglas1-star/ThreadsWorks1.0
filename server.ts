@@ -237,6 +237,10 @@ import {
   logStructuredError,
   requestContextMiddleware
 } from "./server/structuredLogger";
+import {
+  PaidMarketplaceError,
+  processPaidMarketplaceWebhook
+} from "./server/paidMarketplaceService";
 
 const app = express();
 const PORT = 3000;
@@ -246,8 +250,35 @@ app.use(compression());
 // Assign X-Request-Id and emit redacted structured logs on server & worker auth errors
 app.use(requestContextMiddleware);
 
-// Stripe Webhook Endpoint (Registered BEFORE general body parsers to access raw body bytes)
+// Stripe Webhook Endpoints (Registered BEFORE general body parsers to access raw body bytes)
 app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
+app.post(
+  "/api/ecosystem/marketplace/paid/webhook",
+  express.raw({ type: "application/json" }),
+  async (req, res) => {
+    try {
+      const secret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET || process.env.STRIPE_WEBHOOK_SECRET;
+      if (!secret) {
+        return res.status(503).json({
+          error: "Paid marketplace webhook secret is not configured.",
+          code: "webhook_not_configured"
+        });
+      }
+      const sig = typeof req.headers["stripe-signature"] === "string" ? req.headers["stripe-signature"] : undefined;
+      const result = await processPaidMarketplaceWebhook(serverDb, {
+        rawBody: Buffer.isBuffer(req.body) ? req.body : String(req.body || ""),
+        signatureHeader: sig,
+        webhookSecret: secret
+      });
+      return res.json(result);
+    } catch (err) {
+      if (err instanceof PaidMarketplaceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Paid marketplace webhook processing failed." });
+    }
+  }
+);
 
 app.use(express.json({ limit: "50mb" }));
 app.use("/api/partner", partnerRouter);

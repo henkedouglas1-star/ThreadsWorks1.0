@@ -64,6 +64,22 @@ import {
   updateCrmContact,
   updateOffer
 } from "./offerSalesService";
+import {
+  PaidMarketplaceError,
+  acceptSellerDisclosures,
+  createPaidCheckoutSession,
+  getBuyerDeliveryLibrary,
+  getPaidMarketplaceRuntimeConfig,
+  getSellerConnectStatus,
+  getSellerDisclosures,
+  listSellerOrders,
+  mintExpiringDownloadToken,
+  openBuyerSupportOrRefundCase,
+  startOrSyncSellerConnectOnboarding,
+  updateSellerFulfillmentStatus,
+  updateSupportCaseAsSeller,
+  verifyAndAuthorizeExpiringDownload
+} from "./paidMarketplaceService";
 import { getToolDefinition } from "../src/data/ecosystemToolRegistry";
 import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
@@ -114,6 +130,30 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   const router = express.Router();
 
   router.use("/marketplace", marketplaceRoutes(db, bucketName, "public", { auth }));
+
+  // Authorized expiring paid-product download (strictly signed token + live entitlement check; never public URL)
+  router.get("/delivery/download/:entitlementId", async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    try {
+      const token = typeof req.query.token === "string" ? req.query.token : "";
+      const authorized = await verifyAndAuthorizeExpiringDownload(db, req.params.entitlementId, token);
+      return res.json({
+        authorized: true,
+        entitlementId: authorized.entitlement.id,
+        orderId: authorized.entitlement.orderId,
+        listingId: authorized.entitlement.listingId,
+        listingVersion: authorized.entitlement.listingVersion,
+        fileName: authorized.fileName,
+        downloadCount: authorized.entitlement.downloadCount,
+        publicUrl: false
+      });
+    } catch (err) {
+      if (err instanceof PaidMarketplaceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Delivery download verification failed." });
+    }
+  });
 
   // All workspace and creator-management routes require a Firebase ID token.
   router.use(async (req, res, next) => {
@@ -983,20 +1023,34 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   });
 
   // =========================================================================
-  // 4. STOREWORKS LISTINGS & DISCOUNTS (Stripe Connect Honestly Gated)
+  // 4. STOREWORKS LISTINGS, PAID MARKETPLACE & STRIPE CONNECT (Prompt 17)
   // =========================================================================
+  const handlePaidMarketplaceError = (res: express.Response, err: unknown) => {
+    if (err instanceof PaidMarketplaceError) {
+      return res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.meta || {})
+      });
+    }
+    return res.status(500).json({ error: "Paid marketplace operation failed." });
+  };
+
   router.get("/store/listings", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
     const snap = await db.collection("store_listings").where("userId", "==", caller.uid).limit(60).get();
     const listings = snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+      .map((d) => ({ id: d.id, listingVersion: 1, ...d.data() }))
       .sort((a: any, b: any) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    const runtime = getPaidMarketplaceRuntimeConfig();
     return res.json({
       listings,
-      stripeConnectConfigured: Boolean(process.env.STRIPE_CONNECT_CLIENT_ID),
-      marketplaceStatusNote: process.env.STRIPE_CONNECT_CLIENT_ID
-        ? "Stripe Connect configured."
-        : "Storefront catalog, pricing, bundles, and discount codes are live. Live buyer card checkout & seller payouts require Stripe Connect provisioning (separate from ThreadsWorks SaaS billing)."
+      stripeConnectConfigured: runtime.canRunLiveCheckout,
+      paidMarketplaceRuntime: runtime,
+      marketplaceStatusNote: runtime.canRunLiveCheckout
+        ? "Paid marketplace live checkout enabled."
+        : runtime.liveBlockedReason ||
+          "Storefront catalog, pricing, bundles, and discount codes are live. Paid checkout is gated in sandbox/off mode until founder authorization."
     });
   });
 
@@ -1014,6 +1068,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       description: cleanString(req.body?.description, 2000),
       priceCents: Math.max(0, Math.round(Number(req.body?.priceCents || 0))),
       currency: "USD",
+      listingVersion: 1,
       pricingTier: cleanString(req.body?.pricingTier, 60) || "Standard",
       discountCode: cleanString(req.body?.discountCode, 40).toUpperCase(),
       discountPercent: Math.max(0, Math.min(90, Math.round(Number(req.body?.discountPercent || 0)))),
@@ -1037,14 +1092,21 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
 
     const now = new Date().toISOString();
     const patch: Record<string, any> = { updatedAt: now };
+    let offerChanged = false;
     if (typeof req.body?.title === "string" && req.body.title.trim()) {
-      patch.title = cleanString(req.body.title, 160);
+      const nextTitle = cleanString(req.body.title, 160);
+      if (nextTitle !== existing.title) offerChanged = true;
+      patch.title = nextTitle;
     }
     if (typeof req.body?.description === "string") {
-      patch.description = cleanString(req.body.description, 2000);
+      const nextDesc = cleanString(req.body.description, 2000);
+      if (nextDesc !== existing.description) offerChanged = true;
+      patch.description = nextDesc;
     }
     if (req.body?.priceCents !== undefined) {
-      patch.priceCents = Math.max(0, Math.round(Number(req.body.priceCents || 0)));
+      const nextPrice = Math.max(0, Math.round(Number(req.body.priceCents || 0)));
+      if (nextPrice !== Number(existing.priceCents || 0)) offerChanged = true;
+      patch.priceCents = nextPrice;
     }
     if (typeof req.body?.pricingTier === "string" && req.body.pricingTier.trim()) {
       patch.pricingTier = cleanString(req.body.pricingTier, 60);
@@ -1058,6 +1120,8 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     if (req.body?.status === "published" || req.body?.status === "draft") {
       patch.status = req.body.status;
     }
+    const prevVersion = Math.max(1, Math.round(Number(existing.listingVersion || 1)));
+    patch.listingVersion = offerChanged ? prevVersion + 1 : prevVersion;
 
     await ref.set(patch, { merge: true });
     const updated = await ref.get();
@@ -1074,9 +1138,126 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     return res.json({ deleted: true });
   });
 
+  router.get("/store/paid/status", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const [connectAccount, sellerData] = await Promise.all([
+        getSellerConnectStatus(db, caller.uid),
+        listSellerOrders(db, caller.uid)
+      ]);
+      return res.json({
+        runtime: getPaidMarketplaceRuntimeConfig(),
+        disclosures: getSellerDisclosures(),
+        connectAccount,
+        sellerOrders: sellerData.orders,
+        supportCases: sellerData.supportCases
+      });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/store/paid/disclosures/accept", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const version = cleanString(req.body?.version, 60);
+      const connectAccount = await acceptSellerDisclosures(db, caller.uid, version);
+      return res.json({ connectAccount });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/store/paid/onboarding/start", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const connectAccount = await startOrSyncSellerConnectOnboarding(db, caller.uid, {
+        country: typeof req.body?.country === "string" ? req.body.country : "US"
+      });
+      return res.json({ connectAccount });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/store/paid/checkout", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await createPaidCheckoutSession(db, caller.uid, req.body || {});
+      return res.status(201).json(result);
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.put("/store/paid/orders/:orderId/fulfillment", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const order = await updateSellerFulfillmentStatus(
+        db,
+        caller.uid,
+        req.params.orderId,
+        req.body?.fulfillmentStatus
+      );
+      return res.json({ order });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.put("/store/paid/support/:caseId", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const supportCase = await updateSupportCaseAsSeller(db, caller.uid, req.params.caseId, {
+        status: req.body?.status,
+        sellerNote: req.body?.sellerNote
+      });
+      return res.json({ supportCase });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
   // =========================================================================
-  // 5. DELIVERYWORKS DIGITAL ACCESS & COURSE HOSTING
+  // 5. DELIVERYWORKS DIGITAL ACCESS, BUYER LIBRARY & COURSE HOSTING
   // =========================================================================
+  router.get("/delivery/library", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
+    try {
+      const library = await getBuyerDeliveryLibrary(db, caller.uid);
+      return res.json(library);
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/delivery/entitlements/:entitlementId/download-link", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
+    try {
+      const link = await mintExpiringDownloadToken(db, caller.uid, req.params.entitlementId, {
+        ttlSeconds: typeof req.body?.ttlSeconds === "number" ? req.body.ttlSeconds : undefined
+      });
+      return res.json(link);
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/delivery/orders/:orderId/support", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const supportCase = await openBuyerSupportOrRefundCase(db, caller.uid, req.params.orderId, {
+        kind: req.body?.kind,
+        reason: req.body?.reason
+      });
+      return res.status(201).json({ supportCase });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
   router.get("/delivery/items", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
     const snap = await db.collection("delivery_items").where("userId", "==", caller.uid).limit(60).get();
