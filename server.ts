@@ -1,3 +1,4 @@
+import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants } from "./src/lib/threadsScopes";
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
@@ -10102,61 +10103,24 @@ function logMetaApiError(
 async function determineLiveThreadsScopes(
   token?: string,
   storedScopes: string[] = [],
-  userId: string = "unknown",
-  threadsUserId: string = "me"
-): Promise<{ scopes: string[]; hasInsights: boolean; hasPublish: boolean }> {
-  if (!token) {
-    return { scopes: [], hasInsights: false, hasPublish: false };
-  }
-
-  let hasPublish = false;
-  let hasInsights = false;
-  const verifiedScopes: string[] = [];
-
-  // 1. Live probe for basic profile & publishing token validity on /me
+  _userId: string = "unknown",
+  _threadsUserId: string = "me"
+): Promise<{ scopes: string[]; hasInsights: boolean; hasPublish: boolean; grantsVerified: boolean }> {
+  if (!token) return { ...threadsScopeCapabilities([]), grantsVerified: false };
+  // Meta token inspection is authoritative; a profile or insights probe is not proof of other grants.
   try {
-    const meRes = await fetch(`https://graph.threads.net/v1.0/me?fields=id,username&access_token=${encodeURIComponent(token)}`);
-    if (meRes.ok) {
-      hasPublish = true;
-      verifiedScopes.push("threads_basic", "threads_content_publish");
-    } else {
-      const errJson = await meRes.json().catch(() => ({}));
-      logMetaApiError("determineLiveThreadsScopes.me", userId, threadsUserId, "/me", meRes.status, errJson);
+    const config = await getThreadsConfig();
+    const params = new URLSearchParams({ input_token: token, access_token: `TH|${config.appId}|${config.appSecret}` });
+    const response = await fetchWithTimeout(`https://graph.threads.net/debug_token?${params.toString()}`, {}, 10000);
+    if (response.ok) {
+      const verified = parseThreadsTokenGrants(await response.json(), String(config.appId));
+      if (verified !== null) return { ...threadsScopeCapabilities(verified), grantsVerified: true };
     }
-  } catch (meErr: any) {
-    console.warn("[determineLiveThreadsScopes] /me probe network error:", meErr?.message || meErr);
-    if (storedScopes.includes("threads_basic")) {
-      hasPublish = true;
-      verifiedScopes.push("threads_basic", "threads_content_publish");
-    }
+  } catch {
+    // Do not log token inspection URLs, which contain credentials.
   }
-
-  // 2. Live probe for Insights capability on /{targetEndpoint}/threads_insights
-  const targetEndpoint = (threadsUserId && threadsUserId !== "unknown" && threadsUserId !== "anonymous" && /^\d+$/.test(threadsUserId)) 
-    ? threadsUserId 
-    : "me";
-
-  try {
-    const testRes = await fetch(`https://graph.threads.net/v1.0/${targetEndpoint}/threads_insights?metric=views&access_token=${encodeURIComponent(token)}`);
-    if (testRes.ok) {
-      hasInsights = true;
-      verifiedScopes.push("threads_manage_insights");
-    } else {
-      const errJson = await testRes.json().catch(() => ({}));
-      hasInsights = false;
-      logMetaApiError("determineLiveThreadsScopes.insights_probe", userId, threadsUserId, `/${targetEndpoint}/threads_insights?metric=views`, testRes.status, errJson, "views");
-    }
-  } catch (insightsErr: any) {
-    console.warn("[determineLiveThreadsScopes] Insights probe network error:", insightsErr?.message || insightsErr);
-    hasInsights = false;
-  }
-
-  const scopes = Array.from(new Set(verifiedScopes));
-  return {
-    scopes,
-    hasInsights,
-    hasPublish: hasPublish || scopes.includes("threads_content_publish")
-  };
+  // On a transient failure retain last known grants, but do not persist them as a new verification.
+  return { ...threadsScopeCapabilities(storedScopes), grantsVerified: false };
 }
 
 async function saveThreadsConnectionToFirestore(userId: string, data: {
@@ -10175,11 +10139,7 @@ async function saveThreadsConnectionToFirestore(userId: string, data: {
     return;
   }
   try {
-    const grantedScopes = (data.grantedScopes && data.grantedScopes.length > 0)
-      ? data.grantedScopes
-      : ["threads_basic", "threads_content_publish", "threads_manage_insights", "threads_read_replies", "threads_manage_replies"];
-    const hasInsights = grantedScopes.includes("threads_manage_insights");
-    const hasPublish = grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish");
+    const { scopes: grantedScopes, hasInsights, hasPublish } = threadsScopeCapabilities(data.grantedScopes);
 
     const payload = {
       userId: String(userId),
@@ -10291,10 +10251,7 @@ app.get("/api/threads/status", async (req, res) => {
 
     const token = secureData?.threadsAccessToken || connData?.threadsAccessToken;
     const isConnected = Boolean(connData && (connData.connectionStatus === "connected" || connData.threadsUserId) && token);
-    const rawScopes = connData?.tokenMetadata?.grantedScopes || connData?.grantedScopes || [];
-    const scopes = rawScopes.length > 0 ? rawScopes : (isConnected ? ["threads_basic", "threads_content_publish", "threads_manage_insights", "threads_read_replies", "threads_manage_replies"] : []);
-    const hasInsights = scopes.includes("threads_manage_insights") || Boolean(connData?.tokenMetadata?.hasInsightsPermission);
-    const hasPublish = scopes.length === 0 || scopes.includes("threads_content_publish") || Boolean(connData?.tokenMetadata?.hasPublishPermission);
+    const { scopes, hasInsights, hasPublish } = threadsScopeCapabilities(isConnected ? (connData?.tokenMetadata?.grantedScopes ?? connData?.grantedScopes) : []);
 
     return res.json({
       connected: isConnected,
@@ -10316,7 +10273,7 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
   const rawUserId = req.body?.userId || req.query.userId || "anonymous";
   const rawReturnTo = req.body?.returnTo || req.query.returnTo || "/analytics";
   const customAppId = req.body?.appId || req.query.appId;
-  const requestedScope = req.body?.scope || req.query?.scope || "threads_basic,threads_content_publish,threads_manage_insights,threads_read_replies,threads_manage_replies";
+  const requestedScope = requestedThreadsScopes(req.body?.enableReplies === true || req.query?.enableReplies === "true");
   const safeReturnTo = sanitizeReturnTo(rawReturnTo);
 
   try {
@@ -10491,10 +10448,10 @@ app.all("/api/threads/verify-connection", async (req, res) => {
       });
     }
 
-    const { scopes: liveScopes, hasInsights, hasPublish } = await determineLiveThreadsScopes(token, storedScopes, String(userId), String(threadsUserId));
+    const { scopes: liveScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(token, storedScopes, String(userId), String(threadsUserId));
 
-    // Sync updated scopes and verification status back to Firestore
-    try {
+    // Sync only provider-verified grants; transient failures must not erase existing grants.
+    if (grantsVerified) try {
       const updateData = {
         verificationStatus: "verified",
         lastVerifiedAt: new Date().toISOString(),
@@ -10620,7 +10577,13 @@ app.post("/api/threads/exchange-code", async (req, res) => {
     const targetUserId = authUser?.uid || req.body?.userId;
 
     // D. Fetch granted permission scopes from Meta Graph API
-    const { scopes: grantedScopes, hasInsights, hasPublish } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId || "me");
+    const { scopes: grantedScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId || "me");
+    if (!grantsVerified) {
+      return res.status(503).json({ error: "Threads permissions could not be verified. Please retry authorization. Existing connections are unchanged." });
+    }
+    if (!grantedScopes.includes("threads_basic")) {
+      return res.status(403).json({ error: "Threads account access was not granted. Existing connections are unchanged." });
+    }
 
     // Direct-to-Firestore connection save on the backend
     if (targetUserId && targetUserId !== "anonymous") {
@@ -10716,9 +10679,9 @@ app.all("/api/threads/permissions", async (req, res) => {
     }
 
     // Determine live scopes
-    const { scopes: liveScopes, hasInsights, hasPublish } = await determineLiveThreadsScopes(token, storedScopes, String(userId || ""), String(threadsUserId || ""));
+    const { scopes: liveScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(token, storedScopes, String(userId || ""), String(threadsUserId || ""));
 
-    if (userId) {
+    if (userId && grantsVerified) {
       try {
         const updateData = {
           "tokenMetadata.grantedScopes": liveScopes,
