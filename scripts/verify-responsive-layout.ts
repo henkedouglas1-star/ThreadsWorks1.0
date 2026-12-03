@@ -251,7 +251,7 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
       `--remote-debugging-port=${debugPort}`,
       "about:blank"
     ],
-    { stdio: ["ignore", "pipe", "pipe"] }
+    { stdio: ["ignore", "ignore", "inherit"] }
   );
 
   chrome.once("close", () => {
@@ -259,10 +259,20 @@ export async function runResponsiveLayoutAudit(repoRoot = process.cwd()) {
   });
 
   let wsUrl: string | null = null;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 200 && chrome.exitCode === null && chrome.signalCode === null; i++) {
     try {
-      const r = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
-      const list = (await r.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+      const payload = await new Promise<string>((resolve, reject) => {
+        const request = http.get(`http://127.0.0.1:${debugPort}/json/list`, (response) => {
+          let body = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => { body += chunk; });
+          response.on("end", () => resolve(body));
+          response.on("error", reject);
+        });
+        request.setTimeout(1000, () => request.destroy(new Error("CDP discovery timed out")));
+        request.on("error", reject);
+      });
+      const list = JSON.parse(payload) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
       const page = list.find((t) => t.type === "page");
       if (page?.webSocketDebuggerUrl) {
         wsUrl = page.webSocketDebuggerUrl;
