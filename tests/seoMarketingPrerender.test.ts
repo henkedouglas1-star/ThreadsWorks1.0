@@ -49,10 +49,10 @@ test("all public marketing routes have unique SEO titles, descriptions, and cano
   const descriptions = new Set<string>();
   const paths = new Set<string>();
 
-  // 13 intended public indexable routes:
+  // 14 intended public indexable routes:
   // /, /how-to-start, /applications, /learn, /about, /productworks, /ai-threads-post-generator,
   // /threads-hook-generator, /threads-scheduler, /content-ideas, /pricing, /privacy, /terms
-  assert.equal(PUBLIC_MARKETING_ROUTES.length, 13);
+  assert.equal(PUBLIC_MARKETING_ROUTES.length, 14);
 
   for (const route of PUBLIC_MARKETING_ROUTES) {
     assert.ok(!paths.has(route.path), `Duplicate route path: ${route.path}`);
@@ -329,4 +329,16 @@ test("legal operator identity is visible in crawlable public HTML and legal page
       assert.ok(html.split("<footer")[0].includes(statement), route.path + " missing legal operator in policy body");
     }
   }
+});
+
+
+test("data deletion instructions are publicly prerendered and distinguish revocation from deletion", () => {
+  const route = PUBLIC_MARKETING_ROUTES.find(r => r.path === "/data-deletion");
+  assert.ok(route);
+  assert.equal(route.kind, "legal");
+  assert.equal(route.outputFile, "data-deletion.html");
+  const text = JSON.stringify(route);
+  assert.ok(text.includes("ThreadsWorks Data Deletion Request"));
+  assert.ok(text.includes("does not by itself delete"));
+  assert.ok(text.includes("Never include passwords or access tokens"));
 });
