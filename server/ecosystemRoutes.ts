@@ -89,7 +89,7 @@ function cleanString(val: unknown, maxLen = 2000): string {
 export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: string) {
   const router = express.Router();
 
-  router.use("/marketplace", marketplaceRoutes(db, bucketName, "public"));
+  router.use("/marketplace", marketplaceRoutes(db, bucketName, "public", { auth }));
 
   // All workspace and creator-management routes require a Firebase ID token.
   router.use(async (req, res, next) => {

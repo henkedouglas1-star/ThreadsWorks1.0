@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   AlertCircle,
   ArrowLeft,
   Check,
+  Download,
   ExternalLink,
   FolderKanban,
   Globe,
@@ -20,7 +21,8 @@ import {
 import {
   copyShareUrl,
   fetchPublicListings,
-  fetchPublicProfile
+  fetchPublicProfile,
+  trackStorefrontVisit
 } from "../../lib/marketplaceClient";
 import { MarketplaceProductCard } from "./MarketplaceProductCard";
 import {
@@ -45,6 +47,7 @@ export function CreatorStorefrontView({
 }: CreatorStorefrontViewProps) {
   const [profile, setProfile] = useState<MarketplaceProfile | null>(null);
   const [items, setItems] = useState<MarketplaceListing[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -55,6 +58,7 @@ export function CreatorStorefrontView({
     const controller = new AbortController();
     setLoading(true);
     setError("");
+    setSelectedCategory("");
     Promise.all([
       fetchPublicProfile(creatorId, controller.signal),
       fetchPublicListings({ creator: creatorId }, controller.signal)
@@ -63,11 +67,14 @@ export function CreatorStorefrontView({
         if (!controller.signal.aborted) {
           setProfile(prof);
           setItems(listings);
+          void trackStorefrontVisit(creatorId);
         }
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setError(err instanceof Error ? err.message : "This creator storefront could not be found.");
+          setError(
+            err instanceof Error ? err.message : "This creator storefront could not be found."
+          );
         }
       })
       .finally(() => {
@@ -75,6 +82,24 @@ export function CreatorStorefrontView({
       });
     return () => controller.abort();
   }, [creatorId]);
+
+  const categories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      counts.set(item.category, (counts.get(item.category) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [items]);
+
+  const totalDownloads = useMemo(
+    () => items.reduce((sum, item) => sum + (item.downloadCount || 0), 0),
+    [items]
+  );
+
+  const visibleItems = useMemo(
+    () => (selectedCategory ? items.filter((i) => i.category === selectedCategory) : items),
+    [items, selectedCategory]
+  );
 
   const handleShareStorefront = async () => {
     const ok = await copyShareUrl(buildPublicCreatorUrl(creatorId));
@@ -133,9 +158,16 @@ export function CreatorStorefrontView({
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white break-words">
                   {profile.name || "Creator Storefront"}
                 </h1>
-                <span className="rounded-full bg-brand-surface border border-brand-border px-2.5 py-0.5 text-[11px] font-bold text-brand-text-strong">
+                <span className="rounded-full bg-brand-surface border border-brand-border px-2.5 py-0.5 text-[11px] font-bold text-brand-text-strong tabular-nums">
                   {items.length} {items.length === 1 ? "published product" : "published products"}
                 </span>
+                {totalDownloads > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-700/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                    {totalDownloads.toLocaleString()}{" "}
+                    {totalDownloads === 1 ? "download" : "downloads"}
+                  </span>
+                )}
               </div>
 
               {profile.bio && (
@@ -211,8 +243,39 @@ export function CreatorStorefrontView({
         </div>
       </section>
 
+      {/* Storefront Category Filter Pills */}
+      {categories.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Filter storefront categories">
+          <button
+            type="button"
+            onClick={() => setSelectedCategory("")}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              selectedCategory === ""
+                ? "bg-violet-600 text-white"
+                : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800"
+            }`}
+          >
+            All ({items.length})
+          </button>
+          {categories.map(([cat, count]) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(selectedCategory === cat ? "" : cat)}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                selectedCategory === cat
+                  ? "bg-violet-600 text-white"
+                  : "border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800"
+              }`}
+            >
+              {cat} ({count})
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Published Products Grid */}
-      {items.length === 0 ? (
+      {visibleItems.length === 0 ? (
         <div className={`${MK_PANEL} text-center py-12 space-y-3`}>
           <Sparkles className="h-7 w-7 text-violet-600 dark:text-violet-400 mx-auto" aria-hidden="true" />
           <h2 className="text-lg font-bold text-slate-950 dark:text-white">
@@ -236,7 +299,7 @@ export function CreatorStorefrontView({
         </div>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <MarketplaceProductCard
               key={item.id}
               listing={item}
