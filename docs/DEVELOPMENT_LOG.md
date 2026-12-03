@@ -291,4 +291,28 @@ Permanent chronological log maintained across all AI and human development sessi
   - Updated `docs/CURRENT_STATE.md`, `docs/NEXT_SESSION.md`, `docs/COMPLETED_TASKS.md`, `docs/KNOWN_ISSUES.md`, and `docs/DEVELOPMENT_LOG.md`.
 - **Next Gate:** Awaiting authenticated Level 5/6 founder QA on `https://threadsworks.com` and complete founder development instructions before starting Prompt 13.
 
+---
+
+## Session 13 — 2026-12-03 (Google Antigravity — Prompt 13: StoreWorks Marketplace Improvements & Approved Roadmap V2.1)
+
+### Summary
+- **Critical Production Bug Root Causes Resolved (`KI-017`):**
+  1. *Description Validation Failure (`"Check the title, category, description, and file."`):* `server/freeMarketplace.ts` hard-capped descriptions at raw UTF-16 `2,000` chars (which also drifted under multipart `\r\n` expansion vs browser `<textarea maxLength={2000}>`) and lumped title, category, description, and file into a single generic 400 error.
+  2. *PDF `0 KB` Display Bug:* `PublishAndImportView.tsx` preview used `uploadFile?.size || 0` (rendering `0 KB` in ProductWorks mode), `POST /listings` stored client-reported `upload.size` without signature checks, and legacy zero-byte Firestore docs never repaired `bytes` from stored object metadata.
+  3. *Clipped `Publish & Import` Mobile Button:* `MarketplaceShell.tsx` rendered 4 `whitespace-nowrap` links inside an `overflow-x-auto` row without reusing `ResponsiveBrandHeader`, clipping `Publish & Import` at the right viewport edge on mobile widths.
+- **Delivered Capabilities (`PR #122` — `main` @ `6a506a92652912e93e309fb3512d740379fdf2e8`):**
+  - **10,000-Char Unicode & XSS-Safe Rich Text (`src/lib/marketplaceText.ts`, `SafeRichText.tsx`):** Consistent `Intl.Segmenter` grapheme counting + `\r\n`→`\n` normalization across client and server; supports emojis (including ZWJ sequences), `™ © ®`, currency, arrows, math, accented & international scripts, curly quotes, headings, bold, italic, bullets, numbered lists, line breaks, and safe `https://` links; strips malicious HTML/scripts/event handlers/unsafe URIs with zero `dangerouslySetInnerHTML`; field-specific validation errors + automatic scroll/focus + full input preservation.
+  - **Connected Short + Full Descriptions (`POST /me/short-description`):** Auto-derived 240-char mobile card summary + optional AI generation reusing `server/geminiClient.ts` (`LEVEL_1_LIGHT`) with deterministic fallback, never overwriting manual edits, fully backward-compatible with older listings.
+  - **Standardized 1600×1000 (16:10) Covers (`CoverImageStudio.tsx`, `marketplaceStyles.tsx`, `server/marketplaceMediaAndFiles.ts`):** Fit (preserve full artwork with safe margins) & Fill (edge-to-edge) modes, focal X/Y sliders, live safe-margin guide, PNG/JPEG/WebP dimension inspection, zero badges embedded onto artwork, and cover replacement without recreating listings.
+  - **File Upload & Metadata Reliability (`POST /me/uploads`, `server/marketplaceMediaAndFiles.ts`):** Magic-byte file signature checks (`%PDF-`, ZIP/DOCX `PK`, non-binary UTF-8 text), exact stored `buffer.length`, SHA-256, lazy `0 KB` metadata repair from object storage, XHR upload progress bar, persistent staged uploads so retries never re-upload files, and idempotent publication (`requestId`).
+  - **Mobile UX, Storefronts, Discovery, Measured Analytics & Moderation:** Reused `ResponsiveBrandHeader` with unclipped wrapping sub-nav in `MarketplaceShell`; creator storefront category filters & real download stats; deterministic `relatedListings` & `moreFromCreator`; bot-filtered deduplicated `views`/`downloads`/`shares`/`storefrontVisits`/`promoHandoffs` synced to `users/{uid}/telemetry/marketplace_metrics` for Prompt 15; minimal reporting (`POST /listings/:id/report`, rate-limited, duplicate-blocked, never auto-removing) + server-authoritative admin moderation queue (`hasOwnerEntitlement`); enriched `Promote in ThreadsWorks` payload.
+  - **Approved Roadmap V2.1 (`docs/SUCCESS_ROADMAP.md`):** Updated with expanded Prompt 13 scope while preserving the exact Prompts 12–31 order and mission (`1,000 creators. 1,000 first sales.`).
+- **Validation & Preview Delivery:**
+  - Local: `npm run lint` PASS (0 errors), `test:auth` **23/23**, `test:voice` **13/13**, `THREADSWORKS_TEST_OFFLINE=1 npm test` **480/480 PASS**, `npm run build && node --check dist/server.cjs` PASS, `npm run test:layout` **56/56 PASS** (explicitly verifying StoreWorks `Publish & Import` unclipped across 320–1440px × Light/Dark).
+  - CI: PR #122 (`47064557113`) PASS + `main` push (`47064810898`) PASS.
+  - Immutable Release Image (`cloud-run-build.yml`, Run `47064863398`): OCI `sha256:7f746f6769e15736642cf5d04e1c8a6f03a595fa0fe5ce135eaae33a2bc65cf5` (`linux/amd64`: `sha256:291924f0b1991526e0912e0d1593cc01cbeba7831765fea6e8256cd8d5252254`).
+  - Zero-Traffic Preview (`cloud-run-preview-deploy.yml`, Run `47065855995` — PASS in 51s): **`threadsworks-00307-viw`** (`0%` prod traffic, `https://preview---threadsworks-w6rbim5tsa-uw.a.run.app`, **16/16** smoke PASS + **5/5** live Firestore listings verified `zeroBytes: 0` & `withShortDesc: 5` + **5/5** new creator/moderation auth guards `401`).
+  - **Production Untouched:** **`threadsworks-00305-fer`** confirmed active at `100%` traffic on `https://threadsworks.com` and preserved as rollback target pending explicit founder promotion approval.
+
+
 
