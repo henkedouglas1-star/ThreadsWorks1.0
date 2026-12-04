@@ -48,6 +48,38 @@ import {
   saveFirstSaleStepOverride,
   saveWeeklyReview
 } from "./firstSaleSuccessService";
+import {
+  OFFERWORKS_COLLECTION,
+  OfferSalesError,
+  createOffer,
+  createOfferHandoffDraft,
+  createOrDeduplicateCrmContact,
+  deduplicateUserContacts,
+  generateGroundedOfferDraft,
+  generateSalesContactDraft,
+  getOfferById,
+  listCrmContacts,
+  listOffers,
+  restoreOfferRevision,
+  updateCrmContact,
+  updateOffer
+} from "./offerSalesService";
+import {
+  PaidMarketplaceError,
+  acceptSellerDisclosures,
+  createPaidCheckoutSession,
+  getBuyerDeliveryLibrary,
+  getPaidMarketplaceRuntimeConfig,
+  getSellerConnectStatus,
+  getSellerDisclosures,
+  listSellerOrders,
+  mintExpiringDownloadToken,
+  openBuyerSupportOrRefundCase,
+  startOrSyncSellerConnectOnboarding,
+  updateSellerFulfillmentStatus,
+  updateSupportCaseAsSeller,
+  verifyAndAuthorizeExpiringDownload
+} from "./paidMarketplaceService";
 import { getToolDefinition } from "../src/data/ecosystemToolRegistry";
 import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
@@ -98,6 +130,30 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   const router = express.Router();
 
   router.use("/marketplace", marketplaceRoutes(db, bucketName, "public", { auth }));
+
+  // Authorized expiring paid-product download (strictly signed token + live entitlement check; never public URL)
+  router.get("/delivery/download/:entitlementId", async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    try {
+      const token = typeof req.query.token === "string" ? req.query.token : "";
+      const authorized = await verifyAndAuthorizeExpiringDownload(db, req.params.entitlementId, token);
+      return res.json({
+        authorized: true,
+        entitlementId: authorized.entitlement.id,
+        orderId: authorized.entitlement.orderId,
+        listingId: authorized.entitlement.listingId,
+        listingVersion: authorized.entitlement.listingVersion,
+        fileName: authorized.fileName,
+        downloadCount: authorized.entitlement.downloadCount,
+        publicUrl: false
+      });
+    } catch (err) {
+      if (err instanceof PaidMarketplaceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Delivery download verification failed." });
+    }
+  });
 
   // All workspace and creator-management routes require a Firebase ID token.
   router.use(async (req, res, next) => {
@@ -777,83 +833,183 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   });
 
   // =========================================================================
-  // 3. SALESWORKS CRM & FUNNELWORKS LEAD CAPTURE
+  // 3. OFFERWORKS & SALESWORKS CRM (Prompt 16 — Canonical Offer & Lead Records)
   // =========================================================================
+  const runOptionalDraftAi = async (prompt: string): Promise<string | null> => {
+    if (!process.env.GEMINI_API_KEY || process.env.THREADSWORKS_TEST_OFFLINE === "1") {
+      return null;
+    }
+    try {
+      const response = await callGenerateContentWithRetry(
+        getAI(),
+        {
+          model: process.env.ECOSYSTEM_AI_MODEL || "gemini-2.5-flash",
+          contents: prompt,
+          config: { maxOutputTokens: 1200 }
+        },
+        1
+      );
+      return typeof response?.text === "string" ? response.text : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleOfferSalesError = (res: express.Response, err: unknown) => {
+    if (err instanceof OfferSalesError) {
+      return res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.meta || {})
+      });
+    }
+    return res.status(500).json({ error: "OfferWorks/SalesWorks operation failed." });
+  };
+
+  router.get("/offers", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offers = await listOffers(db, caller.uid, {
+        projectId: typeof req.query.projectId === "string" ? req.query.projectId : undefined,
+        productId: typeof req.query.productId === "string" ? req.query.productId : undefined,
+        includeArchived: req.query.includeArchived === "true"
+      });
+      return res.json({ offers });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers/draft", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await generateGroundedOfferDraft(db, caller.uid, req.body || {}, runOptionalDraftAi);
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offer = await createOffer(db, caller.uid, req.body || {});
+      return res.status(201).json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.get("/offers/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offer = await getOfferById(db, caller.uid, req.params.id);
+      return res.json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.put("/offers/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const offer = await updateOffer(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers/:id/restore/:version", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const targetVersion = Number(req.params.version);
+      if (!Number.isInteger(targetVersion) || targetVersion < 1) {
+        return res.status(400).json({ error: "Valid revision version number is required." });
+      }
+      const offer = await restoreOfferRevision(db, caller.uid, req.params.id, targetVersion);
+      return res.json({ offer });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
+  router.post("/offers/:id/handoff", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const target = String(req.body?.targetApp || "").trim().toLowerCase();
+      if (target !== "productworks" && target !== "threadsworks" && target !== "storeworks") {
+        return res.status(400).json({
+          error: 'targetApp must be one of "productworks", "threadsworks", or "storeworks".'
+        });
+      }
+      const handoff = await createOfferHandoffDraft(db, caller.uid, req.params.id, target);
+      return res.json({ handoff });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
+
   router.get("/crm/contacts", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
-    const snap = await db.collection("crm_contacts").where("userId", "==", caller.uid).limit(100).get();
-    const contacts = snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a: any, b: any) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
-    return res.json({ contacts });
+    try {
+      const contacts = await listCrmContacts(db, caller.uid, {
+        includeArchived: req.query.includeArchived === "true",
+        stage: typeof req.query.stage === "string" ? req.query.stage : undefined
+      });
+      return res.json({ contacts });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
   });
 
   router.post("/crm/contacts", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
-    const name = cleanString(req.body?.name, 120);
-    if (!name) return res.status(400).json({ error: "Contact name is required." });
-
-    // Prevent direct client writes from falsely asserting transaction_verified status
-    if (req.body?.verificationStatus === "transaction_verified") {
-      return res.status(403).json({
-        error: 'Direct client writes cannot assign "transaction_verified" status. Verified status is assigned strictly by verified payment records.'
-      });
+    try {
+      const result = await createOrDeduplicateCrmContact(db, caller.uid, req.body || {});
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
     }
+  });
 
-    const allowedStages = new Set(["lead", "qualified", "meeting_booked", "proposal_sent", "won_verified", "closed_lost"]);
-    const stage = allowedStages.has(req.body?.stage) ? req.body.stage : "lead";
-    const now = new Date().toISOString();
-    const ref = db.collection("crm_contacts").doc();
-    const contact = {
-      id: ref.id,
-      userId: caller.uid,
-      name,
-      email: cleanString(req.body?.email, 160),
-      handle: cleanString(req.body?.handle, 80),
-      source: cleanString(req.body?.source, 80) || "threads",
-      stage,
-      offerInterest: cleanString(req.body?.offerInterest, 160),
-      dealValueCents: Math.max(0, Math.round(Number(req.body?.dealValueCents || 0))),
-      verificationStatus:
-        req.body?.verificationStatus === "evidence_supported"
-          ? "evidence_supported"
-          : "self_reported",
-      isTestRecord: req.body?.isTestRecord === true,
-      notes: cleanString(req.body?.notes, 2000),
-      nextAction: cleanString(req.body?.nextAction, 240),
-      createdAt: now,
-      updatedAt: now
-    };
-    await ref.set(contact);
-    return res.json({ contact });
+  router.post("/crm/contacts/deduplicate", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await deduplicateUserContacts(db, caller.uid);
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
   });
 
   router.put("/crm/contacts/:id", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
-    const ref = db.collection("crm_contacts").doc(req.params.id);
-    const snap = await ref.get();
-    if (!snap.exists) return res.status(404).json({ error: "Contact not found." });
-    if (snap.data()?.userId !== caller.uid) return res.status(403).json({ error: "Access denied." });
+    try {
+      const result = await updateCrmContact(db, caller.uid, req.params.id, req.body || {});
+      return res.json(result);
+    } catch (err) {
+      return handleOfferSalesError(res, err);
+    }
+  });
 
-    if (req.body?.verificationStatus === "transaction_verified") {
-      return res.status(403).json({
-        error: 'Direct client writes cannot assign "transaction_verified" status.'
-      });
+  router.post("/crm/contacts/:id/drafts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const draft = await generateSalesContactDraft(
+        db,
+        caller.uid,
+        req.params.id,
+        {
+          draftType: req.body?.draftType,
+          extraContext: req.body?.extraContext
+        },
+        runOptionalDraftAi
+      );
+      return res.json({ draft });
+    } catch (err) {
+      return handleOfferSalesError(res, err);
     }
-
-    const patch: Record<string, any> = { updatedAt: new Date().toISOString() };
-    for (const key of ["name", "email", "handle", "source", "stage", "offerInterest", "notes", "nextAction"]) {
-      if (typeof req.body?.[key] === "string") patch[key] = cleanString(req.body[key], 2000);
-    }
-    if (req.body?.verificationStatus === "self_reported" || req.body?.verificationStatus === "evidence_supported") {
-      patch.verificationStatus = req.body.verificationStatus;
-    }
-    if (typeof req.body?.dealValueCents === "number") {
-      patch.dealValueCents = Math.max(0, Math.round(req.body.dealValueCents));
-    }
-    await ref.set(patch, { merge: true });
-    const updated = await ref.get();
-    return res.json({ contact: { id: updated.id, ...updated.data() } });
   });
 
   router.delete("/crm/contacts/:id", async (req, res) => {
@@ -867,20 +1023,34 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   });
 
   // =========================================================================
-  // 4. STOREWORKS LISTINGS & DISCOUNTS (Stripe Connect Honestly Gated)
+  // 4. STOREWORKS LISTINGS, PAID MARKETPLACE & STRIPE CONNECT (Prompt 17)
   // =========================================================================
+  const handlePaidMarketplaceError = (res: express.Response, err: unknown) => {
+    if (err instanceof PaidMarketplaceError) {
+      return res.status(err.status).json({
+        error: err.message,
+        code: err.code,
+        ...(err.meta || {})
+      });
+    }
+    return res.status(500).json({ error: "Paid marketplace operation failed." });
+  };
+
   router.get("/store/listings", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
     const snap = await db.collection("store_listings").where("userId", "==", caller.uid).limit(60).get();
     const listings = snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+      .map((d) => ({ id: d.id, listingVersion: 1, ...d.data() }))
       .sort((a: any, b: any) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    const runtime = getPaidMarketplaceRuntimeConfig();
     return res.json({
       listings,
-      stripeConnectConfigured: Boolean(process.env.STRIPE_CONNECT_CLIENT_ID),
-      marketplaceStatusNote: process.env.STRIPE_CONNECT_CLIENT_ID
-        ? "Stripe Connect configured."
-        : "Storefront catalog, pricing, bundles, and discount codes are live. Live buyer card checkout & seller payouts require Stripe Connect provisioning (separate from ThreadsWorks SaaS billing)."
+      stripeConnectConfigured: runtime.canRunLiveCheckout,
+      paidMarketplaceRuntime: runtime,
+      marketplaceStatusNote: runtime.canRunLiveCheckout
+        ? "Paid marketplace live checkout enabled."
+        : runtime.liveBlockedReason ||
+          "Storefront catalog, pricing, bundles, and discount codes are live. Paid checkout is gated in sandbox/off mode until founder authorization."
     });
   });
 
@@ -898,6 +1068,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       description: cleanString(req.body?.description, 2000),
       priceCents: Math.max(0, Math.round(Number(req.body?.priceCents || 0))),
       currency: "USD",
+      listingVersion: 1,
       pricingTier: cleanString(req.body?.pricingTier, 60) || "Standard",
       discountCode: cleanString(req.body?.discountCode, 40).toUpperCase(),
       discountPercent: Math.max(0, Math.min(90, Math.round(Number(req.body?.discountPercent || 0)))),
@@ -921,14 +1092,21 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
 
     const now = new Date().toISOString();
     const patch: Record<string, any> = { updatedAt: now };
+    let offerChanged = false;
     if (typeof req.body?.title === "string" && req.body.title.trim()) {
-      patch.title = cleanString(req.body.title, 160);
+      const nextTitle = cleanString(req.body.title, 160);
+      if (nextTitle !== existing.title) offerChanged = true;
+      patch.title = nextTitle;
     }
     if (typeof req.body?.description === "string") {
-      patch.description = cleanString(req.body.description, 2000);
+      const nextDesc = cleanString(req.body.description, 2000);
+      if (nextDesc !== existing.description) offerChanged = true;
+      patch.description = nextDesc;
     }
     if (req.body?.priceCents !== undefined) {
-      patch.priceCents = Math.max(0, Math.round(Number(req.body.priceCents || 0)));
+      const nextPrice = Math.max(0, Math.round(Number(req.body.priceCents || 0)));
+      if (nextPrice !== Number(existing.priceCents || 0)) offerChanged = true;
+      patch.priceCents = nextPrice;
     }
     if (typeof req.body?.pricingTier === "string" && req.body.pricingTier.trim()) {
       patch.pricingTier = cleanString(req.body.pricingTier, 60);
@@ -942,6 +1120,8 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     if (req.body?.status === "published" || req.body?.status === "draft") {
       patch.status = req.body.status;
     }
+    const prevVersion = Math.max(1, Math.round(Number(existing.listingVersion || 1)));
+    patch.listingVersion = offerChanged ? prevVersion + 1 : prevVersion;
 
     await ref.set(patch, { merge: true });
     const updated = await ref.get();
@@ -958,9 +1138,126 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     return res.json({ deleted: true });
   });
 
+  router.get("/store/paid/status", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const [connectAccount, sellerData] = await Promise.all([
+        getSellerConnectStatus(db, caller.uid),
+        listSellerOrders(db, caller.uid)
+      ]);
+      return res.json({
+        runtime: getPaidMarketplaceRuntimeConfig(),
+        disclosures: getSellerDisclosures(),
+        connectAccount,
+        sellerOrders: sellerData.orders,
+        supportCases: sellerData.supportCases
+      });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/store/paid/disclosures/accept", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const version = cleanString(req.body?.version, 60);
+      const connectAccount = await acceptSellerDisclosures(db, caller.uid, version);
+      return res.json({ connectAccount });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/store/paid/onboarding/start", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const connectAccount = await startOrSyncSellerConnectOnboarding(db, caller.uid, {
+        country: typeof req.body?.country === "string" ? req.body.country : "US"
+      });
+      return res.json({ connectAccount });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/store/paid/checkout", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await createPaidCheckoutSession(db, caller.uid, req.body || {});
+      return res.status(201).json(result);
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.put("/store/paid/orders/:orderId/fulfillment", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const order = await updateSellerFulfillmentStatus(
+        db,
+        caller.uid,
+        req.params.orderId,
+        req.body?.fulfillmentStatus
+      );
+      return res.json({ order });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.put("/store/paid/support/:caseId", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const supportCase = await updateSupportCaseAsSeller(db, caller.uid, req.params.caseId, {
+        status: req.body?.status,
+        sellerNote: req.body?.sellerNote
+      });
+      return res.json({ supportCase });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
   // =========================================================================
-  // 5. DELIVERYWORKS DIGITAL ACCESS & COURSE HOSTING
+  // 5. DELIVERYWORKS DIGITAL ACCESS, BUYER LIBRARY & COURSE HOSTING
   // =========================================================================
+  router.get("/delivery/library", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
+    try {
+      const library = await getBuyerDeliveryLibrary(db, caller.uid);
+      return res.json(library);
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/delivery/entitlements/:entitlementId/download-link", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    res.set("Cache-Control", "no-store");
+    try {
+      const link = await mintExpiringDownloadToken(db, caller.uid, req.params.entitlementId, {
+        ttlSeconds: typeof req.body?.ttlSeconds === "number" ? req.body.ttlSeconds : undefined
+      });
+      return res.json(link);
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
+  router.post("/delivery/orders/:orderId/support", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const supportCase = await openBuyerSupportOrRefundCase(db, caller.uid, req.params.orderId, {
+        kind: req.body?.kind,
+        reason: req.body?.reason
+      });
+      return res.status(201).json({ supportCase });
+    } catch (err) {
+      return handlePaidMarketplaceError(res, err);
+    }
+  });
+
   router.get("/delivery/items", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
     const snap = await db.collection("delivery_items").where("userId", "==", caller.uid).limit(60).get();
@@ -1933,6 +2230,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       businessLoaded,
       userSnap,
       assetsSnap,
+      offersSnap,
       productsSnap,
       canonicalProductsSnap,
       postsSnap,
@@ -1949,6 +2247,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       loadBusinessProfile(db, caller.uid, DEFAULT_BUSINESS_ID),
       db.collection("users").doc(caller.uid).get(),
       db.collection("ecosystem_assets").where("userId", "==", caller.uid).limit(100).get(),
+      db.collection(OFFERWORKS_COLLECTION).where("userId", "==", caller.uid).limit(20).get().catch(() => ({ size: 0, docs: [] })),
       db.collection("funnelworks_projects").doc(caller.uid).collection("projects").limit(20).get(),
       db.collection("productworks_products").where("ownerId", "==", caller.uid).limit(20).get().catch(() => ({ size: 0, docs: [] })),
       db.collection("posts").where("userId", "==", caller.uid).limit(20).get(),
@@ -2007,6 +2306,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
           assets.some((a) => a.appId === "demandworks") ||
           Boolean(bp.targetAudience.customerProblems || personalState.baseline?.coreProblem),
         hasOfferBlueprint:
+          (offersSnap.size || 0) > 0 ||
           bp.productsAndOffers.length > 0 ||
           Boolean(userData.offer || personalState.baseline?.starterOffer) ||
           assets.some((a) => a.appId === "offerworks"),

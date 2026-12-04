@@ -86,6 +86,7 @@ import {
   StoreWorksModule,
   TeamWorksModule
 } from "../ecosystem/OperationalAppModules";
+import { OfferWorksModule } from "../ecosystem/OfferWorksModule";
 import { BusinessDiscoveryCard } from "../ecosystem/BusinessDiscoveryCard";
 import { BusinessDiscoveryModal } from "../ecosystem/BusinessDiscoveryModal";
 import {
@@ -629,6 +630,13 @@ export function ContentPaysUsUnifiedWorkspace({
 
   const renderOperationalModule = (appId: string) => {
     switch (appId) {
+      case "offerworks":
+        return (
+          <OfferWorksModule
+            focusedRecordId={focusedHandoff?.appId === "offerworks" ? focusedHandoff.recordId : null}
+            onTransferToApp={handleTransferToApp}
+          />
+        );
       case "salesworks":
         return <SalesWorksCrmModule onTransferToApp={handleTransferToApp} />;
       case "storeworks":

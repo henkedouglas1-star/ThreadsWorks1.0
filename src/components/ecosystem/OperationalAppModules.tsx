@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { ecosystemFetch, exportInvoiceHtml, exportStructuredAsset } from "../../services/ecosystemClient";
 import type { ToolTransferPayload } from "./UniversalToolWorkspace";
+import { BuyerDeliveryLibraryPanel, SellerPaidMarketplacePanel } from "./PaidMarketplacePanels";
 
 const CARD_CLS =
   "rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 sm:p-6 space-y-4";
@@ -43,8 +44,26 @@ function formatCents(cents: number): string {
 }
 
 // =========================================================================
-// 1. SALESWORKS CRM MODULE
+// 1. SALESWORKS CRM MODULE (Prompt 16 — Canonical Pipeline, Opt-Out, Draft-Only)
 // =========================================================================
+const CRM_STAGE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "discovered", label: "Discovered" },
+  { value: "conversation", label: "Conversation" },
+  { value: "qualified", label: "Qualified" },
+  { value: "offer_sent", label: "Offer Sent" },
+  { value: "won", label: "Won" },
+  { value: "lost", label: "Lost" }
+];
+
+const CRM_OUTCOME_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "pending", label: "Pending" },
+  { value: "booked_call", label: "Booked Call" },
+  { value: "purchased", label: "Purchased" },
+  { value: "not_a_fit", label: "Not a Fit" },
+  { value: "paused", label: "Paused" },
+  { value: "no_response", label: "No Response" }
+];
+
 export function SalesWorksCrmModule({
   onTransferToApp
 }: {
@@ -53,20 +72,41 @@ export function SalesWorksCrmModule({
   const [contacts, setContacts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+
+  // Add contact form
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [handle, setHandle] = useState("");
+  const [consentSource, setConsentSource] = useState("inbound_reply");
   const [offerInterest, setOfferInterest] = useState("");
   const [dealDollars, setDealDollars] = useState("");
-  const [stage, setStage] = useState("lead");
+  const [stage, setStage] = useState("discovered");
   const [nextAction, setNextAction] = useState("");
+  const [followUpDue, setFollowUpDue] = useState("");
+  const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const load = async () => {
+  // Inline edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<Record<string, any>>({});
+
+  // Draft-only assistant state (AI never sends messages)
+  const [draftingId, setDraftingId] = useState<string | null>(null);
+  const [activeDraft, setActiveDraft] = useState<{
+    contactName: string;
+    title: string;
+    draftText: string;
+    notice: string;
+  } | null>(null);
+
+  const load = async (includeArchived = showArchived) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await ecosystemFetch<{ contacts: any[] }>("/api/ecosystem/crm/contacts");
+      const qs = includeArchived ? "?includeArchived=true" : "";
+      const data = await ecosystemFetch<{ contacts: any[] }>(`/api/ecosystem/crm/contacts${qs}`);
       setContacts(data.contacts || []);
     } catch (err: any) {
       setError(err?.message || "Could not load CRM contacts.");
@@ -76,34 +116,50 @@ export function SalesWorksCrmModule({
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    load(showArchived);
+  }, [showArchived]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     setSaving(true);
     setError(null);
+    setNotice(null);
     try {
-      const data = await ecosystemFetch<{ contact: any }>("/api/ecosystem/crm/contacts", {
+      const cents = Math.max(0, Math.round((Number(dealDollars) || 0) * 100));
+      const data = await ecosystemFetch<{ contact: any; deduplicated?: boolean }>("/api/ecosystem/crm/contacts", {
         method: "POST",
         body: {
           name: name.trim(),
           email: email.trim(),
           handle: handle.trim(),
+          consentSource,
           offerInterest: offerInterest.trim(),
-          dealValueCents: Math.round((Number(dealDollars) || 0) * 100),
+          confirmedValueCents: cents,
+          dealValueCents: cents,
           stage,
-          nextAction: nextAction.trim()
+          nextAction: nextAction.trim(),
+          followUpDue: followUpDue || null,
+          notes: notes.trim()
         }
       });
-      setContacts((prev) => [data.contact, ...prev]);
+      setContacts((prev) => {
+        const exists = prev.some((c) => c.id === data.contact.id);
+        return exists ? prev.map((c) => (c.id === data.contact.id ? data.contact : c)) : [data.contact, ...prev];
+      });
+      if (data.deduplicated) {
+        setNotice(`Matched existing contact "${data.contact.name}" and merged updates (no duplicate created).`);
+      } else {
+        setNotice(`Added "${data.contact.name}" to SalesWorks CRM.`);
+      }
       setName("");
       setEmail("");
       setHandle("");
       setOfferInterest("");
       setDealDollars("");
       setNextAction("");
+      setFollowUpDue("");
+      setNotes("");
     } catch (err: any) {
       setError(err?.message || "Failed to save contact.");
     } finally {
@@ -111,15 +167,88 @@ export function SalesWorksCrmModule({
     }
   };
 
-  const updateStage = async (id: string, nextStage: string) => {
+  const updateContact = async (id: string, patch: Record<string, any>, successMsg?: string) => {
+    setError(null);
+    setNotice(null);
     try {
       const data = await ecosystemFetch<{ contact: any }>(`/api/ecosystem/crm/contacts/${id}`, {
         method: "PUT",
-        body: { stage: nextStage }
+        body: patch
       });
-      setContacts((prev) => prev.map((c) => (c.id === id ? data.contact : c)));
+      setContacts((prev) => {
+        if (!showArchived && data.contact.archived) {
+          return prev.filter((c) => c.id !== id);
+        }
+        return prev.map((c) => (c.id === id ? data.contact : c));
+      });
+      if (successMsg) setNotice(successMsg);
     } catch (err: any) {
-      setError(err?.message || "Failed to update stage.");
+      setError(err?.message || "Failed to update contact.");
+    }
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    const cents = Math.max(0, Math.round((Number(editForm.dealDollars) || 0) * 100));
+    await updateContact(
+      id,
+      {
+        name: editForm.name,
+        email: editForm.email,
+        handle: editForm.handle,
+        consentSource: editForm.consentSource,
+        offerInterest: editForm.offerInterest,
+        confirmedValueCents: cents,
+        stage: editForm.stage,
+        outcome: editForm.outcome,
+        nextAction: editForm.nextAction,
+        followUpDue: editForm.followUpDue || null,
+        notes: editForm.notes
+      },
+      "Contact updated."
+    );
+    setEditingId(null);
+  };
+
+  const handleDeduplicate = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await ecosystemFetch<{ mergedCount: number; remainingCount: number }>(
+        "/api/ecosystem/crm/contacts/deduplicate",
+        { method: "POST" }
+      );
+      setNotice(
+        res.mergedCount > 0
+          ? `Merged ${res.mergedCount} duplicate contact(s). ${res.remainingCount} unique contact(s) remaining.`
+          : "No duplicate contacts found."
+      );
+      await load(showArchived);
+    } catch (err: any) {
+      setError(err?.message || "Could not run deduplication.");
+    }
+  };
+
+  const handleGenerateDraft = async (contact: any, draftType: "discovery_questions" | "sales_reply" | "follow_up") => {
+    setDraftingId(`${contact.id}:${draftType}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const data = await ecosystemFetch<{
+        draft: { title: string; draftText: string; notice: string; sent: false };
+      }>(`/api/ecosystem/crm/contacts/${contact.id}/drafts`, {
+        method: "POST",
+        body: { draftType }
+      });
+      setActiveDraft({
+        contactName: contact.name,
+        title: data.draft.title,
+        draftText: data.draft.draftText,
+        notice: data.draft.notice
+      });
+    } catch (err: any) {
+      setError(err?.message || "Could not generate draft.");
+    } finally {
+      setDraftingId(null);
     }
   };
 
@@ -132,6 +261,11 @@ export function SalesWorksCrmModule({
     }
   };
 
+  const stageCounts = CRM_STAGE_OPTIONS.map((opt) => ({
+    ...opt,
+    count: contacts.filter((c) => !c.archived && c.stage === opt.value).length
+  }));
+
   return (
     <div className={CARD_CLS}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -141,26 +275,49 @@ export function SalesWorksCrmModule({
             SalesWorks Creator CRM Pipeline
           </h3>
           <p className="text-xs text-slate-600 dark:text-zinc-400">
-            Track real leads, follow-ups, booked calls, and verified sales. Records persist per account.
+            One canonical buyer pipeline with consent tracking, follow-up dates, opt-out suppression, and draft-only outreach. Store only minimal business details.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            exportStructuredAsset(
-              "csv",
-              "salesworks-crm-contacts",
-              contacts.map((c) => ({
-                label: `${c.name} (${c.stage})`,
-                value: `${c.email || "No email"} | ${c.handle || "No handle"} | ${c.offerInterest || ""} | ${formatCents(c.dealValueCents)} | Next: ${c.nextAction || ""}`
-              })),
-              { appId: "salesworks", provenance: "user_provided_fact" }
-            )
-          }
-          className={BTN_SECONDARY}
-        >
-          <Download className="h-3.5 w-3.5" /> Export CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowArchived((v) => !v)}
+            className={BTN_SECONDARY}
+          >
+            {showArchived ? "Hide Archived" : "Show Archived"}
+          </button>
+          <button type="button" onClick={handleDeduplicate} className={BTN_SECONDARY}>
+            Deduplicate
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              exportStructuredAsset(
+                "csv",
+                "salesworks-crm-contacts",
+                contacts.map((c) => ({
+                  label: `${c.name} (${c.stage})`,
+                  value: `${c.handle || "No handle"} | ${c.email || "No email"} | Consent: ${c.consentSource || c.source || ""} | Follow-up: ${c.followUpDue || "None"} | Outcome: ${c.outcome || "pending"} | Value: ${formatCents(c.confirmedValueCents ?? c.dealValueCents)} | Suppressed: ${c.suppressed ? "Yes" : "No"}`
+                })),
+                { appId: "salesworks", provenance: "user_provided_fact" }
+              )
+            }
+            className={BTN_SECONDARY}
+          >
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        {stageCounts.map((s) => (
+          <div key={s.value} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] px-2.5 py-2 text-center">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
+              {s.label}
+            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">{s.count}</div>
+          </div>
+        ))}
       </div>
 
       {error && (
@@ -170,26 +327,75 @@ export function SalesWorksCrmModule({
         </div>
       )}
 
+      {notice && (
+        <div className="rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-950/30 p-3 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+
       <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-zinc-800">
         <input className={INPUT_CLS} placeholder="Lead / buyer name *" value={name} onChange={(e) => setName(e.target.value)} required />
-        <input className={INPUT_CLS} placeholder="Email (optional)" value={email} onChange={(e) => setEmail(e.target.value)} />
         <input className={INPUT_CLS} placeholder="@handle (optional)" value={handle} onChange={(e) => setHandle(e.target.value)} />
-        <input className={INPUT_CLS} placeholder="Offer interest" value={offerInterest} onChange={(e) => setOfferInterest(e.target.value)} />
-        <input className={INPUT_CLS} type="number" min="0" step="1" placeholder="Deal value ($ USD)" value={dealDollars} onChange={(e) => setDealDollars(e.target.value)} />
-        <select className={INPUT_CLS} value={stage} onChange={(e) => setStage(e.target.value)}>
-          <option value="lead">Lead</option>
-          <option value="qualified">Qualified</option>
-          <option value="meeting_booked">Meeting Booked</option>
-          <option value="proposal_sent">Proposal Sent</option>
-          <option value="won_verified">Won (Verified)</option>
-          <option value="closed_lost">Closed Lost</option>
+        <input className={INPUT_CLS} placeholder="Email (optional — only if consented)" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <select className={INPUT_CLS} aria-label="Consent source" value={consentSource} onChange={(e) => setConsentSource(e.target.value)}>
+          <option value="inbound_reply">Consent: Inbound Reply</option>
+          <option value="direct_inquiry">Consent: Direct Inquiry</option>
+          <option value="opt_in_form">Consent: Opt-In Form</option>
+          <option value="referral">Consent: Warm Referral</option>
+          <option value="threads">Source: Threads Conversation</option>
         </select>
-        <input className={INPUT_CLS} placeholder="Next follow-up action" value={nextAction} onChange={(e) => setNextAction(e.target.value)} />
+        <input className={INPUT_CLS} placeholder="Offer interest" value={offerInterest} onChange={(e) => setOfferInterest(e.target.value)} />
+        <input className={INPUT_CLS} type="number" min="0" step="1" placeholder="User-confirmed value ($ USD)" value={dealDollars} onChange={(e) => setDealDollars(e.target.value)} />
+        <select className={INPUT_CLS} aria-label="Pipeline stage" value={stage} onChange={(e) => setStage(e.target.value)}>
+          {CRM_STAGE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+        <input className={INPUT_CLS} type="date" aria-label="Follow-up due date" value={followUpDue} onChange={(e) => setFollowUpDue(e.target.value)} />
+        <input className={`${INPUT_CLS} sm:col-span-2`} placeholder="Next follow-up action" value={nextAction} onChange={(e) => setNextAction(e.target.value)} />
+        <input className={INPUT_CLS} placeholder="Short context note (no sensitive personal info)" value={notes} onChange={(e) => setNotes(e.target.value)} />
         <button type="submit" disabled={saving} className={BTN_PRIMARY}>
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
           Add Contact
         </button>
       </form>
+
+      {activeDraft && (
+        <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-950/20 p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-indigo-900 dark:text-indigo-200">{activeDraft.title}</div>
+              <div className="text-[11px] text-indigo-700 dark:text-indigo-300">{activeDraft.notice}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveDraft(null)}
+              className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+          <textarea
+            rows={5}
+            className={INPUT_CLS}
+            value={activeDraft.draftText}
+            onChange={(e) => setActiveDraft({ ...activeDraft, draftText: e.target.value })}
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(activeDraft.draftText).catch(() => {});
+                setNotice("Draft copied. Review and send manually only if appropriate.");
+              }}
+              className={BTN_SECONDARY}
+            >
+              Copy Draft
+            </button>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="text-xs text-slate-500 flex items-center gap-2 py-4">
@@ -201,58 +407,179 @@ export function SalesWorksCrmModule({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {contacts.map((c) => (
-            <div key={c.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold text-slate-950 dark:text-white">{c.name}</span>
-                  {c.handle && <span className="text-xs font-mono text-indigo-700 dark:text-indigo-400">{c.handle}</span>}
-                  {c.dealValueCents > 0 && (
-                    <span className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                      {formatCents(c.dealValueCents)}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-600 dark:text-zinc-400">
-                  {[c.email, c.offerInterest, c.nextAction ? `Next: ${c.nextAction}` : ""].filter(Boolean).join(" · ") || "No additional details"}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label={`Stage for ${c.name}`}
-                  value={c.stage}
-                  onChange={(e) => updateStage(c.id, e.target.value)}
-                  className="rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200"
-                >
-                  <option value="lead">Lead</option>
-                  <option value="qualified">Qualified</option>
-                  <option value="meeting_booked">Meeting Booked</option>
-                  <option value="proposal_sent">Proposal Sent</option>
-                  <option value="won_verified">Won (Verified)</option>
-                  <option value="closed_lost">Closed Lost</option>
-                </select>
-                {onTransferToApp && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onTransferToApp({
-                        sourceAppId: "salesworks",
-                        targetAppId: "meetingworks",
-                        title: `Discovery Call: ${c.name}`,
-                        content: `Lead: ${c.name}\nOffer Interest: ${c.offerInterest || "General"}\nNext Action: ${c.nextAction || ""}`
-                      })
-                    }
-                    className={BTN_SECONDARY}
-                  >
-                    Book in MeetingWorks <ArrowRight className="h-3 w-3" />
-                  </button>
+          {contacts.map((c) => {
+            const isEditing = editingId === c.id;
+            return (
+              <div key={c.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 space-y-3">
+                {isEditing ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    <input className={INPUT_CLS} value={editForm.name || ""} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} placeholder="Name" />
+                    <input className={INPUT_CLS} value={editForm.handle || ""} onChange={(e) => setEditForm({ ...editForm, handle: e.target.value })} placeholder="@handle" />
+                    <input className={INPUT_CLS} value={editForm.email || ""} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} placeholder="Email" />
+                    <input className={INPUT_CLS} value={editForm.offerInterest || ""} onChange={(e) => setEditForm({ ...editForm, offerInterest: e.target.value })} placeholder="Offer interest" />
+                    <input className={INPUT_CLS} type="number" min="0" value={editForm.dealDollars ?? ""} onChange={(e) => setEditForm({ ...editForm, dealDollars: e.target.value })} placeholder="Value ($ USD)" />
+                    <input className={INPUT_CLS} type="date" value={editForm.followUpDue || ""} onChange={(e) => setEditForm({ ...editForm, followUpDue: e.target.value })} />
+                    <select className={INPUT_CLS} value={editForm.outcome || "pending"} onChange={(e) => setEditForm({ ...editForm, outcome: e.target.value })}>
+                      {CRM_OUTCOME_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>Outcome: {o.label}</option>
+                      ))}
+                    </select>
+                    <input className={INPUT_CLS} value={editForm.nextAction || ""} onChange={(e) => setEditForm({ ...editForm, nextAction: e.target.value })} placeholder="Next action" />
+                    <input className={INPUT_CLS} value={editForm.notes || ""} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} placeholder="Notes" />
+                    <div className="sm:col-span-2 lg:col-span-3 flex items-center gap-2 pt-1">
+                      <button type="button" onClick={() => handleSaveEdit(c.id)} className={BTN_PRIMARY}>Save Changes</button>
+                      <button type="button" onClick={() => setEditingId(null)} className={BTN_SECONDARY}>Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-slate-950 dark:text-white">{c.name}</span>
+                        {c.handle && <span className="text-xs font-mono text-indigo-700 dark:text-indigo-400">{c.handle}</span>}
+                        {(c.confirmedValueCents ?? c.dealValueCents) > 0 && (
+                          <span className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                            {formatCents(c.confirmedValueCents ?? c.dealValueCents)}
+                          </span>
+                        )}
+                        {c.suppressed && (
+                          <span className="rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 text-[10px] font-semibold">
+                            Opted Out / Suppressed
+                          </span>
+                        )}
+                        {c.archived && (
+                          <span className="rounded-full bg-slate-200 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 px-2 py-0.5 text-[10px] font-semibold">
+                            Archived
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-zinc-400">
+                        {[
+                          c.consentSource ? `Consent: ${c.consentSource}` : "",
+                          c.email,
+                          c.offerInterest,
+                          c.followUpDue ? `Follow-up due: ${c.followUpDue}` : "",
+                          c.nextAction ? `Next: ${c.nextAction}` : "",
+                          c.outcome && c.outcome !== "pending" ? `Outcome: ${c.outcome}` : ""
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "No additional details"}
+                      </p>
+                      {c.notes && (
+                        <p className="text-xs text-slate-500 dark:text-zinc-400 italic">{c.notes}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        aria-label={`Stage for ${c.name}`}
+                        value={c.stage}
+                        onChange={(e) => updateContact(c.id, { stage: e.target.value })}
+                        className="rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs text-slate-800 dark:text-zinc-200"
+                      >
+                        {CRM_STAGE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={c.suppressed || draftingId === `${c.id}:discovery_questions`}
+                        onClick={() => handleGenerateDraft(c, "discovery_questions")}
+                        className={BTN_SECONDARY}
+                        title={c.suppressed ? "Blocked: contact opted out" : "Generate draft discovery questions (never auto-sent)"}
+                      >
+                        Discovery Draft
+                      </button>
+                      <button
+                        type="button"
+                        disabled={c.suppressed || draftingId === `${c.id}:sales_reply`}
+                        onClick={() => handleGenerateDraft(c, "sales_reply")}
+                        className={BTN_SECONDARY}
+                        title={c.suppressed ? "Blocked: contact opted out" : "Generate reply draft (never auto-sent)"}
+                      >
+                        Reply Draft
+                      </button>
+                      <button
+                        type="button"
+                        disabled={c.suppressed || draftingId === `${c.id}:follow_up`}
+                        onClick={() => handleGenerateDraft(c, "follow_up")}
+                        className={BTN_SECONDARY}
+                        title={c.suppressed ? "Blocked: contact opted out" : "Generate follow-up draft (never auto-sent)"}
+                      >
+                        Follow-Up Draft
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(c.id);
+                          setEditForm({
+                            name: c.name,
+                            email: c.email || "",
+                            handle: c.handle || "",
+                            consentSource: c.consentSource || "threads",
+                            offerInterest: c.offerInterest || "",
+                            dealDollars: String(((c.confirmedValueCents ?? c.dealValueCents ?? 0) / 100).toFixed(2)),
+                            stage: c.stage,
+                            outcome: c.outcome || "pending",
+                            nextAction: c.nextAction || "",
+                            followUpDue: c.followUpDue || "",
+                            notes: c.notes || ""
+                          });
+                        }}
+                        className={BTN_SECONDARY}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateContact(
+                            c.id,
+                            { suppressed: !c.suppressed },
+                            !c.suppressed ? `${c.name} marked opted-out / suppressed.` : `Suppression lifted for ${c.name}.`
+                          )
+                        }
+                        className={BTN_SECONDARY}
+                      >
+                        {c.suppressed ? "Unsuppress" : "Opt-Out"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateContact(
+                            c.id,
+                            { archived: !c.archived },
+                            !c.archived ? `${c.name} archived.` : `${c.name} restored.`
+                          )
+                        }
+                        className={BTN_SECONDARY}
+                      >
+                        {c.archived ? "Unarchive" : "Archive"}
+                      </button>
+                      {onTransferToApp && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTransferToApp({
+                              sourceAppId: "salesworks",
+                              targetAppId: "meetingworks",
+                              title: `Discovery Call: ${c.name}`,
+                              content: `Lead: ${c.name}\nOffer Interest: ${c.offerInterest || "General"}\nNext Action: ${c.nextAction || ""}`
+                            })
+                          }
+                          className={BTN_SECONDARY}
+                        >
+                          MeetingWorks <ArrowRight className="h-3 w-3" />
+                        </button>
+                      )}
+                      <button type="button" onClick={() => remove(c.id)} aria-label={`Delete ${c.name}`} className="p-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 )}
-                <button type="button" onClick={() => remove(c.id)} aria-label={`Delete ${c.name}`} className="p-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer">
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -506,6 +833,8 @@ export function StoreWorksModule({ focusedRecordId }: { focusedRecordId?: string
           ))}
         </div>
       )}
+
+      <SellerPaidMarketplacePanel />
     </div>
   );
 }
@@ -617,6 +946,8 @@ export function DeliveryWorksModule({ focusedRecordId }: { focusedRecordId?: str
           Create buyer welcome portals, access tokens, and structured delivery checklists for your digital products.
         </p>
       </div>
+
+      <BuyerDeliveryLibraryPanel />
 
       {statusMessage && <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{statusMessage}</div>}
       {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}
