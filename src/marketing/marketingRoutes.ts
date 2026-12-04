@@ -1070,6 +1070,51 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     ]
   },
   {
+    "path": "/data-deletion",
+    "outputFile": "data-deletion.html",
+    "navLabel": "Data Deletion",
+    "kind": "legal",
+    "title": "User Data Deletion | ThreadsWorks",
+    "description": "Learn how to revoke ThreadsWorks access to your Threads profile and request deletion of stored Meta integration data or your ThreadsWorks account.",
+    "priority": "0.4",
+    "changefreq": "monthly",
+    "platformNote": "Public data deletion instructions.",
+    "h1": "Request deletion of your data",
+    "lead": "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor. You can request deletion of your Threads integration data or your ThreadsWorks account.",
+    "primaryCtaLabel": "Sign In",
+    "sectionsHeading": "How to request deletion",
+    "features": [
+      {
+        "heading": "1. Revoke Threads access",
+        "body": "In your Threads account settings, locate connected apps or app permissions and remove ThreadsWorks. This revokes access through Meta; it does not by itself delete information already stored in ThreadsWorks."
+      },
+      {
+        "heading": "2. Request deletion of stored data",
+        "body": "Email henkedouglas1@gmail.com with the subject ThreadsWorks Data Deletion Request. Include your ThreadsWorks sign-in email and connected Threads username, if known. Specify whether you want your Meta integration data removed or your entire ThreadsWorks account deleted. Never include passwords or access tokens."
+      },
+      {
+        "heading": "3. Verification and confirmation",
+        "body": "We may need to verify account ownership before processing your request. We will confirm the outcome by email and explain any information that must be retained for applicable legal obligations. If you cannot sign in, you can still contact us using the email above."
+      },
+      {
+        "heading": "4. Content published on Threads",
+        "body": "Deleting stored ThreadsWorks data does not automatically delete posts already published on Threads. Manage those posts directly on Threads."
+      }
+    ],
+    "relatedLinks": [
+      {
+        "path": "/privacy",
+        "label": "Privacy Policy",
+        "description": "Read about account and integration data."
+      },
+      {
+        "path": "/terms",
+        "label": "Terms of Service",
+        "description": "Review the platform terms."
+      }
+    ]
+  },
+  {
     path: "/privacy",
     outputFile: "privacy.html",
     navLabel: "Privacy",
@@ -1116,11 +1161,11 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       {
         heading: "4. User Data Deletion Instructions (Meta Section 3(d)(i))",
         body:
-          "You may purge connected Meta Threads profiles and stored access tokens at any time using any of the following procedures:",
+          "To revoke access and request removal of stored Meta Threads data, follow the steps at https://threadsworks.com/data-deletion.",
         highlights: [
-          "Option A — Native In-App Disconnection: Open Settings inside your ThreadsWorks workspace, go to the Threads Connection card, and click \"Disconnect Threads\" to immediately delete your stored connection and token documents.",
+          "Option A — In-App Disconnection: Use the Threads connection controls in your workspace. Request stored data removal separately using the email instructions below.",
           "Option B — Meta Platform Revocation: Visit your Meta Threads account settings, open Developer App Permissions, and remove ThreadsWorks.",
-          "Option C — Direct Email Deletion Support: Email henkedouglas1@gmail.com with the subject line \"ThreadsWorks Data Deletion Request\" for manual account and token removal within 48 hours."
+          "Option C — Direct Email Deletion Support: Email henkedouglas1@gmail.com with the subject line \"ThreadsWorks Data Deletion Request\" to request manual account and token removal."
         ]
       },
       {
