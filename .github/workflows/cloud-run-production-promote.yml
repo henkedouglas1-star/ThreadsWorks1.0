@@ -1,5 +1,22 @@
 name: Cloud Run production promote and rollback
 on:
+  workflow_call:
+    inputs:
+      action:
+        required: true
+        type: string
+      target_revision:
+        required: true
+        type: string
+      source_commit:
+        required: true
+        type: string
+      image_digest:
+        required: true
+        type: string
+      verified_revision_image:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       action:
@@ -19,6 +36,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -28,7 +46,13 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star') ||
+       (github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        inputs.source_commit == github.event.workflow_run.head_sha))
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -41,8 +65,22 @@ jobs:
       RELEASE_ACTION: ${{ inputs.action }}
       TARGET_REVISION: ${{ inputs.target_revision }}
       CONFIRM_ACTION: ${{ inputs.confirm_action }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      EXPECTED_IMAGE: ${{ inputs.image_digest }}
+      VERIFIED_REVISION_IMAGE: ${{ inputs.verified_revision_image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+
+      - name: Verify recorded founder production approval and release freshness
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/release/require-main.sh
+          bash scripts/release/require-founder-approval.sh production
+          npm audit --omit=dev --audit-level=high
 
       - name: Verify explicit founder approval confirmation and inputs
         shell: bash
@@ -59,8 +97,11 @@ jobs:
               sys.exit(f"Invalid action: {action}")
 
           expected_confirm = "PROMOTE_TO_PRODUCTION" if action == "promote" else "ROLLBACK_PRODUCTION"
-          if confirm != expected_confirm:
-              sys.exit(f"Approval confirmation failed: expected '{expected_confirm}', got '{confirm}'. No production traffic changed.")
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+              if action != "promote" or not re.fullmatch(r"[a-f0-9]{40}", os.environ["SOURCE_COMMIT"]):
+                  sys.exit("Automatic releases can only promote a verified main commit.")
+          elif confirm != expected_confirm:
+              sys.exit(f"Approval confirmation failed: expected '{expected_confirm}'. No production traffic changed.")
 
           if not re.match(r"^threadsworks-[a-z0-9-]+$", target_rev):
               sys.exit(f"Invalid target_revision format: '{target_rev}'.")
@@ -68,13 +109,13 @@ jobs:
           print(f"Verified explicit confirmation for action={action} targeting revision={target_rev}.")
           PY
 
-      - uses: google-github-actions/auth@v3
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: studio-6594275665-9cb0f
           workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
           service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
 
-      - uses: google-github-actions/setup-gcloud@v3
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Inspect current production state and target revision (zero container rebuild)
         id: inspect
@@ -122,13 +163,43 @@ jobs:
               if timeout_s < 1800:
                   sys.exit(f"Refusing promote: target revision timeoutSeconds={timeout_s} (< 1800s required).")
 
+          already_serving = False
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+              if len(serving) != 1 or int(serving[0].get("percent", 0)) != 100:
+                  sys.exit("Automatic promotion requires a single 100% rollback target.")
+              expected_image = os.environ["EXPECTED_IMAGE"]
+              if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", expected_image):
+                  sys.exit("Missing verified Artifact Registry digest.")
+              if image != os.environ["VERIFIED_REVISION_IMAGE"] or commit_sha != os.environ["SOURCE_COMMIT"] or not workers_disabled:
+                  sys.exit("Preview revision does not match the verified release digest and commit.")
+              if not any(t.get("tag") == "preview" and t.get("revisionName") == os.environ["TARGET_REVISION"]
+                         and int(t.get("percent", 0)) == 0 for t in traffic):
+                  sys.exit("The verified preview tag has changed.")
+              import subprocess
+              current = json.loads(subprocess.check_output([
+                  "gcloud", "run", "revisions", "describe", rollback_rev,
+                  "--project=" + os.environ["GCP_PROJECT"], "--region=" + os.environ["GCP_REGION"],
+                  "--format=json"
+              ], text=True))["spec"]["containers"][0]
+              current_env = {item["name"]: item.get("value") for item in current.get("env", [])}
+              already_serving = (
+                  current["image"] in {expected_image, image} and
+                  current_env.get("THREADSWORKS_COMMIT_SHA") == commit_sha and
+                  current_env.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") != "1"
+              )
+              if not already_serving and svc.get("status", {}).get("latestReadyRevisionName") != os.environ["TARGET_REVISION"]:
+                  sys.exit("The service template changed since preview verification.")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"rollback_revision={rollback_rev}\n")
+              out.write(f"already_serving={'true' if already_serving else 'false'}\n")
               out.write(f"target_image={image}\n")
               out.write(f"target_timeout={timeout_s}\n")
               out.write(f"target_commit={commit_sha}\n")
               out.write(f"workers_disabled={'true' if workers_disabled else 'false'}\n")
 
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"Previous production revision (rollback target): `{rollback_rev}`\n")
           print(f"Previous production revision (rollback target): {rollback_rev}")
           print(f"Target revision: {target_rev} | image={image} | timeout={timeout_s}s | workers_disabled={workers_disabled}")
           PY
@@ -143,6 +214,16 @@ jobs:
           WORKERS_DISABLED="${{ steps.inspect.outputs.workers_disabled }}"
           TARGET_IMAGE="${{ steps.inspect.outputs.target_image }}"
           TARGET_TIMEOUT="${{ steps.inspect.outputs.target_timeout }}"
+          PREVIOUS_REV="${{ steps.inspect.outputs.rollback_revision }}"
+
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            bash scripts/release/require-main.sh
+            if [[ "${{ steps.inspect.outputs.already_serving }}" == true ]]; then
+              printf 'active_revision=%s\npromotion_mode=verified_existing_revision\n' "$PREVIOUS_REV" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            TARGET_IMAGE="$EXPECTED_IMAGE"
+          fi
 
           if [ "$ACTION" = "rollback" ]; then
             echo "Rolling back 100% production traffic to $TARGET_REV..."
@@ -195,6 +276,14 @@ jobs:
           print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
           PY
 
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
+                --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
+              [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
+              bash scripts/release/require-main.sh
+              bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
+              echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
+            fi
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
               --region="$GCP_REGION" \
@@ -252,6 +341,13 @@ jobs:
                   sys.exit(f"Production /api/health commitSha mismatch: got {data.get('commitSha')}, expected {exp_commit}")
           print(f"Verified live production {os.environ['PRODUCTION_URL']}/api/health: {json.dumps(data)}")
           PY
+
+      - name: Restore prior production traffic after a failed automatic promotion
+        if: failure() && github.event_name == 'workflow_run' && steps.execute.outputs.attempted_revision != ''
+        env:
+          ATTEMPTED: ${{ steps.execute.outputs.attempted_revision }}
+          PREVIOUS: ${{ steps.inspect.outputs.rollback_revision }}
+        run: bash scripts/release/production-traffic.sh rollback "$PREVIOUS" "$ATTEMPTED"
 
       - name: Publish production release summary
         shell: bash

@@ -1,5 +1,9 @@
 name: Cloud Run preview deploy
 on:
+  workflow_run:
+    workflows: [ThreadsWorks validation]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       image_digest:
@@ -26,16 +30,24 @@ permissions:
   actions: read
   id-token: write
 
-concurrency:
-  group: cloud-run-threadsworks-us-west1
-  cancel-in-progress: false
-
 jobs:
   deploy-preview:
-    if: github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star') ||
+       (github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    concurrency:
+      group: cloud-run-threadsworks-us-west1
+      cancel-in-progress: false
     environment: preview
+    outputs:
+      revision: ${{ steps.verify_config.outputs.preview_revision }}
+      image: ${{ steps.publish.outputs.image }}
+      revision_image: ${{ steps.verify_config.outputs.resolved_image }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       GCP_PROJECT: studio-6594275665-9cb0f
       GCP_REGION: us-west1
@@ -43,14 +55,22 @@ jobs:
       ARTIFACT_REPO_IMAGE: us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed
       PRODUCTION_URL: https://threadsworks.com
       IMAGE_DIGEST: ${{ inputs.image_digest }}
-      SOURCE_COMMIT: ${{ inputs.source_commit }}
-      PREVIEW_TAG: ${{ inputs.preview_tag }}
-      CONFIGURE_FOUNDER_UID: ${{ inputs.configure_founder_uid_if_authorized }}
+      SOURCE_COMMIT: ${{ inputs.source_commit || github.event.workflow_run.head_sha }}
+      PREVIEW_TAG: ${{ inputs.preview_tag || 'preview' }}
+      CONFIGURE_FOUNDER_UID: ${{ github.event_name == 'workflow_dispatch' && inputs.configure_founder_uid_if_authorized }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-node@v4
+      - name: Verify automatic preview approval and release freshness
+        if: github.event_name == 'workflow_run'
+        run: |
+          bash scripts/release/require-main.sh
+          bash scripts/release/require-founder-approval.sh preview
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
@@ -68,7 +88,7 @@ jobs:
           gh_repo = os.environ["GITHUB_REPOSITORY"]
 
           digest_re = re.compile(rf"^{re.escape(expected_repo)}@sha256:[a-f0-9]{{64}}$")
-          if not digest_re.match(image_digest):
+          if os.environ["GITHUB_EVENT_NAME"] != "workflow_run" and not digest_re.match(image_digest):
               sys.exit(f"Invalid image_digest format. Expected {expected_repo}@sha256:<64-hex>.")
 
           if not re.match(r"^[a-f0-9]{40}$", source_commit):
@@ -113,13 +133,25 @@ jobs:
           print(f"Verified passing CI run #{passing[0]['id']} ({passing[0]['event']}) for {source_commit}.")
           PY
 
-      - uses: google-github-actions/auth@v3
+      - name: Build and audit the validated main image without cloud credentials
+        if: github.event_name == 'workflow_run'
+        run: |
+          npm audit --omit=dev --audit-level=high
+          docker build --label "org.opencontainers.image.revision=$SOURCE_COMMIT" --tag "$ARTIFACT_REPO_IMAGE:$SOURCE_COMMIT" .
+          docker run --rm --entrypoint node "$ARTIFACT_REPO_IMAGE:$SOURCE_COMMIT" --check dist/server.cjs
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: studio-6594275665-9cb0f
           workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
           service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
 
-      - uses: google-github-actions/setup-gcloud@v3
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+
+      - name: Audit and publish the validated main image
+        if: github.event_name == 'workflow_run'
+        id: publish
+        run: bash scripts/release/publish-image.sh
 
       - name: Verify Artifact Registry immutable digest provenance
         shell: bash
@@ -344,6 +376,25 @@ jobs:
           set -euo pipefail
           trap 'rm -f /tmp/founder_uid.txt' EXIT
 
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            bash scripts/release/require-main.sh
+            current=$(gcloud run services describe "$CLOUD_RUN_SERVICE" --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+            existing=$(jq -r --arg tag "$PREVIEW_TAG" '
+              .status.traffic[] | select(.tag == $tag and (.percent // 0) == 0) | .revisionName
+            ' <<< "$current")
+            if [[ -n "$existing" ]]; then
+              revision=$(gcloud run revisions describe "$existing" --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+              if jq -e --arg image "$IMAGE_DIGEST" --arg sha "$SOURCE_COMMIT" '
+                .spec.containers[0] | (.image | startswith(($image | split("@")[0]) + "@sha256:")) and
+                any(.env[]?; .name == "THREADSWORKS_COMMIT_SHA" and .value == $sha) and
+                any(.env[]?; .name == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" and .value == "1")
+              ' <<< "$revision" >/dev/null; then
+                echo "Reusing the zero-traffic revision for this digest. Smoke checks will run again."
+                exit 0
+              fi
+            fi
+          fi
+
           ENV_UPDATES="THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1,THREADSWORKS_COMMIT_SHA=${SOURCE_COMMIT}"
           if [ "${{ steps.firebase_auth.outputs.founder_uid_ready }}" = "true" ] && [ -s /tmp/founder_uid.txt ]; then
             FOUNDER_UID_VAL=$(cat /tmp/founder_uid.txt)
@@ -564,3 +615,14 @@ jobs:
           - **ProductWorks Worker Env Vars:** \`${{ steps.verify_config.outputs.productworks_vars_present }}\` core vars present; \`PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=${{ steps.verify_config.outputs.durable_dispatch_required }}\` (intentionally not forced true until Tasks/Scheduler/IAM are verified)
           - **Preview Safety Notice:** Preview shares West1 Firestore & live Stripe credentials; do NOT execute real Stripe payments or destructive production mutations on the preview URL.
           EOF
+
+  promote:
+    if: github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true'
+    needs: deploy-preview
+    uses: ./.github/workflows/cloud-run-production-promote.yml
+    with:
+      action: promote
+      target_revision: ${{ needs.deploy-preview.outputs.revision }}
+      source_commit: ${{ github.event.workflow_run.head_sha }}
+      image_digest: ${{ needs.deploy-preview.outputs.image }}
+      verified_revision_image: ${{ needs.deploy-preview.outputs.revision_image }}

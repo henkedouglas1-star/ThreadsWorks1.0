@@ -369,3 +369,7 @@ Permanent chronological log maintained across all AI and human development sessi
     - HMAC-SHA256 `Stripe-Signature` verification with replay window rejects forged/tampered webhooks (`400`), deduplicates by `event.id`, grants single idempotent entitlement only after confirmed payment, handles failed/expired sessions without access, revokes active entitlements on refund/dispute (including out-of-order tombstones), and stores zero card details.
     - DeliveryWorks buyer library exposes purchase history and short-lived HMAC-signed expiring download tokens (`60–900s`, re-verifying live entitlement status on every download, zero public paid URLs) + seller-isolated fulfillment & buyer support/refund workflow.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **493/493 PASS** (`tests/paidMarketplacePrompt17.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `test_controller.py` **8/8 PASS**.
+
+### Verified release automation reconciliation
+
+Recovered the original local implementation and integrated its publishing, freshness, and rollback safeguards into the existing West1 preview and production workflows. The release path remains disabled by default and retains both founder approval gates. Resolved dependency audit findings using compatible lockfile updates and scoped Firestore gRPC and Express query-parser overrides. See [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md) for setup and recovery.
