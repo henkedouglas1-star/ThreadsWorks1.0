@@ -19,7 +19,7 @@ interface ThreadsConnectionState {
   hasPublishPermission?: boolean;
   connectionDetails: ThreadsConnectionInfo | null;
   connectThreads: (returnTo?: string, enableReplies?: boolean) => Promise<{ success: boolean; error?: string }>;
-  disconnectThreads: () => Promise<void>;
+  disconnectThreads: () => Promise<{ success: boolean; error?: string }>;
   refreshConnection: (forceServer?: boolean) => Promise<ThreadsConnectionInfo | null>;
 }
 
@@ -111,23 +111,34 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
   };
 
   const disconnectThreads = async () => {
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
+    const user = auth.currentUser;
+    if (!user) return { success: false, error: "Sign in to disconnect Threads." };
+    const uid = user.uid;
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     try {
-      await fetch("/api/threads/disconnect", {
+      const response = await fetch("/api/threads/disconnect", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await user.getIdToken()}` },
         body: JSON.stringify({ userId: uid })
       });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.success !== true) {
+        return { success: false, error: response.status === 401
+          ? "Sign in again to disconnect Threads."
+          : "Could not disconnect Threads. Please try again." };
+      }
       clearThreadsLocalConnection(uid);
       invalidateThreadsConnectionCache(uid);
-      setConnectionDetails({ connected: false });
-      window.dispatchEvent(new CustomEvent("threads-connection-updated"));
-    } catch (err) {
-      console.error("Disconnection error:", err);
+      if (auth.currentUser?.uid === uid) {
+        setConnectionDetails({ connected: false });
+        window.dispatchEvent(new CustomEvent("threads-connection-updated"));
+      }
+      return { success: true };
+    } catch {
+      return { success: false, error: "Could not disconnect Threads. Please try again." };
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId && auth.currentUser?.uid === uid) setLoading(false);
     }
   };
 
@@ -169,7 +180,7 @@ export const useOptionalThreadsConnection = (): ThreadsConnectionState => {
     connected: false,
     connectionDetails: null,
     connectThreads: async () => ({ success: false }),
-    disconnectThreads: async () => {},
+    disconnectThreads: async () => ({ success: false, error: "Threads connection is unavailable." }),
     refreshConnection: async () => null
   };
 };

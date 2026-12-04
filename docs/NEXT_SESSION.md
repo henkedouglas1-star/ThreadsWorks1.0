@@ -55,3 +55,7 @@ The production workspace reached the Google sign-in screen. The zero-traffic Pro
 ## Verified release automation review
 
 Review the CI/CD reconciliation independently of the active roadmap release. The existing zero-traffic preview is on West1 and uses the established founder-reviewed environment. The [Verified Cloud Run release runbook](VERIFIED_CLOUD_RUN_RELEASE.md) lists the opt-in variable, approval sequence, and recovery path.
+
+## Threads connection preview follow-up
+
+After independent review and an approved preview release, retry analytics sync with a connected Threads account. Disconnect from Settings, reload, and verify it stays disconnected. Reconnect and confirm the existing OAuth flows still work. Keep production traffic and autonomous execution unchanged during preview QA.

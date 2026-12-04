@@ -1,3 +1,4 @@
+import { deleteThreadsConnection } from "./server/threadsDisconnect";
 import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "./src/lib/threadsScopes";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
@@ -10447,11 +10448,12 @@ app.all("/api/threads/verify-connection", async (req, res) => {
           token = token || secureSnap.data()?.threadsAccessToken;
         }
       } catch (sErr: any) {
-        console.warn("[verify-connection] serverDb read note:", sErr?.message || sErr);
+        console.warn("[verify-connection] serverDb read note:", sErr?.code || "unknown");
+        return res.status(503).json({ error: "Could not verify the Threads connection." });
       }
     }
 
-    if ((!token || !threadsUserId) && clientDb) {
+    if (!serverDb && clientDb) {
       try {
         const [connSnap, secureSnap] = await Promise.all([
           clientGetDoc(clientDoc(clientDb, "connections", String(userId))),
@@ -10855,15 +10857,17 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
   return res.redirect(302, redirectTarget);
 });
 
-// 6. Disconnect Threads account (handled on client side, this is a stateless cleanup utility)
+// 6. Disconnect the authenticated account and remove its stored credentials.
 app.post("/api/threads/disconnect", async (req, res) => {
   try {
     const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
     if (!userId) return;
+    await deleteThreadsConnection(serverDb, userId);
+    threadsCredentialsCache.delete(userId);
     return res.json({ success: true, message: "Disconnected successfully" });
   } catch (err: any) {
-    console.error("Error/Exception disconnecting Threads:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("[ThreadsDisconnect] Credential removal failed:", err?.code || "unknown");
+    return res.status(500).json({ success: false, error: "Could not disconnect Threads. Please try again." });
   }
 });
 
@@ -11654,8 +11658,8 @@ export async function publishToThreads(options: PublishToThreadsOptions): Promis
     }
   }
 
-  // 1. Resolve credentials from in-memory cache or Firestore if not provided directly
-  if (!accessToken || !threadsUserId) {
+  // A different instance may have disconnected this account since the cache was populated.
+  if (!serverDb && (!accessToken || !threadsUserId)) {
     const cachedCreds = threadsCredentialsCache.get(userId);
     if (cachedCreds) {
       accessToken = accessToken || cachedCreds.accessToken;
@@ -13137,7 +13141,7 @@ app.post("/api/threads/analytics/sync", async (req: express.Request, res: expres
     }
 
     try {
-      await verifyAuthUser(req, String(userId));
+      await verifyAuthUser(req, String(userId), { requiredToken: true });
     } catch (authErr: any) {
       if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
         return res.status(403).json({ success: false, error: "Access Denied: You cannot synchronize analytics for another user." });
@@ -13150,7 +13154,7 @@ app.post("/api/threads/analytics/sync", async (req: express.Request, res: expres
 
     const result = await analyticsService.syncUserAnalytics(String(userId), { maxPosts, forceRefresh });
     if (!result.success) {
-      const statusCode = result.summary?.hasInsightsPermission === false ? 403 : 500;
+      const statusCode = result.retryable ? 503 : result.summary?.hasInsightsPermission === false ? 403 : 500;
       return res.status(statusCode).json(result);
     }
 
@@ -13165,8 +13169,8 @@ app.post("/api/threads/analytics/sync", async (req: express.Request, res: expres
 
     return res.json(result);
   } catch (err: any) {
-    console.error("Error in /api/threads/analytics/sync:", err);
-    return res.status(500).json({ success: false, error: err.message || "Analytics sync failed" });
+    console.error("[AnalyticsSync] Request failed:", err?.code || "unknown");
+    return res.status(500).json({ success: false, error: "Could not synchronize Threads analytics. Please try again." });
   }
 });
 
@@ -13179,7 +13183,7 @@ app.get("/api/threads/analytics/account", async (req: express.Request, res: expr
     }
 
     try {
-      await verifyAuthUser(req, String(userId));
+      await verifyAuthUser(req, String(userId), { requiredToken: true });
     } catch (authErr: any) {
       if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
         return res.status(403).json({ success: false, error: "Access Denied: You cannot view analytics for another user." });
@@ -13205,7 +13209,7 @@ app.get("/api/threads/analytics/posts", async (req: express.Request, res: expres
     }
 
     try {
-      await verifyAuthUser(req, String(userId));
+      await verifyAuthUser(req, String(userId), { requiredToken: true });
     } catch (authErr: any) {
       if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
         return res.status(403).json({ success: false, error: "Access Denied: You cannot view posts analytics for another user." });

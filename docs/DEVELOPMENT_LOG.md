@@ -373,3 +373,7 @@ Permanent chronological log maintained across all AI and human development sessi
 ### Verified release automation reconciliation
 
 Recovered the original local implementation and integrated its publishing, freshness, and rollback safeguards into the existing West1 preview and production workflows. The release path remains disabled by default and retains both founder approval gates. Resolved dependency audit findings using compatible lockfile updates and scoped Firestore gRPC and Express query-parser overrides. See [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md) for setup and recovery.
+
+### Threads analytics sync and disconnect
+
+Preview QA found a generic sync transport error and a disconnect that did not persist. Disconnect now removes both credential records in one authenticated batch, and connection verification treats a confirmed missing connection as authoritative. Analytics honors its post limit, bounds Meta requests, and distinguishes temporary failures from missing Insights permission. Authenticated preview retesting remains pending.

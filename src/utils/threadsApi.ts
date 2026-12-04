@@ -121,11 +121,11 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
         };
         connectionCache.set(effectiveUserId, { data: info, timestamp: now });
         return info;
-      } else if (sData.status === "reauthorization_required") {
+      } else if (sData.status === "reauthorization_required" || sData.status === "not_connected") {
         clearThreadsLocalConnection(effectiveUserId);
         const reauthInfo: ThreadsConnectionInfo = {
           connected: false,
-          error: sData.error || "Re-authorization required."
+          error: sData.status === "reauthorization_required" ? sData.error || "Re-authorization required." : undefined
         };
         connectionCache.set(effectiveUserId, { data: reauthInfo, timestamp: now });
         return reauthInfo;
