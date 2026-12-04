@@ -421,6 +421,20 @@ export function normalizePostInsights(
 /**
  * Creates and initializes the AnalyticsService instance with memory-first caching.
  */
+export function analyticsPostLimit(requested?: number): number {
+  return typeof requested === "number" && Number.isFinite(requested)
+    ? Math.min(80, Math.max(1, Math.trunc(requested)))
+    : 30;
+}
+
+async function fetchAnalyticsMeta(url: string, deadline?: AbortSignal): Promise<Response> {
+  if (new URL(url).origin !== "https://graph.threads.net") {
+    throw new Error("Invalid Threads analytics URL.");
+  }
+  const timeout = AbortSignal.timeout(6_000);
+  return fetch(url, { signal: deadline ? AbortSignal.any([deadline, timeout]) : timeout, redirect: "error" });
+}
+
 export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
   const {
     clientDb,
@@ -468,7 +482,7 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
     if (!userId) return null;
 
     // Check memory cache first
-    const cached = memoryCache.userConnections.get(userId);
+    const cached = serverDb ? undefined : memoryCache.userConnections.get(userId);
     if (cached && (Date.now() - cached.timestamp < 10 * 60 * 1000 || Date.now() < quotaCooldownUntil)) {
       if (cached.data && cached.token) {
         return {
@@ -483,7 +497,7 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
     let connection: any = null;
     let token = "";
 
-    if (serverDb && Date.now() >= quotaCooldownUntil) {
+    if (serverDb) {
       try {
         const [connDoc, secDoc] = await Promise.all([
           serverDb.collection("connections").doc(String(userId)).get(),
@@ -506,7 +520,7 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
     }
 
     // Secondary lookup in clientDb if token or connection not found
-    if ((!connection || !token) && clientDb) {
+    if (!serverDb && clientDb) {
       try {
         const [cSnap, sSnap] = await Promise.all([
           clientGetDoc(clientDoc(clientDb, "connections", String(userId))),
@@ -526,7 +540,7 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
       token = connection.threadsAccessToken;
     }
 
-    // If serverDb failed with quota or didn't find, fallback to cached
+    // Only the client-only fallback can reuse a cached token.
     if ((!connection || !token) && cached) {
       connection = connection || cached.data;
       token = token || cached.token;
@@ -537,7 +551,7 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
     }
 
     // Save to memory cache
-    memoryCache.userConnections.set(userId, { data: connection, token, timestamp: Date.now() });
+    if (!serverDb) memoryCache.userConnections.set(userId, { data: connection, token, timestamp: Date.now() });
 
     return {
       connection,
@@ -580,7 +594,8 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
   async function checkInsightsPermission(
     token: string,
     threadsUserId: string = "me",
-    userId: string = "unknown"
+    userId: string = "unknown",
+    signal?: AbortSignal
   ): Promise<{
     hasInsights: boolean;
     hasPublish: boolean;
@@ -603,8 +618,8 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
 
     try {
       // Direct live verification of Insights API capability on graph.threads.net
-      const res = await fetch(
-        `https://graph.threads.net/v1.0/${targetEndpoint}/threads_insights?metric=views&access_token=${encodeURIComponent(token)}`
+      const res = await fetchAnalyticsMeta(
+        `https://graph.threads.net/v1.0/${targetEndpoint}/threads_insights?metric=views&access_token=${encodeURIComponent(token)}`, signal
       );
 
       if (res.ok) {
@@ -627,11 +642,15 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
         "views"
       );
 
+      if (res.status === 429 || res.status >= 500) {
+        return { hasInsights: false, hasPublish: false, grantedScopes: [], diagnosticError: { status: res.status } };
+      }
+
       // Verify whether basic publishing/profile token is at least valid
       let hasPublish = false;
       try {
-        const meRes = await fetch(
-          `https://graph.threads.net/v1.0/me?fields=id,username&access_token=${encodeURIComponent(token)}`
+        const meRes = await fetchAnalyticsMeta(
+          `https://graph.threads.net/v1.0/me?fields=id,username&access_token=${encodeURIComponent(token)}`, signal
         );
         hasPublish = meRes.ok;
       } catch (_) {}
@@ -820,6 +839,7 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
     posts?: PostAnalyticsRecord[];
     summary: AnalyticsSyncSummary;
     error?: string;
+    retryable?: boolean;
   }> {
     // 0. Single Flight Lock Check: If sync is already running for this user, await existing operation
     if (activeSyncLocks.has(userId)) {
@@ -847,6 +867,8 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
 
     const syncPromise = (async () => {
       const startTime = Date.now();
+      const maxPosts = analyticsPostLimit(options.maxPosts);
+      const metaDeadline = AbortSignal.timeout(45_000);
 
       // 1. Verify User & Token
       const userAuth = await getUserConnectionWithToken(userId);
@@ -873,8 +895,21 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
       const { token, threadsUserId, threadsUsername } = userAuth;
 
       // 2. Check Insights Permission via live probe
-      const permStatus = await checkInsightsPermission(token, threadsUserId, userId);
+      const permStatus = await checkInsightsPermission(token, threadsUserId, userId, metaDeadline);
       if (!permStatus.hasInsights) {
+        const status = permStatus.diagnosticError?.status;
+        if (status === 0 || status === 429 || (status !== undefined && status >= 500)) {
+          const error = "Threads insights are temporarily unavailable. Please try syncing again.";
+          return {
+            success: false, retryable: true, error,
+            summary: {
+              userId, threadsUserId, threadsUsername, status: "error" as const,
+              lastSyncedAt: memoryCache.syncStatus.get(userId)?.data.lastSyncedAt ?? "",
+              accountMetricsSynced: false, postsSyncedCount: 0, postsDiscoveredCount: 0,
+              hasInsightsPermission: false, error
+            }
+          };
+        }
         const metaCode = permStatus.diagnosticError?.code ? ` (#${permStatus.diagnosticError.code})` : "";
         const metaMsg = permStatus.diagnosticError?.message || "Application does not have the 'threads_manage_insights' permission";
         const permError = `Meta rejected Insights access (HTTP ${permStatus.diagnosticError?.status || 403}${metaCode}: ${metaMsg}). Please grant the 'threads_manage_insights' permission.`;
@@ -921,13 +956,13 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
 
         const fetchWindowInsights = async (sinceSec: number, untilSec: number) => {
           const primaryUrl = `https://graph.threads.net/v1.0/${targetEndpoint}/threads_insights?metric=${accountMetricsQuery}&since=${sinceSec}&until=${untilSec}&access_token=${encodeURIComponent(token)}`;
-          let res = await fetch(primaryUrl);
+          let res = await fetchAnalyticsMeta(primaryUrl, metaDeadline);
           if (res.ok) {
             return await res.json();
           }
           // Fallback query if followers_count is restricted
           const fallbackUrl = `https://graph.threads.net/v1.0/${targetEndpoint}/threads_insights?metric=${fallbackMetricsQuery}&since=${sinceSec}&until=${untilSec}&access_token=${encodeURIComponent(token)}`;
-          res = await fetch(fallbackUrl);
+          res = await fetchAnalyticsMeta(fallbackUrl, metaDeadline);
           if (res.ok) {
             return await res.json();
           }
@@ -941,6 +976,10 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
           fetchWindowInsights(nowSec - 7 * 86400, nowSec),
           fetchWindowInsights(nowSec - 30 * 86400, nowSec)
         ]);
+
+        if (!raw1D && !raw7D && !raw30D) {
+          throw new DOMException("Threads insights unavailable", "NetworkError");
+        }
 
         const rawMultiWindowPayload = {
           "1d": raw1D,
@@ -961,20 +1000,20 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
         );
 
         // 4. Timeframe-Aware & Paginated Media Discovery
-        // Fetch up to 35 days of posts or 150 posts, following cursors naturally
+        // Bound discovery by the requested post limit and the rolling window.
         let mediaItems: any[] = [];
-        let currentMediaUrl: string | null = `https://graph.threads.net/v1.0/me/threads?fields=id,media_product_type,media_type,text,permalink,timestamp,shortcode,is_quote_post&limit=50&access_token=${encodeURIComponent(token)}`;
+        let currentMediaUrl: string | null = `https://graph.threads.net/v1.0/me/threads?fields=id,media_product_type,media_type,text,permalink,timestamp,shortcode,is_quote_post&limit=${Math.min(50, maxPosts)}&access_token=${encodeURIComponent(token)}`;
         let pagesFetched = 0;
-        const maxPages = 10; // Supports up to 500 posts discovery
+        const maxPages = 10;
         const cutoffTime = Date.now() - 35 * 86400000; // 35 days ago
 
-        while (currentMediaUrl && pagesFetched < maxPages) {
+        while (currentMediaUrl && pagesFetched < maxPages && mediaItems.length < maxPosts) {
           pagesFetched++;
-          const mediaRes = await fetch(currentMediaUrl);
+          const mediaRes = await fetchAnalyticsMeta(currentMediaUrl, metaDeadline);
           if (mediaRes.ok) {
             const mediaJson: any = await mediaRes.json();
             const pageData = Array.isArray(mediaJson.data) ? mediaJson.data : [];
-            mediaItems.push(...pageData);
+            mediaItems.push(...pageData.slice(0, maxPosts - mediaItems.length));
 
             // Check timestamp of the oldest item on this page
             let oldestOnPage = pageData.length > 0 ? new Date(pageData[pageData.length - 1].timestamp).getTime() : 0;
@@ -1018,12 +1057,11 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
         const postMetricsQuery = "views,likes,replies,reposts,quotes";
         const docsToWrite: { collection: string; id: string; data: any }[] = [];
 
-        // Limit individual insight calls to the most active posts (up to 80 recent posts)
-        const postsToQuery = mediaItems.slice(0, 80);
         const CONCURRENCY = 8;
 
-        for (let i = 0; i < postsToQuery.length; i += CONCURRENCY) {
-          const chunk = postsToQuery.slice(i, i + CONCURRENCY);
+        for (let i = 0; i < mediaItems.length; i += CONCURRENCY) {
+          metaDeadline.throwIfAborted();
+          const chunk = mediaItems.slice(i, i + CONCURRENCY);
           const chunkResults = await Promise.all(
             chunk.map(async (item) => {
               if (!item.id) return null;
@@ -1036,15 +1074,16 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
               let rawPostInsights: any = null;
               try {
                 const postInsightsUrl = `https://graph.threads.net/v1.0/${item.id}/insights?metric=${postMetricsQuery}&access_token=${encodeURIComponent(token)}`;
-                const postInsightsRes = await fetch(postInsightsUrl);
+                const postInsightsRes = await fetchAnalyticsMeta(postInsightsUrl, metaDeadline);
                 if (postInsightsRes.ok) {
                   rawPostInsights = await postInsightsRes.json();
                 } else {
                   const errJson = await postInsightsRes.json().catch(() => ({}));
                   logMetaApiError("syncUserAnalytics.postInsights", userId, threadsUserId, `/${item.id}/insights`, postInsightsRes.status, errJson, postMetricsQuery);
                 }
-              } catch (postErr) {
-                console.warn(`[AnalyticsService] Error fetching post insights for ${item.id}:`, postErr);
+              } catch {
+                console.warn("[AnalyticsService] Post insights request interrupted.");
+                return null;
               }
 
               const matchedPost = matchContentPost(item, userLibraryPosts);
@@ -1073,28 +1112,14 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
           }
         }
 
-        // Also normalize remaining discovered posts (without separate insights calls)
-        if (mediaItems.length > postsToQuery.length) {
-          for (let j = postsToQuery.length; j < mediaItems.length; j++) {
-            const item = mediaItems[j];
-            if (!item.id) continue;
-            const matchedPost = matchContentPost(item, userLibraryPosts);
-            const postRecord = normalizePostInsights(null, item, userId, threadsUserId, threadsUsername, matchedPost);
-            normalizedPosts.push(postRecord);
-            docsToWrite.push({
-              collection: "analytics_posts",
-              id: postRecord.id,
-              data: postRecord
-            });
-          }
-        }
+        metaDeadline.throwIfAborted();
 
         // 6. Record Sync Completion Summary
         const syncSummary: AnalyticsSyncSummary = {
           userId,
           threadsUserId,
           threadsUsername,
-          status: "success",
+          status: normalizedPosts.length < mediaItems.length ? "partial" : "success",
           lastSyncedAt: new Date().toISOString(),
           accountMetricsSynced: Boolean(raw1D || raw7D || raw30D),
           postsSyncedCount: normalizedPosts.length,
@@ -1173,25 +1198,30 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
           summary: syncSummary
         };
       } catch (syncErr: any) {
-        console.error("[AnalyticsService] Synchronization error:", syncErr);
+        const retryable = ["AbortError", "TimeoutError", "TypeError", "NetworkError"].includes(syncErr?.name);
+        const error = retryable
+          ? "Threads analytics could not finish in time or lost its connection. Please try syncing again."
+          : "Could not complete Threads analytics synchronization. Please try again.";
+        console.error("[AnalyticsService] Synchronization failed:", syncErr?.name || "unknown");
         const errorSummary: AnalyticsSyncSummary = {
           userId,
           threadsUserId,
           threadsUsername,
           status: "error",
-          lastSyncedAt: undefined as any,
+          lastSyncedAt: memoryCache.syncStatus.get(userId)?.data.lastSyncedAt ?? "",
           accountMetricsSynced: false,
           postsSyncedCount: 0,
           postsDiscoveredCount: 0,
-          hasInsightsPermission: false,
-          error: syncErr.message || "Failed to complete Threads analytics synchronization."
+          hasInsightsPermission: true,
+          error
         };
         await writeDocument("analytics_sync_state", userId, errorSummary);
 
         return {
           success: false,
           summary: errorSummary,
-          error: syncErr.message
+          retryable,
+          error
         };
       }
     })();

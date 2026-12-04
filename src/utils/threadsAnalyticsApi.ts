@@ -43,29 +43,18 @@ async function safeFetchJson<T>(
       }
     }
 
-    if (json && typeof json === 'object') {
+    if (json && typeof json === 'object' && (res.ok || json.success === false)) {
       return json as T;
     }
 
-    // Handle non-JSON response with HTTP status
-    if (!res.ok) {
-      const trimmed = text.trim();
-      const cleanSnippet = trimmed.startsWith('<') ? `HTTP ${res.status} error` : (trimmed.slice(0, 150) || `HTTP ${res.status}`);
-      return {
-        success: false,
-        error: `Server responded with ${cleanSnippet}`
-      } as unknown as T;
-    }
-
     return {
       success: false,
-      error: fallbackError
+      error: res.status === 401 ? 'Sign in again to access Threads analytics.' : fallbackError
     } as unknown as T;
-  } catch (err: any) {
-    console.error(`[ThreadsAnalyticsApi] Request failed for ${url}:`, err);
+  } catch {
     return {
       success: false,
-      error: err?.message || fallbackError
+      error: 'The analytics connection was interrupted. Check your connection and try again.'
     } as unknown as T;
   }
 }
