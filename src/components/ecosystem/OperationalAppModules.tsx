@@ -1734,17 +1734,39 @@ export function FinanceWorksModule({ issuerEmail }: { issuerEmail?: string }) {
 }
 
 // =========================================================================
-// 12. SHARED INTELLIGENCE MEMORY CONTROLS (Creator Inspect & Delete)
+// 12. SHARED INTELLIGENCE MEMORY & CONSENT CONTROLS (Prompt 14)
 // =========================================================================
+const CONSENT_DOMAINS: Array<{ id: string; label: string }> = [
+  { id: "identity", label: "Identity & Voice" },
+  { id: "business", label: "Business & Offers" },
+  { id: "audience", label: "Audience" },
+  { id: "projects", label: "Projects" },
+  { id: "content", label: "Content History" },
+  { id: "performance", label: "Analytics" },
+  { id: "products", label: "Products" }
+];
+
 export function SharedIntelligenceMemoryPanel() {
   const [contributions, setContributions] = useState<any[]>([]);
+  const [consent, setConsent] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
+  const [savingConsent, setSavingConsent] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editSummary, setEditSummary] = useState("");
+  const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true);
-    ecosystemFetch<{ contributions: any[] }>("/api/intelligence/contributions")
-      .then((d) => setContributions(d.contributions || []))
+    setError(null);
+    Promise.all([
+      ecosystemFetch<{ contributions: any[] }>("/api/intelligence/contributions"),
+      ecosystemFetch<{ consent: any }>("/api/intelligence/consent").catch(() => ({ consent: null }))
+    ])
+      .then(([cData, consentData]) => {
+        setContributions(cData.contributions || []);
+        setConsent(consentData.consent || null);
+      })
       .catch((e) => setError(e?.message || "Failed to load shared memory records."))
       .finally(() => setLoading(false));
   };
@@ -1753,46 +1775,289 @@ export function SharedIntelligenceMemoryPanel() {
     load();
   }, []);
 
-  const remove = async (id: string) => {
-    await ecosystemFetch(`/api/intelligence/contributions/${id}`, { method: "DELETE" });
-    setContributions((prev) => prev.filter((c) => c.id !== id));
+  const patchConsent = async (patch: Record<string, any>) => {
+    setSavingConsent(true);
+    setError(null);
+    try {
+      const res = await ecosystemFetch<{ consent: any }>("/api/intelligence/consent", {
+        method: "PUT",
+        body: patch
+      });
+      setConsent(res.consent);
+    } catch (e: any) {
+      setError(e?.message || "Failed to update consent preferences.");
+    } finally {
+      setSavingConsent(false);
+    }
   };
+
+  const toggleDomainOptOut = (domainId: string) => {
+    const current: string[] = Array.isArray(consent?.optedOutDomains) ? consent.optedOutDomains : [];
+    const next = current.includes(domainId) ? current.filter((d) => d !== domainId) : [...current, domainId];
+    void patchConsent({ optedOutDomains: next });
+  };
+
+  const setApproval = async (id: string, approvalStatus: "approved" | "rejected") => {
+    try {
+      const res = await ecosystemFetch<{ contribution: any }>(`/api/intelligence/contributions/${id}`, {
+        method: "PATCH",
+        body: { approvalStatus }
+      });
+      setContributions((prev) => prev.map((c) => (c.id === id ? { ...c, ...(res.contribution || { approvalStatus }) } : c)));
+    } catch (e: any) {
+      setError(e?.message || "Failed to update approval status.");
+    }
+  };
+
+  const saveEdit = async (item: any) => {
+    try {
+      const nextData =
+        item.data && typeof item.data === "object"
+          ? { ...item.data, summary: editSummary.trim() }
+          : { title: item.factType, summary: editSummary.trim() };
+      const res = await ecosystemFetch<{ contribution: any }>(`/api/intelligence/contributions/${item.id}`, {
+        method: "PATCH",
+        body: { data: nextData, approvalStatus: "approved" }
+      });
+      setContributions((prev) => prev.map((c) => (c.id === item.id ? { ...c, ...(res.contribution || { data: nextData, approvalStatus: "approved" }) } : c)));
+      setEditingId(null);
+      setEditSummary("");
+    } catch (e: any) {
+      setError(e?.message || "Failed to save memory edit.");
+    }
+  };
+
+  const remove = async (id: string) => {
+    try {
+      await ecosystemFetch(`/api/intelligence/contributions/${id}`, { method: "DELETE" });
+      setContributions((prev) => prev.filter((c) => c.id !== id));
+    } catch (e: any) {
+      setError(e?.message || "Failed to delete memory record.");
+    }
+  };
+
+  const runBackfill = async (dryRun: boolean) => {
+    setError(null);
+    setBackfillMsg(null);
+    try {
+      const res = await ecosystemFetch<{ report: any }>("/api/intelligence/backfill", {
+        method: "POST",
+        body: { dryRun }
+      });
+      const r = res.report;
+      setBackfillMsg(
+        r.status === "already_current"
+          ? "Your versioned Business Profile is already synchronized with legacy Creator Context."
+          : r.status === "no_legacy_data"
+          ? "No legacy Creator Context fields found to migrate."
+          : dryRun
+          ? `Dry run: ${r.fieldsMigrated.length} legacy field(s) ready to sync (${r.fieldsPreservedExisting.length} existing field(s) preserved).`
+          : `Synced ${r.fieldsMigrated.length} legacy field(s) safely with rollback snapshot.`
+      );
+    } catch (e: any) {
+      setError(e?.message || "Backfill request failed.");
+    }
+  };
+
+  const pendingCount = contributions.filter((c) => c.approvalStatus === "pending_review").length;
 
   return (
     <div className={CARD_CLS}>
-      <div>
-        <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
-          <Brain className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-          Shared Intelligence Memory Controls
-        </h3>
-        <p className="text-xs text-slate-600 dark:text-zinc-400">
-          Inspect and delete facts saved across ContentPaysUs applications. Project Z sandbox experiments are strictly isolated and never pollute your production memory.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-950 dark:text-white flex items-center gap-2">
+            <Brain className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            Shared Intelligence Memory & Consent Controls
+          </h3>
+          <p className="text-xs text-slate-600 dark:text-zinc-400">
+            Review, edit, approve, opt out, or permanently delete facts shared across ThreadsWorks, Post Responder, Marketplace, ProductWorks, and OfferWorks. AI inferences require your approval before reuse.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => runBackfill(true)} className={BTN_SECONDARY}>
+            Dry-Run Legacy Sync
+          </button>
+          <button type="button" onClick={() => runBackfill(false)} className={BTN_SECONDARY}>
+            Sync Legacy Context
+          </button>
+        </div>
       </div>
-      {error && <div className="text-xs text-rose-600">{error}</div>}
+
+      {backfillMsg && (
+        <div className="rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/10 px-3 py-2 text-xs text-indigo-800 dark:text-indigo-200">
+          {backfillMsg}
+        </div>
+      )}
+      {error && <div className="text-xs text-rose-600 dark:text-rose-400">{error}</div>}
+
+      {consent && (
+        <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Privacy & Opt-Out Preferences (v{consent.version || 1})
+            </span>
+            {savingConsent && <span className="text-[11px] text-slate-500">Saving…</span>}
+          </div>
+          <div className="flex flex-wrap gap-4 text-xs">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800 dark:text-zinc-200">
+              <input
+                type="checkbox"
+                checked={!consent.optedOutAll}
+                disabled={savingConsent}
+                onChange={(e) => patchConsent({ optedOutAll: !e.target.checked })}
+              />
+              Share approved intelligence across apps
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800 dark:text-zinc-200">
+              <input
+                type="checkbox"
+                checked={consent.requireApprovalForInferences !== false}
+                disabled={savingConsent}
+                onChange={(e) => patchConsent({ requireApprovalForInferences: e.target.checked })}
+              />
+              Require approval before using AI inferences
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {CONSENT_DOMAINS.map((d) => {
+              const optedOut = Array.isArray(consent.optedOutDomains) && consent.optedOutDomains.includes(d.id);
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  disabled={savingConsent || consent.optedOutAll}
+                  onClick={() => toggleDomainOptOut(d.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
+                    optedOut
+                      ? "border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                      : "border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+                  }`}
+                >
+                  {d.label}: {optedOut ? "Opted Out" : "Shared"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {pendingCount > 0 && (
+        <div className="rounded-lg border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          {pendingCount} AI-inferred or sensitive memory record(s) awaiting your explicit approval before cross-app use.
+        </div>
+      )}
+
       {loading ? (
-        <div className="text-xs text-slate-500 flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading shared memory...</div>
+        <div className="text-xs text-slate-500 flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading shared memory...
+        </div>
       ) : contributions.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-zinc-700 p-5 text-xs text-slate-600 dark:text-zinc-400">
-          No cross-app Shared Intelligence contributions saved yet. When you save assets in CreatorWorks, DemandWorks, OfferWorks, or ProductWorks, verified summaries appear here for full inspection and deletion control.
+          No cross-app Shared Intelligence contributions saved yet. When you save assets in CreatorWorks, DemandWorks, OfferWorks, or ProductWorks, versioned summaries appear here for review, editing, approval, and deletion.
         </div>
       ) : (
         <div className="space-y-2.5">
-          {contributions.map((c) => (
-            <div key={c.id} className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-400">{c.sourceAppId}</span>
-                  <span className="font-mono text-[10px] uppercase text-slate-500">{c.category} · {c.provenance || "user_provided_fact"}</span>
+          {contributions.map((c) => {
+            const isEditing = editingId === c.id;
+            const status = c.approvalStatus || "approved";
+            return (
+              <div
+                key={c.id}
+                className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0d0d11] p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+              >
+                <div className="space-y-1.5 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-400">
+                      {c.sourceAppId}
+                    </span>
+                    <span className="font-mono text-[10px] uppercase text-slate-500">
+                      {c.category} · {c.provenance || "user_provided_fact"} · v{c.version || 1}
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] uppercase px-2 py-0.5 rounded ${
+                        status === "approved"
+                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : status === "rejected"
+                          ? "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                          : "bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                      }`}
+                    >
+                      {status}
+                    </span>
+                    {c.sensitive && (
+                      <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded bg-rose-500/10 text-rose-700 dark:text-rose-300">
+                        sensitive
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-bold text-slate-950 dark:text-white">{c.data?.title || c.factType}</div>
+                  {isEditing ? (
+                    <div className="space-y-2 pt-1">
+                      <textarea
+                        value={editSummary}
+                        onChange={(e) => setEditSummary(e.target.value)}
+                        rows={2}
+                        className={INPUT_CLS}
+                        aria-label="Edit memory summary"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => saveEdit(c)} className={BTN_PRIMARY}>
+                          Save & Approve
+                        </button>
+                        <button type="button" onClick={() => setEditingId(null)} className={BTN_SECONDARY}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    c.data?.summary && <p className="text-xs text-slate-600 dark:text-zinc-400">{c.data.summary}</p>
+                  )}
                 </div>
-                <div className="text-xs font-bold text-slate-950 dark:text-white">{c.data?.title || c.factType}</div>
-                {c.data?.summary && <p className="text-xs text-slate-600 dark:text-zinc-400 line-clamp-2">{c.data.summary}</p>}
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {status !== "approved" && (
+                    <button
+                      type="button"
+                      onClick={() => setApproval(c.id, "approved")}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                    >
+                      Approve
+                    </button>
+                  )}
+                  {status !== "rejected" && status === "pending_review" && (
+                    <button
+                      type="button"
+                      onClick={() => setApproval(c.id, "rejected")}
+                      className={BTN_SECONDARY}
+                    >
+                      Reject
+                    </button>
+                  )}
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(c.id);
+                        setEditSummary(String(c.data?.summary || c.data?.title || ""));
+                      }}
+                      className={BTN_SECONDARY}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => remove(c.id)}
+                    aria-label="Delete memory record"
+                    className="text-rose-600 dark:text-rose-400 p-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <button type="button" onClick={() => remove(c.id)} aria-label="Delete memory record" className="text-rose-600 dark:text-rose-400 p-1.5 cursor-pointer shrink-0">
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

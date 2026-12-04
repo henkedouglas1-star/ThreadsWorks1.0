@@ -40,6 +40,14 @@ import {
   type AutomationActionType,
   type VerifiedSaleCandidate
 } from "./ecosystemDomainLogic";
+import {
+  buildEnhancedFirstSaleState,
+  loadFirstSalePersonalState,
+  loadRecentOutcomes,
+  saveFirstSaleBaseline,
+  saveFirstSaleStepOverride,
+  saveWeeklyReview
+} from "./firstSaleSuccessService";
 import { getToolDefinition } from "../src/data/ecosystemToolRegistry";
 import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
@@ -1917,7 +1925,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   });
 
   // =========================================================================
-  // 15. FIRST SALE ENGINE DYNAMIC STATUS (Strictly Grounded in Real Records)
+  // 15. FIRST SALE ENGINE & SUCCESS SCORE (Prompt 15 — Strictly Grounded)
   // =========================================================================
   router.get("/first-sale-status", async (req, res) => {
     const caller = (req as any).caller as AuthedCaller;
@@ -1926,31 +1934,42 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       userSnap,
       assetsSnap,
       productsSnap,
+      canonicalProductsSnap,
       postsSnap,
       crmSnap,
       meetingsSnap,
       listingsSnap,
+      marketplaceListingsSnap,
       deliverySnap,
       proofSnap,
-      financeSnap
+      financeSnap,
+      personalState,
+      recentOutcomes
     ] = await Promise.all([
       loadBusinessProfile(db, caller.uid, DEFAULT_BUSINESS_ID),
       db.collection("users").doc(caller.uid).get(),
       db.collection("ecosystem_assets").where("userId", "==", caller.uid).limit(100).get(),
       db.collection("funnelworks_projects").doc(caller.uid).collection("projects").limit(20).get(),
+      db.collection("productworks_products").where("ownerId", "==", caller.uid).limit(20).get().catch(() => ({ size: 0, docs: [] })),
       db.collection("posts").where("userId", "==", caller.uid).limit(20).get(),
       db.collection("crm_contacts").where("userId", "==", caller.uid).limit(50).get(),
       db.collection("meetings").where("userId", "==", caller.uid).limit(20).get(),
       db.collection("store_listings").where("userId", "==", caller.uid).limit(20).get(),
+      db.collection("marketplace_listings").where("ownerId", "==", caller.uid).limit(20).get().catch(() => ({ size: 0, docs: [] })),
       db.collection("delivery_items").where("userId", "==", caller.uid).limit(20).get(),
       db.collection("proof_items").where("userId", "==", caller.uid).limit(20).get(),
-      db.collection("finance_entries").where("userId", "==", caller.uid).limit(100).get()
+      db.collection("finance_entries").where("userId", "==", caller.uid).limit(100).get(),
+      loadFirstSalePersonalState(db, caller.uid),
+      loadRecentOutcomes(db, caller.uid)
     ]);
 
     const userData = userSnap.exists ? userSnap.data() || {} : {};
     const bp = businessLoaded.profile;
     const assets = assetsSnap.docs.map((d) => d.data() || {});
     const products = productsSnap.docs.map((d) => d.data() || {});
+    const publishedMarketplaceCount = (marketplaceListingsSnap.docs || []).filter(
+      (doc: any) => String(doc.data()?.status || "") === "published"
+    ).length;
 
     let verifiedCreatorSalesCount = 0;
     let excludedSalesCount = 0;
@@ -1972,37 +1991,82 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       else excludedSalesCount += 1;
     });
 
-    const state = computeFirstSaleEngineState({
-      hasCreatorProfile: Boolean(
-        bp.businessProfile.businessName ||
-          bp.businessProfile.positioning ||
-          bp.creatorProfile.creatorName ||
-          userData.offer ||
-          userData.audience ||
-          userData.positioning ||
-          assets.some((a) => a.appId === "creatorworks")
-      ),
-      hasDemandResearch: assets.some((a) => a.appId === "demandworks"),
-      hasOfferBlueprint:
-        bp.productsAndOffers.length > 0 ||
-        Boolean(userData.offer) ||
-        assets.some((a) => a.appId === "offerworks"),
-      hasDigitalProduct: products.length > 0 || assets.some((a) => a.appId === "productworks"),
-      hasProductPromotionDrafts: products.some(
-        (p) => Array.isArray(p.promotionDrafts) && p.promotionDrafts.length > 0
-      ),
-      hasThreadsContent: postsSnap.size > 0,
-      hasFunnelOrLeadAsset: assets.some((a) => a.appId === "funnelworks"),
-      hasCrmLeads: crmSnap.size > 0,
-      hasDiscoveryMeetings: meetingsSnap.size > 0,
-      hasStoreListing: listingsSnap.size > 0,
-      hasDeliverySetup: deliverySnap.size > 0 || assets.some((a) => a.appId === "deliveryworks"),
-      hasProofItem: proofSnap.size > 0 || assets.some((a) => a.appId === "proofworks"),
-      verifiedCreatorSalesCount,
-      excludedSalesCount
+    const state = buildEnhancedFirstSaleState({
+      snapshot: {
+        hasCreatorProfile: Boolean(
+          bp.businessProfile.businessName ||
+            bp.businessProfile.positioning ||
+            bp.creatorProfile.creatorName ||
+            personalState.baseline?.targetAudience ||
+            userData.offer ||
+            userData.audience ||
+            userData.positioning ||
+            assets.some((a) => a.appId === "creatorworks")
+        ),
+        hasDemandResearch:
+          assets.some((a) => a.appId === "demandworks") ||
+          Boolean(bp.targetAudience.customerProblems || personalState.baseline?.coreProblem),
+        hasOfferBlueprint:
+          bp.productsAndOffers.length > 0 ||
+          Boolean(userData.offer || personalState.baseline?.starterOffer) ||
+          assets.some((a) => a.appId === "offerworks"),
+        hasDigitalProduct:
+          products.length > 0 ||
+          (canonicalProductsSnap.size || 0) > 0 ||
+          assets.some((a) => a.appId === "productworks"),
+        hasProductPromotionDrafts: products.some(
+          (p) => Array.isArray(p.promotionDrafts) && p.promotionDrafts.length > 0
+        ),
+        hasThreadsContent: postsSnap.size > 0,
+        hasFunnelOrLeadAsset: assets.some((a) => a.appId === "funnelworks"),
+        hasCrmLeads: crmSnap.size > 0,
+        hasDiscoveryMeetings: meetingsSnap.size > 0,
+        hasStoreListing: listingsSnap.size > 0 || publishedMarketplaceCount > 0,
+        hasDeliverySetup: deliverySnap.size > 0 || assets.some((a) => a.appId === "deliveryworks"),
+        hasProofItem: proofSnap.size > 0 || assets.some((a) => a.appId === "proofworks"),
+        verifiedCreatorSalesCount,
+        excludedSalesCount
+      },
+      personal: personalState,
+      recentOutcomes
     });
 
     return res.json(state);
+  });
+
+  router.put("/first-sale-baseline", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const baseline = await saveFirstSaleBaseline(db, caller.uid, req.body || {});
+      return res.json({ success: true, baseline });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || "Invalid First Sale baseline payload." });
+    }
+  });
+
+  router.put("/first-sale-step-override", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const { stepId, action, note } = req.body || {};
+      const overrides = await saveFirstSaleStepOverride(db, caller.uid, {
+        stepId: String(stepId || ""),
+        action,
+        note: typeof note === "string" ? note : undefined
+      });
+      return res.json({ success: true, overrides });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || "Unable to update milestone override." });
+    }
+  });
+
+  router.post("/first-sale-weekly-review", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const review = await saveWeeklyReview(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, review });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || "Unable to save weekly review." });
+    }
   });
 
   return router;

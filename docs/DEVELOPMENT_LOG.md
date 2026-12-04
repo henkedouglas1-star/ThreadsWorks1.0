@@ -335,6 +335,22 @@ Permanent chronological log maintained across all AI and human development sessi
   - **Google Cloud WIF & IAM Cloud Shell Evidence — FINAL VERDICT `PASS` (PR #131):** Verified `studio-6594275665-9cb0f` (`509495617419`): `projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github` (`ACTIVE`, `ContentPaysUs GitHub`) is the sole global Workload Identity Pool; `github-actions` is the sole provider (`https://token.actions.githubusercontent.com/`, `assertion.repository_id == '1469211243' && assertion.repository == 'henkedouglas1-star/ThreadsWorks1.0' && assertion.ref == 'refs/heads/main'`, repo ID `1469211243` live-verified via GitHub API); `contentpaysus-deployer` single `workloadIdentityUser` binding + `0` user-managed keys + `roles/run.developer`; project-only ancestry (no parent org/folder); zero Cloud IAM grants to `threadsworks-dev-bot`. Ready to merge PR #131 (`enabled: true`) and begin Prompts 14–31 on `roadmap/v2.1-integration`.
   - Production **`threadsworks-00305-fer`** remains untouched.
 
+---
+
+## Session 15 — 2026-12-03 (Continuous Sequential Execution — Milestone 14–15 on `roadmap/v2.1-integration`)
+
+### Summary
+- **Prompt 14 — Shared Intelligence & Memory (`engineering_complete`, commit `bc0f5c8`):**
+  - Added versioned domain event contracts & redacted idempotent event service (`src/types/domainEvents.ts`, `server/domainEventService.ts`).
+  - Built consent-aware deterministic 4-tier context resolver (`server/sharedIntelligenceResolver.ts`: `explicit_instruction > approved_project > approved_profile > default`), freshness classification, traceable `sourceIds`, prompt-injection neutralization (`<untrusted_creator_context>`), bounded character budgets, sensitive/inferred `pending_review` approval gating, and idempotent legacy `users/{uid}` backfill with dry-run & reversible snapshot rollback.
+  - Wired `/api/intelligence/resolve`, `PATCH /api/intelligence/contributions/:id`, `GET/PUT /api/intelligence/consent`, `POST /api/intelligence/backfill`, and `GET /api/intelligence/events` in `server.ts`, plus full Consent/Review/Edit/Delete/Backfill controls in `SharedIntelligenceMemoryPanel` (`OperationalAppModules.tsx`) and privacy boundaries in `docs/SECURITY.md`.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **484/484 PASS** (`tests/sharedIntelligencePrompt14.test.ts` 4/4) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 15 — First Sale Engine & Success Score (`engineering_complete`):**
+  - Built 5-stage First Sale journey (`foundation`, `build`, `attract`, `convert`, `operate`), versioned explainable Success Score rubric (`v1.0`, 0–100 separating verified vs self-reported points with zero follower/income prediction), compact 4-field baseline onboarding synced to Business Profile, skip/unskip/self-report overrides (strictly blocking fake/skipped `verified_first_sale`), weekly reviews, canonical `/apps/*` + Academy deep links, and ThreadsWorks/Marketplace draft handoffs (`server/firstSaleSuccessService.ts`, `server/ecosystemRoutes.ts`, `src/components/ecosystem/FirstSaleEnginePanel.tsx`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **487/487 PASS** (`tests/firstSaleEnginePrompt15.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Milestone 14–15 PR:** Frozen snapshot branch `roadmap/v2.1-milestone-15` opened for independent founder review and CI while `roadmap/v2.1-integration` continues consecutively to Prompt 16.
+
+
 
 
 

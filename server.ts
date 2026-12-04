@@ -77,12 +77,22 @@ import {
   formatIntelligentMemoryBrainPrompt
 } from "./server/contentMemoryService";
 import {
+  IntelligenceIntegrityError,
   ProjectOwnershipError,
   retrieveSharedIntelligenceContext,
   contributeSharedIntelligence,
   listSharedIntelligenceContributions,
+  updateSharedIntelligenceContribution,
   deleteSharedIntelligenceContribution
 } from "./server/sharedIntelligenceService";
+import {
+  loadIntelligenceConsent,
+  saveIntelligenceConsent,
+  resolveSharedContext,
+  runSharedIntelligenceBackfill,
+  rollbackSharedIntelligenceBackfill
+} from "./server/sharedIntelligenceResolver";
+import { listDomainEvents } from "./server/domainEventService";
 import {
   getOrBuildGenerationIntelligenceSnapshot,
   updateGenerationIntelligenceSnapshot,
@@ -14252,11 +14262,12 @@ async function main() {
       const decodedToken = await serverAuth.verifyIdToken(token);
       const userId = decodedToken.uid;
 
-      const { appId, projectId, taskType, domains, maxContextChars } = req.body || {};
+      const { appId, businessId, projectId, taskType, domains, maxContextChars } = req.body || {};
       const context = await retrieveSharedIntelligenceContext(
         {
           userId,
           appId: appId || "threadsworks",
+          businessId,
           projectId,
           taskType: taskType || "content_generation",
           domains,
@@ -14269,8 +14280,42 @@ async function main() {
       if (err instanceof ProjectOwnershipError) {
         return res.status(403).json({ error: err.message });
       }
-      console.error("[API_INTELLIGENCE_CONTEXT_ERROR]", err);
-      return res.status(500).json({ error: err?.message || "Failed to retrieve shared intelligence context" });
+      console.error("[API_INTELLIGENCE_CONTEXT_ERROR]", err?.message || err);
+      return res.status(500).json({ error: "Failed to retrieve shared intelligence context" });
+    }
+  });
+
+  app.post("/api/intelligence/resolve", async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Missing or invalid authorization token" });
+      }
+      const decodedToken = await serverAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
+      const { appId, businessId, projectId, taskType, domains, explicitInstruction, maxContextChars } = req.body || {};
+      const resolved = await resolveSharedContext(
+        {
+          userId: decodedToken.uid,
+          appId: appId || "threadsworks",
+          businessId,
+          projectId,
+          taskType: taskType || "general",
+          domains,
+          explicitInstruction:
+            explicitInstruction && typeof explicitInstruction === "object" && !Array.isArray(explicitInstruction)
+              ? explicitInstruction
+              : undefined,
+          maxContextChars: typeof maxContextChars === "number" ? maxContextChars : undefined
+        },
+        serverDb
+      );
+      return res.json({ success: true, resolved });
+    } catch (err: any) {
+      if (err instanceof ProjectOwnershipError) {
+        return res.status(403).json({ error: err.message });
+      }
+      console.error("[API_INTELLIGENCE_RESOLVE_ERROR]", err?.message || err);
+      return res.status(500).json({ error: "Failed to resolve shared intelligence context" });
     }
   });
 
@@ -14284,15 +14329,18 @@ async function main() {
       const decodedToken = await serverAuth.verifyIdToken(token);
       const userId = decodedToken.uid;
 
-      const { sourceAppId, projectId, category, factType, provenance, data, evidence, confidence } = req.body || {};
+      const { sourceAppId, businessId, projectId, category, factType, provenance, approvalStatus, sensitive, data, evidence, confidence } = req.body || {};
       const result = await contributeSharedIntelligence(
         {
           userId,
+          businessId,
           sourceAppId: sourceAppId || "threadsworks",
           projectId,
           category,
           factType,
           provenance,
+          approvalStatus,
+          sensitive: sensitive === true,
           data,
           evidence,
           confidence
@@ -14301,11 +14349,11 @@ async function main() {
       );
       return res.json(result);
     } catch (err: any) {
-      if (err instanceof ProjectOwnershipError) {
+      if (err instanceof ProjectOwnershipError || err instanceof IntelligenceIntegrityError) {
         return res.status(403).json({ error: err.message });
       }
-      console.error("[API_INTELLIGENCE_CONTRIBUTE_ERROR]", err);
-      return res.status(500).json({ error: err?.message || "Failed to contribute shared intelligence" });
+      console.error("[API_INTELLIGENCE_CONTRIBUTE_ERROR]", err?.message || err);
+      return res.status(500).json({ error: "Failed to contribute shared intelligence" });
     }
   });
 
@@ -14319,7 +14367,31 @@ async function main() {
       const contributions = await listSharedIntelligenceContributions(decodedToken.uid, serverDb);
       return res.json({ success: true, contributions });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || "Failed to list intelligence memory" });
+      return res.status(500).json({ error: "Failed to list intelligence memory" });
+    }
+  });
+
+  app.patch("/api/intelligence/contributions/:id", async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Missing or invalid authorization token" });
+      }
+      const decodedToken = await serverAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
+      const { data, evidence, category, factType, approvalStatus } = req.body || {};
+      const result = await updateSharedIntelligenceContribution(
+        decodedToken.uid,
+        req.params.id,
+        { data, evidence, category, factType, approvalStatus },
+        serverDb
+      );
+      if (!result.success) return res.status(404).json(result);
+      return res.json(result);
+    } catch (err: any) {
+      if (err instanceof ProjectOwnershipError) {
+        return res.status(403).json({ error: err.message });
+      }
+      return res.status(500).json({ error: "Failed to update intelligence memory" });
     }
   });
 
@@ -14337,7 +14409,117 @@ async function main() {
       if (err instanceof ProjectOwnershipError) {
         return res.status(403).json({ error: err.message });
       }
-      return res.status(500).json({ error: err?.message || "Failed to delete intelligence memory" });
+      return res.status(500).json({ error: "Failed to delete intelligence memory" });
+    }
+  });
+
+  app.get("/api/intelligence/consent", async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Missing or invalid authorization token" });
+      }
+      const decodedToken = await serverAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
+      const businessId = typeof req.query.businessId === "string" ? req.query.businessId : undefined;
+      const consent = await loadIntelligenceConsent(decodedToken.uid, businessId, serverDb);
+      return res.json({ success: true, consent });
+    } catch (err: any) {
+      if (err instanceof ProjectOwnershipError) {
+        return res.status(403).json({ error: err.message });
+      }
+      return res.status(500).json({ error: "Failed to load intelligence consent settings" });
+    }
+  });
+
+  app.put("/api/intelligence/consent", async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Missing or invalid authorization token" });
+      }
+      const decodedToken = await serverAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
+      const {
+        businessId,
+        optedOutAll,
+        optedOutDomains,
+        optedOutApps,
+        requireApprovalForInferences,
+        allowSensitiveMemory,
+        retentionDays
+      } = req.body || {};
+      const consent = await saveIntelligenceConsent(
+        decodedToken.uid,
+        {
+          optedOutAll,
+          optedOutDomains,
+          optedOutApps,
+          requireApprovalForInferences,
+          allowSensitiveMemory,
+          retentionDays
+        },
+        typeof businessId === "string" ? businessId : undefined,
+        serverDb
+      );
+      return res.json({ success: true, consent });
+    } catch (err: any) {
+      if (err instanceof ProjectOwnershipError) {
+        return res.status(403).json({ error: err.message });
+      }
+      return res.status(500).json({ error: "Failed to update intelligence consent settings" });
+    }
+  });
+
+  app.post("/api/intelligence/backfill", async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Missing or invalid authorization token" });
+      }
+      const decodedToken = await serverAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
+      const { businessId, dryRun, rollback } = req.body || {};
+      if (rollback === true) {
+        const report = await rollbackSharedIntelligenceBackfill(
+          decodedToken.uid,
+          typeof businessId === "string" ? businessId : undefined,
+          serverDb
+        );
+        return res.json({ success: true, report });
+      }
+      const report = await runSharedIntelligenceBackfill(
+        decodedToken.uid,
+        {
+          businessId: typeof businessId === "string" ? businessId : undefined,
+          dryRun: dryRun !== false
+        },
+        serverDb
+      );
+      return res.json({ success: true, report });
+    } catch (err: any) {
+      if (err instanceof ProjectOwnershipError) {
+        return res.status(403).json({ error: err.message });
+      }
+      return res.status(400).json({ error: err?.message || "Failed to execute Shared Intelligence backfill" });
+    }
+  });
+
+  app.get("/api/intelligence/events", async (req: express.Request, res: express.Response) => {
+    try {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Missing or invalid authorization token" });
+      }
+      const decodedToken = await serverAuth.verifyIdToken(authHeader.split("Bearer ")[1]);
+      const businessId = typeof req.query.businessId === "string" ? req.query.businessId : undefined;
+      const sourceAppId = typeof req.query.sourceAppId === "string" ? req.query.sourceAppId : undefined;
+      const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 50;
+      const events = await listDomainEvents(
+        decodedToken.uid,
+        { businessId, sourceAppId, limit: Number.isFinite(limit) ? limit : 50 },
+        serverDb
+      );
+      return res.json({ success: true, events });
+    } catch (err: any) {
+      return res.status(500).json({ error: "Failed to load shared domain events" });
     }
   });
 

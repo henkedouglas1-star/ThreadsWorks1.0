@@ -9,25 +9,34 @@ import {
 } from "../src/types/businessProfile";
 import type {
   IntelligenceInformationSource,
+  MemoryApprovalStatus,
   SharedIntelligenceHubSummary
 } from "../src/types/sharedIntelligence";
 import { loadBusinessProfile } from "./businessProfileService";
 import { loadApprovedDiscoveryContextSummary } from "./businessDiscoveryService";
+import { emitDomainEvent } from "./domainEventService";
 import { getHistoricalContentBackfillStatus } from "./historicalContentBackfillService";
+import {
+  detectSensitiveFact,
+  loadIntelligenceConsent,
+  resolveInitialApprovalStatus
+} from "./sharedIntelligenceResolver";
 
 /**
- * Shared Intelligence Infrastructure (Commercial Foundation 1)
+ * Shared Intelligence Infrastructure (Commercial Foundation 1 + Prompt 14)
  *
  * Strictly enforces:
  * - Zero fabricated analytics, prices, audience pain points, or testimonials.
  * - Explicit provenance labeling on every fact:
  *     `verified_platform_data` | `user_provided_fact` | `ai_hypothesis` | `recommendation`
+ * - Consent-aware opt-out (global, per-app, per-domain) and explicit review/approval
+ *   for AI-inferred and sensitive facts before cross-app injection.
  * - Explicit separation between `available` and `planned` offerings.
  * - Strict project ownership checks (throws ProjectOwnershipError / HTTP 403 on cross-user access).
  * - Strict provenance integrity (direct client writes cannot assign `verified_platform_data`).
  * - Deterministic contribution deduplication via SHA-256 fingerprint.
  * - Business-scoped retrieval across all 20 ContentPaysUs applications with budget enforcement.
- * - User memory controls (list and delete saved contributions).
+ * - User memory controls (list, edit, approve/reject, and delete saved contributions).
  */
 
 export type IntelligenceProvenance =
@@ -65,6 +74,10 @@ export interface ProvenanceTaggedFact {
   data: any;
   evidence?: string;
   updatedAt?: string;
+  approvalStatus?: MemoryApprovalStatus;
+  sensitive?: boolean;
+  version?: number;
+  businessId?: string;
 }
 
 export interface SharedIntelligenceResponse {
@@ -194,16 +207,20 @@ export interface SharedIntelligenceResponse {
     budgetChars: number;
     actualChars: number;
     budgetTruncated: boolean;
+    optedOut?: boolean;
   };
 }
 
 export interface SharedIntelligenceContribution {
   userId: string;
+  businessId?: string;
   sourceAppId: string;
   projectId?: string;
   category: "identity" | "audience" | "business" | "content" | "performance" | "offer" | "product" | "research";
   factType: string;
   provenance?: IntelligenceProvenance;
+  approvalStatus?: MemoryApprovalStatus;
+  sensitive?: boolean;
   data: any;
   evidence?: string;
   confidence?: "high" | "medium" | "low";
@@ -486,7 +503,12 @@ export async function retrieveSharedIntelligenceContext(
   const db = getDb(dbOverride);
   const businessId = request.businessId || DEFAULT_BUSINESS_ID;
   const budgetChars = Math.max(1500, Math.min(request.maxContextChars || DEFAULT_MAX_CONTEXT_CHARS, 24000));
-  const targetDomains = normalizeRequestedDomains(appId || "threadsworks", domains);
+  const consent = await loadIntelligenceConsent(userId, businessId, db);
+  const normalizedApp = String(appId || "threadsworks").trim().toLowerCase();
+  const optedOutDomainSet = new Set(consent.optedOutDomains);
+  const targetDomains = normalizeRequestedDomains(appId || "threadsworks", domains).filter(
+    (d) => !optedOutDomainSet.has(d)
+  );
   const selectedProject = projectId ? await db.collection("projects").doc(projectId).get() : undefined;
   if (selectedProject && (!selectedProject.exists || selectedProject.data()?.userId !== userId || (selectedProject.data()?.businessId || DEFAULT_BUSINESS_ID) !== businessId)) {
     throw new ProjectOwnershipError();
@@ -505,12 +527,18 @@ export async function retrieveSharedIntelligenceContext(
       appId: appId || "threadsworks",
       businessId,
       domainsLoaded: [],
-      contextVersion: "4.0-commercial-foundation-1",
+      contextVersion: "4.1-prompt14-consent-aware",
       budgetChars,
       actualChars: 0,
-      budgetTruncated: false
+      budgetTruncated: false,
+      optedOut: consent.optedOutAll || consent.optedOutApps.includes(normalizedApp)
     }
   };
+
+  if (response.metadata.optedOut) {
+    response.metadata.actualChars = JSON.stringify(response).length;
+    return response;
+  }
 
   let historicalIndex: HistoricalIndexSummary | null | undefined;
   const getHistoricalIndex = async () => {
@@ -912,6 +940,9 @@ export async function retrieveSharedIntelligenceContext(
       if (projectId && d.projectId && d.projectId !== projectId) {
         return;
       }
+      if (d.businessId && d.businessId !== businessId) {
+        return;
+      }
       const provenance: IntelligenceProvenance =
         d.provenance === "verified_platform_data" ||
         d.provenance === "user_provided_fact" ||
@@ -919,6 +950,25 @@ export async function retrieveSharedIntelligenceContext(
         d.provenance === "recommendation"
           ? d.provenance
           : "user_provided_fact";
+
+      const approvalStatus = d.approvalStatus as MemoryApprovalStatus | undefined;
+      if (approvalStatus === "rejected" || approvalStatus === "pending_review") {
+        return;
+      }
+      if (
+        !approvalStatus &&
+        (provenance === "ai_hypothesis" || provenance === "recommendation") &&
+        consent.requireApprovalForInferences
+      ) {
+        return;
+      }
+      const catDomain =
+        d.category === "offer" || d.category === "product"
+          ? "products"
+          : (d.category as IntelligenceDomain);
+      if (optedOutDomainSet.has(catDomain)) {
+        return;
+      }
 
       contributions.push({
         id: doc.id,
@@ -929,7 +979,11 @@ export async function retrieveSharedIntelligenceContext(
         confidence: d.confidence === "high" || d.confidence === "low" ? d.confidence : "medium",
         data: d.data,
         evidence: d.evidence ? String(d.evidence) : undefined,
-        updatedAt: d.updatedAt ? String(d.updatedAt) : undefined
+        updatedAt: d.updatedAt ? String(d.updatedAt) : undefined,
+        approvalStatus: approvalStatus || "approved",
+        sensitive: d.sensitive === true,
+        version: typeof d.version === "number" ? d.version : 1,
+        businessId: d.businessId ? String(d.businessId) : undefined
       });
 
       if (provenance === "verified_platform_data") response.provenanceSummary.verifiedPlatformDataCount += 1;
@@ -1016,7 +1070,14 @@ export async function contributeSharedIntelligence(
   contribution: SharedIntelligenceContribution,
   dbOverride?: Firestore,
   options?: { allowVerifiedPlatformWrite?: boolean }
-): Promise<{ success: boolean; id?: string; deduplicated?: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  id?: string;
+  deduplicated?: boolean;
+  approvalStatus?: MemoryApprovalStatus;
+  requiresUserConfirmation?: boolean;
+  error?: string;
+}> {
   if (!contribution.userId || !contribution.category || !contribution.factType) {
     return { success: false, error: "Invalid contribution payload: userId, category, and factType are required." };
   }
@@ -1031,6 +1092,7 @@ export async function contributeSharedIntelligence(
   }
 
   const db = getDb(dbOverride);
+  const businessId = contribution.businessId || DEFAULT_BUSINESS_ID;
 
   // Enforce project ownership if projectId is supplied
   if (contribution.projectId) {
@@ -1040,11 +1102,28 @@ export async function contributeSharedIntelligence(
     }
   }
 
+  const provenance: IntelligenceProvenance =
+    contribution.provenance ||
+    (contribution.sourceAppId === "projectz" ? "ai_hypothesis" : "user_provided_fact");
+  const sensitive = contribution.sensitive === true || detectSensitiveFact(contribution.data, contribution.evidence);
+  const consent = await loadIntelligenceConsent(contribution.userId, businessId, db);
+  const { approvalStatus, requiresUserConfirmation } = resolveInitialApprovalStatus({
+    provenance,
+    sensitive,
+    explicitApprovalStatus: contribution.approvalStatus,
+    consent
+  });
+
   const fingerprint = computeContributionFingerprint(
     contribution.userId,
     contribution.category,
     contribution.factType,
-    { data: contribution.data, sourceAppId: contribution.sourceAppId || "workspace", projectId: contribution.projectId || null, provenance: contribution.provenance || (contribution.sourceAppId === "projectz" ? "ai_hypothesis" : "user_provided_fact") }
+    {
+      data: contribution.data,
+      sourceAppId: contribution.sourceAppId || "workspace",
+      projectId: contribution.projectId || null,
+      provenance
+    }
   );
 
   // Check for existing identical contribution for this user (deduplication)
@@ -1058,22 +1137,29 @@ export async function contributeSharedIntelligence(
   const now = new Date().toISOString();
   if (!existingSnap.empty) {
     const existingDoc = existingSnap.docs[0];
+    const existingApproval = (existingDoc.data()?.approvalStatus as MemoryApprovalStatus) || approvalStatus;
     await existingDoc.ref.set({ updatedAt: now }, { merge: true });
-    return { success: true, id: existingDoc.id, deduplicated: true };
+    return {
+      success: true,
+      id: existingDoc.id,
+      deduplicated: true,
+      approvalStatus: existingApproval,
+      requiresUserConfirmation: existingApproval === "pending_review"
+    };
   }
-
-  const provenance: IntelligenceProvenance =
-    contribution.provenance ||
-    (contribution.sourceAppId === "projectz" ? "ai_hypothesis" : "user_provided_fact");
 
   const ref = db.collection("intelligence_contributions").doc();
   await ref.set({
     userId: contribution.userId,
+    businessId,
     sourceAppId: contribution.sourceAppId || "workspace",
     projectId: contribution.projectId || null,
     category: contribution.category,
     factType: contribution.factType,
     provenance,
+    approvalStatus,
+    sensitive,
+    version: 1,
     data: contribution.data,
     evidence: contribution.evidence || "",
     confidence: contribution.confidence || "medium",
@@ -1082,7 +1168,13 @@ export async function contributeSharedIntelligence(
     updatedAt: now
   });
 
-  return { success: true, id: ref.id, deduplicated: false };
+  return {
+    success: true,
+    id: ref.id,
+    deduplicated: false,
+    approvalStatus,
+    requiresUserConfirmation
+  };
 }
 
 /**
@@ -1101,18 +1193,125 @@ export async function listSharedIntelligenceContributions(
 
   return snap.docs.map((doc) => {
     const d = doc.data() || {};
+    const provenance = (d.provenance as IntelligenceProvenance) || "user_provided_fact";
+    const defaultApproval: MemoryApprovalStatus =
+      provenance === "ai_hypothesis" || provenance === "recommendation" ? "pending_review" : "approved";
     return {
       id: doc.id,
       category: String(d.category || "general"),
       factType: String(d.factType || "note"),
       sourceAppId: String(d.sourceAppId || "workspace"),
-      provenance: (d.provenance as IntelligenceProvenance) || "user_provided_fact",
+      provenance,
       confidence: d.confidence === "high" || d.confidence === "low" ? d.confidence : "medium",
       data: d.data,
       evidence: d.evidence ? String(d.evidence) : undefined,
-      updatedAt: d.updatedAt ? String(d.updatedAt) : d.createdAt ? String(d.createdAt) : undefined
+      updatedAt: d.updatedAt ? String(d.updatedAt) : d.createdAt ? String(d.createdAt) : undefined,
+      approvalStatus: (d.approvalStatus as MemoryApprovalStatus) || defaultApproval,
+      sensitive: d.sensitive === true,
+      version: typeof d.version === "number" ? d.version : 1,
+      businessId: d.businessId ? String(d.businessId) : DEFAULT_BUSINESS_ID
     };
   });
+}
+
+/**
+ * Edits or approves/rejects a saved Shared Intelligence memory record with strict owner isolation.
+ */
+export async function updateSharedIntelligenceContribution(
+  userId: string,
+  contributionId: string,
+  patch: {
+    data?: any;
+    evidence?: string;
+    category?: SharedIntelligenceContribution["category"];
+    factType?: string;
+    approvalStatus?: MemoryApprovalStatus;
+  },
+  dbOverride?: Firestore
+): Promise<{ success: boolean; contribution?: ProvenanceTaggedFact; error?: string }> {
+  const db = getDb(dbOverride);
+  const ref = db.collection("intelligence_contributions").doc(contributionId);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    return { success: false, error: "Contribution not found." };
+  }
+  const existing = (snap.data() || {}) as Record<string, any>;
+  if (existing.userId !== userId) {
+    throw new ProjectOwnershipError("Access denied: contribution does not belong to the authenticated user.");
+  }
+
+  const now = new Date().toISOString();
+  const nextVersion = (typeof existing.version === "number" ? existing.version : 1) + 1;
+  const nextData = patch.data !== undefined ? patch.data : existing.data;
+  const nextEvidence = patch.evidence !== undefined ? String(patch.evidence).slice(0, 1000) : String(existing.evidence || "");
+  const nextCategory = patch.category || existing.category || "general";
+  const nextFactType = patch.factType ? String(patch.factType).trim().slice(0, 80) : String(existing.factType || "note");
+  const nextApprovalStatus: MemoryApprovalStatus =
+    patch.approvalStatus === "approved" ||
+    patch.approvalStatus === "rejected" ||
+    patch.approvalStatus === "pending_review"
+      ? patch.approvalStatus
+      : (existing.approvalStatus as MemoryApprovalStatus) || "approved";
+
+  // If the user explicitly edited the data or approved it, promote provenance from hypothesis if requested via edit
+  const nextProvenance: IntelligenceProvenance =
+    patch.data !== undefined && (existing.provenance === "ai_hypothesis" || existing.provenance === "recommendation")
+      ? "user_provided_fact"
+      : (existing.provenance as IntelligenceProvenance) || "user_provided_fact";
+
+  const updatedFields = {
+    data: nextData,
+    evidence: nextEvidence,
+    category: nextCategory,
+    factType: nextFactType,
+    approvalStatus: nextApprovalStatus,
+    provenance: nextProvenance,
+    version: nextVersion,
+    updatedAt: now
+  };
+
+  await ref.set(updatedFields, { merge: true });
+
+  const eventType =
+    patch.approvalStatus === "approved"
+      ? "context.memory_approved"
+      : patch.approvalStatus === "rejected"
+      ? "context.memory_rejected"
+      : "context.updated";
+  await emitDomainEvent(
+    {
+      userId,
+      businessId: String(existing.businessId || DEFAULT_BUSINESS_ID),
+      projectId: existing.projectId || null,
+      sourceAppId: String(existing.sourceAppId || "shared_intelligence"),
+      eventType,
+      provenance: "user_provided_fact",
+      entityType: "intelligence_contribution",
+      entityId: contributionId,
+      summary: `Updated memory record ${nextFactType} (${nextApprovalStatus}, v${nextVersion}).`,
+      payload: { category: nextCategory, factType: nextFactType, approvalStatus: nextApprovalStatus, version: nextVersion }
+    },
+    db
+  ).catch(() => {});
+
+  return {
+    success: true,
+    contribution: {
+      id: contributionId,
+      category: String(nextCategory),
+      factType: nextFactType,
+      sourceAppId: String(existing.sourceAppId || "workspace"),
+      provenance: nextProvenance,
+      confidence: existing.confidence === "high" || existing.confidence === "low" ? existing.confidence : "medium",
+      data: nextData,
+      evidence: nextEvidence || undefined,
+      updatedAt: now,
+      approvalStatus: nextApprovalStatus,
+      sensitive: existing.sensitive === true,
+      version: nextVersion,
+      businessId: String(existing.businessId || DEFAULT_BUSINESS_ID)
+    }
+  };
 }
 
 /**
@@ -1129,10 +1328,26 @@ export async function deleteSharedIntelligenceContribution(
   if (!snap.exists) {
     return { success: false, deleted: false, error: "Contribution not found." };
   }
-  if (snap.data()?.userId !== userId) {
+  const existing = (snap.data() || {}) as Record<string, any>;
+  if (existing.userId !== userId) {
     throw new ProjectOwnershipError("Access denied: contribution does not belong to the authenticated user.");
   }
   await ref.delete();
+  await emitDomainEvent(
+    {
+      userId,
+      businessId: String(existing.businessId || DEFAULT_BUSINESS_ID),
+      projectId: existing.projectId || null,
+      sourceAppId: String(existing.sourceAppId || "shared_intelligence"),
+      eventType: "context.memory_deleted",
+      provenance: "user_provided_fact",
+      entityType: "intelligence_contribution",
+      entityId: contributionId,
+      summary: `Deleted memory record ${String(existing.factType || contributionId)}.`,
+      payload: { category: existing.category || "general", factType: existing.factType || "note" }
+    },
+    db
+  ).catch(() => {});
   return { success: true, deleted: true };
 }
 
