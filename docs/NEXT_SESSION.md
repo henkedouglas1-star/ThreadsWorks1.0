@@ -55,3 +55,7 @@ The production workspace reached the Google sign-in screen. The zero-traffic Pro
 ## Verified release automation review
 
 Review the CI/CD reconciliation independently of the active roadmap release. The existing zero-traffic preview is on West1 and uses the established founder-reviewed environment. The [Verified Cloud Run release runbook](VERIFIED_CLOUD_RUN_RELEASE.md) lists the opt-in variable, approval sequence, and recovery path.
+
+## Supervised issue intake
+
+Run `python3 scripts/roadmap/supervised_queue.py` to reconcile GitHub issues and PRs. See [Supervised development queue](SUPERVISED_DEVELOPMENT.md). The first case is PR #138 for analytics and disconnect, which needs independent review and approved authenticated preview validation.
