@@ -152,8 +152,15 @@ describe("Preview release verification script & workflow safety invariants", () 
     assert.match(previewWf, /--timeout=1800/);
     assert.match(previewWf, /THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1/);
     assert.match(previewWf, /environment:\s*preview/);
-    assert.match(previewWf, founderGuard);
+    const manualFounderGuard =
+      /github\.ref == 'refs\/heads\/main' &&\s*\(\(github\.event_name == 'workflow_dispatch' && github\.actor == 'henkedouglas1-star' && github\.triggering_actor == 'henkedouglas1-star'/;
+    assert.match(previewWf, manualFounderGuard);
     assert.doesNotMatch(previewWf, /workflow_call:/);
+    assert.match(previewWf, /GCP_REGION: us-west1/);
+    assert.match(previewWf, /workflow_run:\s*workflows: \[ThreadsWorks validation\]/);
+    assert.match(previewWf, /vars\.CLOUD_RUN_AUTOMATION_ENABLED == 'true'/);
+    assert.match(previewWf, /require-founder-approval\.sh preview/);
+    assert.match(previewWf, /needs: deploy-preview/);
     assert.match(previewWf, /threadsworks-validation\.yml/);
     assert.match(previewWf, /::add-mask::/);
     assert.doesNotMatch(previewWf, /PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=true/);
@@ -171,7 +178,11 @@ describe("Preview release verification script & workflow safety invariants", () 
 
     const promoteWf = readFileSync(".github/workflows/cloud-run-production-promote.yml", "utf8");
     assert.match(promoteWf, /environment:\s*production/);
-    assert.match(promoteWf, founderGuard);
+    assert.match(promoteWf, manualFounderGuard);
+    assert.match(promoteWf, /workflow_call:/);
+    assert.match(promoteWf, /require-founder-approval\.sh production/);
+    assert.match(promoteWf, /production-traffic\.sh rollback/);
+    assert.match(promoteWf, /inputs\.source_commit == github\.event\.workflow_run\.head_sha/);
     assert.match(promoteWf, /PROMOTE_TO_PRODUCTION/);
     assert.match(promoteWf, /ROLLBACK_PRODUCTION/);
     assert.match(promoteWf, /--remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS/);

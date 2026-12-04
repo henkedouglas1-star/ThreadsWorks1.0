@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build and validate production container
         run: docker build --tag threadsworks-candidate .
       - name: Verify packaged server
@@ -21,6 +21,9 @@ jobs:
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
     environment: preview
+    concurrency:
+      group: cloud-run-threadsworks-us-west1
+      cancel-in-progress: false
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -28,22 +31,21 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build before cloud authentication
         run: docker build --tag threadsworks-candidate .
-      - uses: google-github-actions/auth@v3
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: studio-6594275665-9cb0f
           workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
           service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
-      - uses: google-github-actions/setup-gcloud@v3
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Tag validated local image
+        env:
+          ARTIFACT_REPO_IMAGE: us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed
+        run: docker tag threadsworks-candidate "$ARTIFACT_REPO_IMAGE:$GITHUB_SHA"
       - name: Publish reviewed image without deploying
-        shell: bash
-        run: |
-          set -euo pipefail
-          gcloud auth configure-docker us-west1-docker.pkg.dev --quiet
-          image="us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed:$GITHUB_SHA"
-          docker tag threadsworks-candidate "$image"
-          docker push "$image"
-          docker inspect --format='{{index .RepoDigests 0}}' "$image" >> "$GITHUB_STEP_SUMMARY"
-          echo 'Image uploaded; production traffic unchanged.' >> "$GITHUB_STEP_SUMMARY"
+        env:
+          ARTIFACT_REPO_IMAGE: us-west1-docker.pkg.dev/studio-6594275665-9cb0f/cloud-run-source-deploy/threadsworks-reviewed
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: bash scripts/release/publish-image.sh
