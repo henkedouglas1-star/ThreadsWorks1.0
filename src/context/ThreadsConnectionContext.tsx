@@ -18,7 +18,7 @@ interface ThreadsConnectionState {
   hasInsightsPermission?: boolean;
   hasPublishPermission?: boolean;
   connectionDetails: ThreadsConnectionInfo | null;
-  connectThreads: (returnTo?: string) => Promise<{ success: boolean; error?: string }>;
+  connectThreads: (returnTo?: string, enableReplies?: boolean) => Promise<{ success: boolean; error?: string }>;
   disconnectThreads: () => Promise<void>;
   refreshConnection: (forceServer?: boolean) => Promise<ThreadsConnectionInfo | null>;
 }
@@ -86,13 +86,14 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
     return () => window.removeEventListener("threads-connection-updated", handleUpdate);
   }, [refreshConnection]);
 
-  const connectThreads = async (returnTo = window.location.pathname) => {
+  const connectThreads = async (returnTo = window.location.pathname, enableReplies = false) => {
     const uid = auth.currentUser?.uid;
     if (!uid) return { success: false, error: "Not signed in" };
     setLoading(true);
     try {
       const result = await initiateThreadsOAuthFlow({
         userId: uid,
+        enableReplies,
         returnTo
       });
       if (result.success) {
@@ -116,7 +117,7 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
     try {
       await fetch("/api/threads/disconnect", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` },
         body: JSON.stringify({ userId: uid })
       });
       clearThreadsLocalConnection(uid);
