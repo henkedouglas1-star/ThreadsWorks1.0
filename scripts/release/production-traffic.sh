@@ -34,4 +34,4 @@ fi
 [[ "$(current_revision)" == "$previous" ]]
 curl -fsS --max-time 20 --retry 3 "${PRODUCTION_URL:?}/api/health" |
   jq -e --arg revision "$previous" '.status == "ok" and .revision == $revision' >/dev/null
-printf 'Rollback restored and verified `%s`.\n' "$previous" >> "$GITHUB_STEP_SUMMARY"
+printf 'Rollback restored and verified %s.\n' "$previous" >> "$GITHUB_STEP_SUMMARY"

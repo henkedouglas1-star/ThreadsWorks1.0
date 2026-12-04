@@ -239,6 +239,8 @@ jobs:
                 -H "Content-Type: application/json" \
                 "https://iam.googleapis.com/v1/projects/-/serviceAccounts/$sa:testIamPermissions" \
                 -d '{"permissions":["iam.serviceAccounts.actAs","iam.serviceAccounts.getIamPolicy"]}' 2>&1 || true)
+              # Python formats the literal Markdown backticks.
+              # shellcheck disable=SC2016
               printf '%s' "$sa_perm" | RGN="$rgn" SVC="$svc" SA="$sa" python3 -c '
           import json, os, sys
           svc = os.environ["SVC"]
@@ -254,6 +256,8 @@ jobs:
           done
 
           if iam_json=$(gcloud projects get-iam-policy "$PROJECT" --format=json 2>&1); then
+            # Python formats the literal Markdown backticks.
+            # shellcheck disable=SC2016
             printf '%s' "$iam_json" | DEPLOYER="$DEPLOYER_SA" RUNTIME_LIST="$(IFS=,; echo "${RUNTIME_SAS[*]}")" python3 -c '
           import json, os, sys
           policy = json.load(sys.stdin)

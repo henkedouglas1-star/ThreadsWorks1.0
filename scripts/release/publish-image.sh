@@ -16,4 +16,4 @@ fi
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
 printf 'IMAGE_DIGEST=%s@%s\n' "$ARTIFACT_REPO_IMAGE" "$digest" >> "$GITHUB_ENV"
 printf 'image=%s@%s\n' "$ARTIFACT_REPO_IMAGE" "$digest" >> "$GITHUB_OUTPUT"
-printf 'Published image: `%s@%s`\n' "$ARTIFACT_REPO_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+printf 'Published image: %s@%s\n' "$ARTIFACT_REPO_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
