@@ -236,3 +236,7 @@ Roadmap agents must read `docs/MASTER_CONTROLLER.md`, `docs/DEVELOPMENT_QUEUE.js
 ### Verified release automation
 
 Use the existing guarded Cloud Run workflows and the verified zero-traffic West1 preview. Follow [Verified Cloud Run release](docs/VERIFIED_CLOUD_RUN_RELEASE.md) for CI, the opt-in switch, founder review gates, and manual recovery. Run `npm audit --audit-level=high`, `python3 scripts/release/test_release.py`, and `actionlint` when changing release automation. Keep the preview and production environment approvals intact.
+
+### Supervised GitHub issue intake
+
+Use `python3 scripts/roadmap/supervised_queue.py` for read-only issue and PR triage. Read [Supervised development queue](docs/SUPERVISED_DEVELOPMENT.md) before explicitly claiming one approved issue as the development bot. Keep the existing roadmap stop controls, independent reviews, and founder release gates.

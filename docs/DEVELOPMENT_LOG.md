@@ -373,3 +373,7 @@ Permanent chronological log maintained across all AI and human development sessi
 ### Verified release automation reconciliation
 
 Recovered the original local implementation and integrated its publishing, freshness, and rollback safeguards into the existing West1 preview and production workflows. The release path remains disabled by default and retains both founder approval gates. Resolved dependency audit findings using compatible lockfile updates and scoped Firestore gRPC and Express query-parser overrides. See [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md) for setup and recovery.
+
+### Supervised development queue
+
+Audited current main and retained the existing roadmap, protected release workflows, and structured runtime logging. Added read-only issue prioritization and a bot-only atomic claim for one approved issue at a time. Reconciled the first supervised patch, PR #138, with its passing CI and pending authenticated preview retest.
