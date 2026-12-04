@@ -1,3 +1,4 @@
+import { LEGAL_OPERATOR_STATEMENT } from "../../marketing/marketingRoutes";
 import React, { useState } from "react";
 import { Menu, X, Sun, Moon, ArrowRight } from "lucide-react";
 import { useTheme } from "../../context/ThemeContext";
@@ -362,12 +363,20 @@ export function ContentPaysUsLayout({
                     Terms of Service
                   </a>
                 </li>
+                <li>
+                  <a href="/data-deletion" onClick={(e) => handleLinkClick(e, "/data-deletion")} className="hover:text-slate-950 dark:hover:text-white transition-colors">
+                    Data Deletion
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
 
           <div className="mt-12 pt-6 border-t border-slate-200 dark:border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-zinc-500">
-            <p>© {new Date().getFullYear()} ThreadsWorks &amp; ContentPaysUs. All rights reserved.</p>
+            <div className="space-y-2">
+              <p>© {new Date().getFullYear()} ThreadsWorks &amp; ContentPaysUs. All rights reserved.</p>
+              <p className="text-slate-600 dark:text-zinc-400">{LEGAL_OPERATOR_STATEMENT}</p>
+            </div>
             <p>ThreadsWorks is where it started. ContentPaysUs is what we’re building together.</p>
           </div>
         </div>

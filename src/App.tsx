@@ -1,3 +1,4 @@
+import { normalizeThreadsScopes } from "./lib/threadsScopes";
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from "react";
 import { auth, db, withTimeout, handleFirestoreError, OperationType, ensureGoogleUserProfile } from "./firebase";
 import { doc, getDoc, setDoc, addDoc, collection, query, where, onSnapshot, limit } from "firebase/firestore";
@@ -887,74 +888,12 @@ function MainApp() {
     const cachedPayloadStr = safeGetLocalStorage("threads_oauth_payload");
     const oauthStatus = queryParams.get("oauth_status");
 
-    const handlePayloadSync = async (payload: any) => {
-      if (!payload || !user) return;
-      let returnDestination = payload.returnTo || "/analytics";
-      const targetTab = urlToTab[returnDestination] || "analytics";
-
-      const grantedScopes = payload.grantedScopes || ["threads_basic", "threads_content_publish"];
-      const hasInsights = grantedScopes.includes("threads_manage_insights");
-      const hasPublish = grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish");
-
-      // Write directly to Firestore collections to synchronize immediately
-      await setDoc(doc(db, "connections", user.uid), {
-        userId: user.uid,
-        threadsUserId: String(payload.threadsUserId || ""),
-        threadsUsername: payload.threadsUsername || "threads_user",
-        threadsProfilePictureUrl: payload.threadsProfilePictureUrl || "",
-        threadsBiography: payload.threadsBiography || "",
-        connectionStatus: "connected",
-        verificationStatus: "verified",
-        lastConnectedAt: new Date().toISOString(),
-        lastVerifiedAt: new Date().toISOString(),
-        tokenMetadata: {
-          generatedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + (payload.expiresIn || 5184000) * 1000).toISOString(),
-          sandbox: false,
-          grantedScopes,
-          hasInsightsPermission: hasInsights,
-          hasPublishPermission: hasPublish
-        }
-      });
-
-      const activeToken = payload.accessToken || payload.threadsAccessToken;
-      if (activeToken) {
-        await setDoc(doc(db, "connections_secure", user.uid), {
-          threadsAccessToken: activeToken
-        });
-        fetch("/api/threads/sync-credentials", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userId: user.uid,
-            accessToken: activeToken,
-            threadsUserId: String(payload.threadsUserId || ""),
-            threadsUsername: payload.threadsUsername || ""
-          })
-        }).catch(() => {});
-      }
-
-      // Store namespaced connected flags for optimistic UI and zero-lag load
-      safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
-      safeSetLocalStorage(`threads_connected_username_${user.uid}`, payload.threadsUsername || "threads_user");
-      safeRemoveLocalStorage("is_connected");
-      safeRemoveLocalStorage("threads_connected_username");
-      safeRemoveLocalStorage("threads_oauth_payload");
-
-      console.log(`Successfully synchronized Threads credentials. Navigating to ${returnDestination} (${targetTab}).`);
-      setActiveTabState(targetTab);
-      window.history.replaceState(null, "", returnDestination);
-      window.dispatchEvent(new CustomEvent("threads-connection-updated"));
-      handleRefreshProfile();
-    };
-
-    // Listen for popup window postMessage
+    // Popup and legacy storage messages are notifications only. Never persist credentials from them.
     const handleOAuthMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === "THREADS_AUTH_SUCCESS" || event.data?.type === "OAUTH_AUTH_SUCCESS") {
-        const payload = event.data.data || event.data.payload;
-        if (payload) {
-          handlePayloadSync(payload).catch((e) => console.error("[OAUTH_POSTMESSAGE_ERR]", e));
-        }
+        window.dispatchEvent(new CustomEvent("threads-connection-updated"));
+        handleRefreshProfile();
       }
     };
     window.addEventListener("message", handleOAuthMessage);
@@ -964,8 +903,7 @@ function MainApp() {
       if (cachedPayloadStr) {
         try {
           setHandshakeStatus("Synchronizing with newly connected Threads profile credentials...");
-          const payload = JSON.parse(cachedPayloadStr);
-          await handlePayloadSync(payload);
+          window.dispatchEvent(new CustomEvent("threads-connection-updated"));
         } catch (err) {
           console.error("Error processing cached OAuth payload:", err);
         } finally {
@@ -979,7 +917,7 @@ function MainApp() {
       if (code) {
         const cleanCode = String(code).trim();
         if (processedCodesRef.current.has(cleanCode)) {
-          console.log("[OAUTH_HANDSHAKE] Skipping duplicate exchange request for authorization code:", cleanCode);
+          console.log("[OAUTH_HANDSHAKE] Skipping duplicate exchange request.");
           return;
         }
         processedCodesRef.current.add(cleanCode);
@@ -999,7 +937,8 @@ function MainApp() {
             method: "POST",
             headers,
             body: JSON.stringify({ 
-              code: cleanCode, 
+              code: cleanCode,
+              state: queryParams.get("state"),
               userId: user.uid,
               returnTo: window.location.pathname || "/analytics"
             })
@@ -1010,34 +949,9 @@ function MainApp() {
             returnDestination = data.returnTo || window.location.pathname || "/analytics";
             const targetTab = urlToTab[returnDestination] || "analytics";
             
-            const grantedScopes = data.grantedScopes || ["threads_basic", "threads_content_publish"];
+            const grantedScopes = normalizeThreadsScopes(data.grantedScopes);
             const hasInsights = grantedScopes.includes("threads_manage_insights");
-            const hasPublish = grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish");
-
-            // Save non-sensitive profile UI metadata in client Firestore (guarded so client Firestore rule notices do not block a verified backend exchange)
-            try {
-              await setDoc(doc(db, "connections", user.uid), {
-                userId: user.uid,
-                threadsUserId: String(data.threadsUserId || ""),
-                threadsUsername: data.threadsUsername || "threads_user",
-                threadsProfilePictureUrl: data.threadsProfilePictureUrl || "",
-                threadsBiography: data.threadsBiography || "",
-                connectionStatus: "connected",
-                verificationStatus: "verified",
-                lastConnectedAt: new Date().toISOString(),
-                lastVerifiedAt: new Date().toISOString(),
-                tokenMetadata: {
-                  generatedAt: new Date().toISOString(),
-                  expiresAt: new Date(Date.now() + (data.expiresIn || 5184000) * 1000).toISOString(),
-                  sandbox: false,
-                  grantedScopes,
-                  hasInsightsPermission: hasInsights,
-                  hasPublishPermission: hasPublish
-                }
-              });
-            } catch (clientFsErr) {
-              console.warn("[OAUTH_CLIENT_FS_SYNC_NOTE] Client Firestore sync note (server-side persistence already succeeded):", clientFsErr);
-            }
+            const hasPublish = grantedScopes.includes("threads_content_publish");
 
             safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
             safeSetLocalStorage(`threads_connected_username_${user.uid}`, data.threadsUsername || "threads_user");
@@ -1055,13 +969,12 @@ function MainApp() {
                     threadsUsername: data.threadsUsername || "",
                     threadsProfilePictureUrl: data.threadsProfilePictureUrl || "",
                     threadsBiography: data.threadsBiography || "",
-                    accessToken: data.accessToken,
                     grantedScopes,
                     hasInsightsPermission: hasInsights,
                     hasPublishPermission: hasPublish,
                     verificationStatus: "verified"
                   }
-                }, "*");
+                }, window.location.origin);
                 window.close();
                 return;
               } catch (popupMsgErr) {
@@ -1087,9 +1000,7 @@ function MainApp() {
           alert(`Threads Connection Notice: ${err.message || String(err)}`);
         } finally {
           setHandshakeStatus(null);
-          if (isResolvedSuccessfully) {
-            window.history.replaceState(null, "", returnDestination);
-          }
+          window.history.replaceState(null, "", isResolvedSuccessfully ? returnDestination : window.location.pathname);
           handleRefreshProfile();
         }
       }
