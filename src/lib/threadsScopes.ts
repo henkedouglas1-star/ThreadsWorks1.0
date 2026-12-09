@@ -16,12 +16,28 @@ export function threadsScopeCapabilities(value: unknown) {
   return { scopes, hasPublish: scopes.includes("threads_content_publish"), hasInsights: scopes.includes("threads_manage_insights"), hasReadReplies: scopes.includes("threads_read_replies"), hasManageReplies: scopes.includes("threads_manage_replies") };
 }
 
-export function parseThreadsTokenGrants(payload: unknown, expectedAppId: string): string[] | null {
-  if (!payload || typeof payload !== "object") return null;
-  const data = (payload as { data?: { app_id?: unknown; is_valid?: unknown; scopes?: unknown } }).data;
-  if (!data || String(data.app_id) !== expectedAppId) return null;
+/**
+ * Parse only a successful response from Meta's server-side, same-app authenticated
+ * Threads debug_token endpoint. Unlike Facebook's Graph API, the documented Threads
+ * response omits app_id; Meta enforces same-app ownership via the app access token.
+ * https://developers.facebook.com/documentation/threads/troubleshooting/debug-access-token
+ * Reject explicit app mismatches and bind valid grants to the known Threads user.
+ */
+export function parseThreadsTokenGrants(
+  payload: unknown,
+  expectedAppId: string,
+  expectedThreadsUserId?: string
+): string[] | null {
+  if (!payload || typeof payload !== "object" || !expectedAppId) return null;
+  const envelope = payload as { error?: unknown; data?: { app_id?: unknown; user_id?: unknown; type?: unknown; is_valid?: unknown; scopes?: unknown; error?: unknown } };
+  const data = envelope.data;
+  if (envelope.error || !data || typeof data !== "object") return null;
+  if (Object.prototype.hasOwnProperty.call(data, "app_id") && String(data.app_id) !== expectedAppId) return null;
   if (data.is_valid === false) return [];
-  if (data.is_valid !== true || !Array.isArray(data.scopes)) return null;
+  if (data.error || data.is_valid !== true || !Array.isArray(data.scopes)) return null;
+  if (data.type !== undefined && data.type !== "USER") return null;
+  if (expectedThreadsUserId && /^\d+$/.test(expectedThreadsUserId) &&
+      String(data.user_id) !== expectedThreadsUserId) return null;
   return normalizeThreadsScopes(data.scopes);
 }
 

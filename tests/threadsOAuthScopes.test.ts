@@ -33,6 +33,20 @@ test("verified grant response preserves existing reply grants and honors revocat
   assert.equal(parseThreadsTokenGrants({error:{code:190}}, "123"), null);
 });
 
+test("Threads documented debug response does not require app_id but must match known user", () => {
+  const data = { type: "USER", user_id: "1234567890123456", is_valid: true, scopes: core };
+  assert.deepEqual(parseThreadsTokenGrants({ data }, "123", data.user_id), core);
+  assert.equal(parseThreadsTokenGrants({ data }, "123", "987654321"), null);
+  assert.equal(parseThreadsTokenGrants({ data: { ...data, user_id: undefined } }, "123", data.user_id), null);
+  assert.equal(parseThreadsTokenGrants({ data: { ...data, app_id: "456" } }, "123", data.user_id), null);
+  assert.equal(parseThreadsTokenGrants({ data: { ...data, type: "APP" } }, "123", data.user_id), null);
+  assert.equal(parseThreadsTokenGrants({ data: { ...data, error: { code: 190 } } }, "123", data.user_id), null);
+  assert.equal(parseThreadsTokenGrants({ data, error: { code: 190 } }, "123", data.user_id), null);
+  assert.equal(parseThreadsTokenGrants({ data: { ...data, scopes: undefined } }, "123", data.user_id), null);
+  assert.deepEqual(parseThreadsTokenGrants({ data: { ...data, is_valid: false } }, "123", data.user_id), []);
+  assert.deepEqual(parseThreadsTokenGrants({ data: { ...data, scopes: ["threads_basic"] } }, "123", data.user_id), ["threads_basic"]);
+});
+
 test("OAuth callback origin allowlist blocks open redirects and accepts trusted hosts", () => {
   assert.equal(sanitizeOAuthOrigin("https://threadsworks.com/analytics"), "https://threadsworks.com");
   assert.equal(sanitizeOAuthOrigin("https://www.threadsworks.com"), "https://www.threadsworks.com");
