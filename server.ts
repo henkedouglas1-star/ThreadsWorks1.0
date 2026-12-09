@@ -10147,20 +10147,27 @@ async function determineLiveThreadsScopes(
   token?: string,
   storedScopes: string[] = [],
   _userId: string = "unknown",
-  _threadsUserId: string = "me"
+  threadsUserId: string = "me"
 ): Promise<{ scopes: string[]; hasInsights: boolean; hasPublish: boolean; grantsVerified: boolean }> {
   if (!token) return { ...threadsScopeCapabilities([]), grantsVerified: false };
   // Meta token inspection is authoritative; a profile or insights probe is not proof of other grants.
   try {
     const config = await getThreadsConfig();
     const params = new URLSearchParams({ input_token: token, access_token: `TH|${config.appId}|${config.appSecret}` });
-    const response = await fetchWithTimeout(`https://graph.threads.net/debug_token?${params.toString()}`, {}, 10000);
+    const response = await fetchWithTimeout(`https://graph.threads.net/v1.0/debug_token?${params.toString()}`, {}, 10000);
     if (response.ok) {
-      const verified = parseThreadsTokenGrants(await response.json(), String(config.appId));
+      const verified = parseThreadsTokenGrants(await response.json(), String(config.appId), threadsUserId);
       if (verified !== null) return { ...threadsScopeCapabilities(verified), grantsVerified: true };
+      console.warn("[ThreadsOAuth] Token inspection returned unverifiable grants");
+    } else {
+      const body = await response.json().catch(() => null);
+      const code = body?.error?.code;
+      const subcode = body?.error?.error_subcode;
+      console.warn("[ThreadsOAuth] Token inspection failed", { status: response.status, code: typeof code === "number" ? code : undefined, subcode: typeof subcode === "number" ? subcode : undefined });
     }
   } catch {
-    // Do not log token inspection URLs, which contain credentials.
+    // Never log exception messages or token inspection URLs containing credentials.
+    console.warn("[ThreadsOAuth] Token inspection request or response processing failed");
   }
   // On a transient failure retain last known grants, but do not persist them as a new verification.
   return { ...threadsScopeCapabilities(storedScopes), grantsVerified: false };
