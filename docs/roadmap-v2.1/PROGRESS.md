@@ -1,9 +1,9 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-12T15:47:32Z`  
+**Updated:** `2026-12-12T15:47:33Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `30`)  
+**Controller State:** `resume` (next prompt: `30`)  
 **Prompts 14–31 Completed:** **`16 / 18`** (overall 13–31: `17 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
@@ -35,5 +35,5 @@
 | 27 | Unified Account & Mobile Experience | `engineering_complete` | `not_built` | 0/3 | #143 | `c71e81a` | Prompt 27 engineering_complete: cross-device preferences, non-destructive migration & c... |
 | 28 | AutomationWorks | `engineering_complete` | `not_built` | 0/3 | #143 | `d8234d0` | Prompt 28 engineering_complete (Milestone 24-28): safe templates, default-off external ... |
 | 29 | MeetingWorks & TeamWorks | `engineering_complete` | `not_built` | 0/3 | — | `abd042b` | Prompt 29 engineering_complete: MeetingWorks disabled WebRTC status, recording consent,... |
-| 30 | FinanceWorks | `pending` | `not_built` | 0/3 | — | — | — |
+| 30 | FinanceWorks | `in_progress` | `not_built` | 0/3 | — | — | Started Prompt 30 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z |
 | 31 | AdsWorks | `pending` | `not_built` | 0/3 | — | — | — |
