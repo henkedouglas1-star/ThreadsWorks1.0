@@ -529,19 +529,31 @@
       "depends_on": [
         27
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "d8234d053d94742e8d352804ad059d804b5eb4ae",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:38:25Z",
-      "checkpoint": "Started Prompt 28 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:42:31Z",
+      "checkpoint": "Prompt 28 engineering_complete (Milestone 24-28): safe templates, default-off external actions, trigger idempotency, pause/cancel, dead-letter retries, timezone budgets (538/538 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:42:31Z"
     },
     {
       "id": 29,
