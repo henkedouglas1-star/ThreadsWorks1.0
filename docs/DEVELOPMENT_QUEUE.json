@@ -401,7 +401,7 @@
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
-      "milestone_pr": null,
+      "milestone_pr": 143,
       "commit": "f766e560874aa00dd3ec48f921e4e4495f41d163",
       "tests": {
         "authentication": "pass",
@@ -434,7 +434,7 @@
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
-      "milestone_pr": null,
+      "milestone_pr": 143,
       "commit": "70b0915b4c94dfadff42f1afe0c2fefe6a35c942",
       "tests": {
         "authentication": "pass",
@@ -467,7 +467,7 @@
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
-      "milestone_pr": null,
+      "milestone_pr": 143,
       "commit": "6d56d500825527a7ce6ab3a8a0be2c8859c8b9a9",
       "tests": {
         "authentication": "pass",
@@ -500,7 +500,7 @@
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
-      "milestone_pr": null,
+      "milestone_pr": 143,
       "commit": "c71e81aa7e8d13322a3a838f769124a19b3046e9",
       "tests": {
         "authentication": "pass",
@@ -533,7 +533,7 @@
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
-      "milestone_pr": null,
+      "milestone_pr": 143,
       "commit": "d8234d053d94742e8d352804ad059d804b5eb4ae",
       "tests": {
         "authentication": "pass",
@@ -562,16 +562,31 @@
       "depends_on": [
         28
       ],
-      "status": "pending",
+      "status": "engineering_complete",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "abd042b6ff48e77a9be931b088f996572db7658c",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261212T150500Z",
+      "updated_at": "2026-12-12T15:47:32Z",
+      "checkpoint": "Prompt 29 engineering_complete: MeetingWorks disabled WebRTC status, recording consent, labeled AI summaries, TeamWorks least-privilege roles & audit (540/540 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:47:32Z"
     },
     {
       "id": 30,
@@ -580,16 +595,31 @@
       "depends_on": [
         29
       ],
-      "status": "pending",
+      "status": "engineering_complete",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "bc0a151d3c7c4396a6cd2b580adf64a031834511",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261212T150500Z",
+      "updated_at": "2026-12-12T15:51:47Z",
+      "checkpoint": "Prompt 30 engineering_complete: FinanceWorks per-currency reconciliation, Stripe event dedup, correction history, owner-only isolation (541/541 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:51:47Z"
     },
     {
       "id": 31,
@@ -598,16 +628,31 @@
       "depends_on": [
         30
       ],
-      "status": "pending",
+      "status": "engineering_complete",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "432ccf9f39fb295281c16483617938506736bf02",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261212T150500Z",
+      "updated_at": "2026-12-12T15:55:55Z",
+      "checkpoint": "Prompt 31 engineering_complete (Final Milestone 29-31): ALL Prompts 14-31 engineering_complete (544/544 tests, 56/56 layout). Ready for independent founder milestone review.",
+      "completed_at": "2026-12-12T15:55:55Z"
     }
   ]
 }

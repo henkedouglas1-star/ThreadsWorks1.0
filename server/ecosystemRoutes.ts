@@ -152,6 +152,29 @@ import {
   executeAutomationTrigger,
   setAutomationRuleStatus
 } from "./automationEngineService";
+import {
+  MeetingTeamError,
+  createMeetingSession,
+  createTeamWorkspace,
+  getMeetingMediaInfrastructureStatus,
+  getMeetingSession,
+  inviteTeamMember,
+  recordMeetingTranscriptAndSummary,
+  revokeTeamMember
+} from "./meetingTeamService";
+import {
+  FinanceLedgerError,
+  correctFinanceLedgerEntry,
+  getOwnerFinanceSummary,
+  recordFinanceLedgerEntry
+} from "./financeLedgerService";
+import {
+  AdsWorksError,
+  createAdCampaignDraft,
+  getAdCampaignDraft,
+  getAdsProviderStatus,
+  normalizeReadOnlyAdMetrics
+} from "./adsWorksService";
 
 interface AuthedCaller {
   uid: string;
@@ -650,6 +673,152 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not execute automation trigger." });
     }
+  });
+
+  // Prompt 29 — MeetingWorks & TeamWorks (links/agenda/notes, recording consent, least-privilege roles)
+  router.get("/meeting-team/media-status", (_req, res) => {
+    return res.json({ success: true, media: getMeetingMediaInfrastructureStatus() });
+  });
+
+  router.post("/meeting-team/workspaces", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const workspace = await createTeamWorkspace(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, workspace });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create workspace." });
+    }
+  });
+
+  router.post("/meeting-team/workspaces/:id/invite", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const role = req.body?.role === "admin" || req.body?.role === "member" ? req.body.role : "viewer";
+      const workspace = await inviteTeamMember(db, caller.uid, req.params.id, String(req.body?.userId || ""), role);
+      return res.json({ success: true, workspace });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not invite team member." });
+    }
+  });
+
+  router.post("/meeting-team/workspaces/:id/revoke", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const workspace = await revokeTeamMember(db, caller.uid, req.params.id, String(req.body?.userId || ""));
+      return res.json({ success: true, workspace });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not revoke team member." });
+    }
+  });
+
+  router.post("/meeting-team/meetings", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const meeting = await createMeetingSession(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, meeting });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create meeting." });
+    }
+  });
+
+  router.get("/meeting-team/meetings/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const meeting = await getMeetingSession(db, caller.uid, req.params.id);
+      return res.json({ success: true, meeting });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load meeting." });
+    }
+  });
+
+  router.post("/meeting-team/meetings/:id/transcript", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const meeting = await recordMeetingTranscriptAndSummary(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ success: true, meeting });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not save transcript summary." });
+    }
+  });
+
+  // Prompt 30 — FinanceWorks Owner-Only Ledger & Reconciliation (zero money movement)
+  router.get("/finance-v2/summary", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const targetUserId = typeof req.query.userId === "string" ? req.query.userId : caller.uid;
+    const period = typeof req.query.period === "string" ? req.query.period : undefined;
+    try {
+      const summary = await getOwnerFinanceSummary(db, caller.uid, targetUserId, period);
+      return res.json({ success: true, summary });
+    } catch (err) {
+      if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load finance summary." });
+    }
+  });
+
+  router.post("/finance-v2/entries", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordFinanceLedgerEntry(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record finance entry." });
+    }
+  });
+
+  router.post("/finance-v2/entries/:id/correct", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const entry = await correctFinanceLedgerEntry(
+        db,
+        caller.uid,
+        req.params.id,
+        Number(req.body?.amountCents),
+        String(req.body?.reason || "")
+      );
+      return res.json({ success: true, entry });
+    } catch (err) {
+      if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not correct finance entry." });
+    }
+  });
+
+  // Prompt 31 — AdsWorks (draft briefs/creatives, default-off live spend, read-only metrics)
+  router.get("/ads-v2/provider-status", (_req, res) => {
+    return res.json({ success: true, provider: getAdsProviderStatus() });
+  });
+
+  router.post("/ads-v2/drafts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const draft = await createAdCampaignDraft(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, draft });
+    } catch (err) {
+      if (err instanceof AdsWorksError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create ad campaign draft." });
+    }
+  });
+
+  router.get("/ads-v2/drafts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const draft = await getAdCampaignDraft(db, caller.uid, req.params.id);
+      return res.json({ success: true, draft });
+    } catch (err) {
+      if (err instanceof AdsWorksError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load ad campaign draft." });
+    }
+  });
+
+  router.post("/ads-v2/metrics/normalize", (req, res) => {
+    const report = normalizeReadOnlyAdMetrics(req.body || {});
+    return res.json({ success: true, report });
   });
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
