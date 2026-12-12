@@ -298,19 +298,31 @@
       "depends_on": [
         20
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "aa3356ac1d56c22442174be24b3ae4e85cbb8e84",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:05:16Z",
-      "checkpoint": "Started Prompt 21 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:10:32Z",
+      "checkpoint": "Prompt 21 engineering_complete: DemandWorks & TopicSniper honest empty state, dedup, stale labeling, explainable ranking, draft-only replies, opt-in CRM promotion (523/523 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:10:32Z"
     },
     {
       "id": 22,
