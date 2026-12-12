@@ -424,3 +424,7 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Unified idempotent first-touch attribution requiring explicit consent and blocking self-referrals (`400`) & hijack replays.
     - Verified-billing-only sandbox commission calculation reading approved config rate (never hardcoding new percentages), clean refund reversals (`status: "reversed"`), strict partner data isolation (`403`), and zero automatic payout execution (`payoutExecutionEnabled: false`).
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **534/534 PASS** (`tests/partnerAffiliatePrompt26.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 27 — Unified Account & Mobile Experience (`engineering_complete`):**
+  - Created `server/accountPreferencesService.ts`, mounted `/account/preferences`, `/account/preferences/migrate`, and `/account/pwa-auth-audit` in `server/ecosystemRoutes.ts`:
+    - Cross-device preferences (`theme`, `favoriteAppIds`, `recentAppIds`, `timezone`, opt-in `notifications`) with non-destructive local migration & version-conflict merging, strict owner isolation (`403`), safe auth return-path validation, and honest PWA device OAuth status (`installedPwaDeviceOAuthVerified: false`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **536/536 PASS** (`tests/accountMobilePrompt27.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.

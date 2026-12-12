@@ -138,6 +138,13 @@ import {
   getPartnerEarningsSummary,
   recordIdempotentAttribution
 } from "./partnerAffiliateService";
+import {
+  AccountPreferencesError,
+  getAccountPreferences,
+  getPwaAuthAuditReport,
+  migrateLocalAccountPreferences,
+  updateAccountPreferences
+} from "./accountPreferencesService";
 
 interface AuthedCaller {
   uid: string;
@@ -561,6 +568,39 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not record partner attribution." });
     }
+  });
+
+  // Prompt 27 — Unified Account Preferences & Mobile/PWA Auth Audit
+  router.get("/account/preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const preferences = await getAccountPreferences(db, caller.uid, caller.uid);
+      return res.json({ success: true, preferences });
+    } catch (err) {
+      if (err instanceof AccountPreferencesError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load account preferences." });
+    }
+  });
+
+  router.put("/account/preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await updateAccountPreferences(db, caller.uid, req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof AccountPreferencesError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update account preferences." });
+    }
+  });
+
+  router.post("/account/preferences/migrate", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const result = await migrateLocalAccountPreferences(db, caller.uid, req.body || {});
+    return res.json({ success: true, ...result });
+  });
+
+  router.get("/account/pwa-auth-audit", (_req, res) => {
+    return res.json({ success: true, audit: getPwaAuthAuditReport() });
   });
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
