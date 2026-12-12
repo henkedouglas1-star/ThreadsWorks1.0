@@ -168,6 +168,13 @@ import {
   getOwnerFinanceSummary,
   recordFinanceLedgerEntry
 } from "./financeLedgerService";
+import {
+  AdsWorksError,
+  createAdCampaignDraft,
+  getAdCampaignDraft,
+  getAdsProviderStatus,
+  normalizeReadOnlyAdMetrics
+} from "./adsWorksService";
 
 interface AuthedCaller {
   uid: string;
@@ -780,6 +787,38 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not correct finance entry." });
     }
+  });
+
+  // Prompt 31 — AdsWorks (draft briefs/creatives, default-off live spend, read-only metrics)
+  router.get("/ads-v2/provider-status", (_req, res) => {
+    return res.json({ success: true, provider: getAdsProviderStatus() });
+  });
+
+  router.post("/ads-v2/drafts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const draft = await createAdCampaignDraft(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, draft });
+    } catch (err) {
+      if (err instanceof AdsWorksError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create ad campaign draft." });
+    }
+  });
+
+  router.get("/ads-v2/drafts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const draft = await getAdCampaignDraft(db, caller.uid, req.params.id);
+      return res.json({ success: true, draft });
+    } catch (err) {
+      if (err instanceof AdsWorksError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load ad campaign draft." });
+    }
+  });
+
+  router.post("/ads-v2/metrics/normalize", (req, res) => {
+    const report = normalizeReadOnlyAdMetrics(req.body || {});
+    return res.json({ success: true, report });
   });
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
