@@ -1584,6 +1584,48 @@ export function ProductWorksEditorWorkspace({
 
           {/* Live Styled Preview */}
           <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-100 dark:bg-zinc-950 p-4 sm:p-6 space-y-6 max-h-[760px] overflow-y-auto">
+            {/* Marketplace 16:10 Safe-Area Cover Preview (Prompt 18) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-slate-800 dark:text-zinc-200">
+                  Marketplace 16:10 Cover Safe-Area Preview (1600×1000)
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Dashed frame marks inner 80% safe area for mobile & desktop cards
+                </span>
+              </div>
+              <div
+                className="relative w-full aspect-[16/10] rounded-xl shadow-sm border border-slate-300 dark:border-zinc-700 overflow-hidden"
+                style={{ backgroundColor: draftProduct.theme.backgroundColor }}
+              >
+                <div className="h-2.5 w-full" style={{ backgroundColor: draftProduct.theme.primaryColor }} />
+                <div className="absolute inset-[10%] rounded-lg border border-dashed border-indigo-400/70 p-4 sm:p-6 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <span
+                      className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white"
+                      style={{ backgroundColor: draftProduct.theme.accentColor }}
+                    >
+                      {formatDef.label}
+                    </span>
+                    <div
+                      className="text-lg sm:text-2xl font-bold leading-snug line-clamp-2"
+                      style={{ color: draftProduct.theme.primaryColor }}
+                    >
+                      {draftProduct.title || "Untitled Digital Product"}
+                    </div>
+                    {draftProduct.subtitle && (
+                      <p className="text-xs sm:text-sm text-slate-600 line-clamp-2">
+                        {draftProduct.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    {draftProduct.theme.authorName || "Creator Edition"} · 16:10 Safe Area
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* Cover Page Preview */}
             <div
               className="rounded-xl shadow-md border border-slate-200 overflow-hidden bg-white text-slate-900"
