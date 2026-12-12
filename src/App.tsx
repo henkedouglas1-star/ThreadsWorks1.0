@@ -281,7 +281,7 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
   if (typeof document === "undefined") return;
   const normalizedPath = normalizeMarketingPath(pathname);
   const publicRoute = getPublicMarketingRoute(normalizedPath);
-  const isLegal = normalizedPath === "/privacy" || normalizedPath === "/terms";
+  const isLegal = normalizedPath === "/privacy" || normalizedPath === "/terms" || normalizedPath === "/data-deletion";
   const isPublicInfo = isContentPaysUsInfoPath(normalizedPath);
 
   if (publicRoute && (!isAuthenticatedWorkspace || isLegal || isPublicInfo)) {
@@ -1581,7 +1581,7 @@ function AppContent() {
     return () => window.removeEventListener("popstate", syncPath);
   }, []);
 
-  if (legalPath === "/privacy" || legalPath === "/terms") {
+  if (legalPath === "/privacy" || legalPath === "/terms" || legalPath === "/data-deletion") {
     const legalRoute = getPublicMarketingRoute(legalPath);
     if (legalRoute) {
       applyDocumentSeo(legalPath, false, "engine");

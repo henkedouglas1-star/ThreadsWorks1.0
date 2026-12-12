@@ -114,10 +114,14 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
     if (!uid) return;
     setLoading(true);
     try {
+      const idToken = await auth.currentUser?.getIdToken();
       await fetch("/api/threads/disconnect", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: uid })
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        },
+        body: JSON.stringify({ userId: uid, deleteSyncedAnalytics: true })
       });
       clearThreadsLocalConnection(uid);
       invalidateThreadsConnectionCache(uid);

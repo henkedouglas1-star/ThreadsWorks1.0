@@ -49,10 +49,10 @@ test("all public marketing routes have unique SEO titles, descriptions, and cano
   const descriptions = new Set<string>();
   const paths = new Set<string>();
 
-  // 13 intended public indexable routes:
+  // 14 intended public indexable routes:
   // /, /how-to-start, /applications, /learn, /about, /productworks, /ai-threads-post-generator,
-  // /threads-hook-generator, /threads-scheduler, /content-ideas, /pricing, /privacy, /terms
-  assert.equal(PUBLIC_MARKETING_ROUTES.length, 13);
+  // /threads-hook-generator, /threads-scheduler, /content-ideas, /pricing, /privacy, /terms, /data-deletion
+  assert.equal(PUBLIC_MARKETING_ROUTES.length, 14);
 
   for (const route of PUBLIC_MARKETING_ROUTES) {
     assert.ok(!paths.has(route.path), `Duplicate route path: ${route.path}`);

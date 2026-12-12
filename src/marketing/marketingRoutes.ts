@@ -1199,6 +1199,74 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
         description: "Learn how ThreadsWorks handles Meta OAuth tokens and user data."
       },
       {
+        path: "/data-deletion",
+        label: "Data Deletion Instructions",
+        description: "Disconnect Meta Threads, revoke access, and delete stored Threads data."
+      },
+      {
+        path: "/",
+        label: "ThreadsWorks Home",
+        description: "Return to the ThreadsWorks product overview."
+      }
+    ]
+  },
+  {
+    path: "/data-deletion",
+    outputFile: "data-deletion.html",
+    navLabel: "Data Deletion",
+    kind: "legal",
+    title: "Data Deletion Instructions | ThreadsWorks",
+    description:
+      "Step-by-step instructions to disconnect your Meta Threads account, revoke Meta permissions, and delete stored Threads and ThreadsWorks account data.",
+    priority: "0.4",
+    changefreq: "monthly",
+    platformNote: "Public compliance & user data deletion guide.",
+    h1: "ThreadsWorks Data Deletion Instructions",
+    lead:
+      "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor. You can disconnect your Meta Threads account and permanently remove stored Threads tokens, profile metadata, and synced Threads analytics at any time using the verified steps below.",
+    primaryCtaLabel: "Sign In",
+    sectionsHeading: "How to Delete Your Meta Threads & ThreadsWorks Data",
+    sectionsIntro:
+      "Hosted publicly at https://threadsworks.com/data-deletion without requiring sign-in, in accordance with Meta Platform Terms.",
+    features: [
+      {
+        heading: "1. Immediate Self-Service Deletion Inside ThreadsWorks",
+        body:
+          "Sign in to ThreadsWorks, open Settings (or App Hub Settings), locate your connected Meta Threads account, and click Disconnect. Disconnecting immediately executes server-side deletion (POST /api/threads/disconnect) that removes your stored Meta Threads OAuth access token (connections_secure), Threads connection profile metadata (connections), in-memory server token cache, local browser connection flags, and synced Threads account/post analytics (analytics_account, analytics_posts, analytics_sync_state, and analytics-sourced historical projections) from Firestore. A PII-free deletion confirmation code is generated immediately."
+      },
+      {
+        heading: "2. Revoke Permissions Directly in Meta Threads",
+        body:
+          "You can also revoke ThreadsWorks' access at any time from your Meta Threads account: open Threads → Settings → Account → Website Permissions (or Apps and Websites) → remove ThreadsWorks. Revoking access immediately invalidates the Meta OAuth token on Meta's side. When Meta dispatches an automated Data Deletion Callback to ThreadsWorks (POST /api/threads/data-deletion-callback), our server verifies Meta's HMAC-SHA256 signed request, removes all stored Meta Threads tokens, connection metadata, and synced analytics for your Threads user ID, and returns a confirmation code and status URL."
+      },
+      {
+        heading: "3. Full ThreadsWorks Account Deletion or Email Request",
+        body:
+          "To delete your entire ThreadsWorks account—including your Firebase authentication record, profile settings, saved drafts, scheduled posts, and all Meta Threads data—you may submit an authenticated full-account deletion request (POST /api/account/delete with explicit confirmation) or email henkedouglas1@gmail.com from the email address associated with your account (or include your Threads username) with the subject line \"Data Deletion Request\". Manual email deletion requests are processed within 30 days."
+      },
+      {
+        heading: "4. What Is Deleted vs. Statutory Exceptions",
+        body:
+          "Deleted immediately upon disconnect or Meta callback: Meta Threads OAuth access tokens, Threads user ID/username/bio/profile picture cache, synced Threads post and account insights, and server memory token cache. Note: Posts already published to Meta Threads remain on Meta's platform unless you delete them inside Threads. If you held a paid ThreadsWorks subscription, our payment processor (Stripe) retains statutory payment and invoice records only as required by tax, accounting, and financial regulations. ThreadsWorks also retains a minimal, PII-free deletion confirmation record (confirmation code, completion timestamp, and deletion scope—no email, username, or token) so deletion status can be verified."
+      },
+      {
+        heading: "5. Verify Deletion Confirmation Status",
+        body:
+          "If you received a deletion confirmation code (format: twdel_...) from Meta or ThreadsWorks, you can check its redacted completion status without signing in at https://threadsworks.com/api/threads/data-deletion-status/{confirmation_code} or contact henkedouglas1@gmail.com with your confirmation code. Last revised: December 2026."
+      }
+    ],
+    relatedLinks: [
+      {
+        path: "/privacy",
+        label: "Privacy Policy",
+        description: "Review our full data collection, retention, and security policy."
+      },
+      {
+        path: "/terms",
+        label: "Terms of Service",
+        description: "Read the ThreadsWorks Terms of Service."
+      },
+      {
         path: "/",
         label: "ThreadsWorks Home",
         description: "Return to the ThreadsWorks product overview."

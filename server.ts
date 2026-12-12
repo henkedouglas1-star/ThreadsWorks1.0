@@ -1,4 +1,10 @@
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
+import {
+  MetaDataDeletionError,
+  deleteStoredThreadsDataForUser,
+  getMetaDataDeletionStatus,
+  handleMetaDataDeletionCallback
+} from "./server/metaDataDeletionService";
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
 import { createBulkScheduleRouter } from "./server/bulkScheduleRouter";
@@ -10802,17 +10808,169 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
   return res.redirect(302, redirectTarget);
 });
 
-// 6. Disconnect Threads account (handled on client side, this is a stateless cleanup utility)
+// 6. Disconnect Threads account & delete stored Meta Threads tokens/metadata/analytics
 app.post("/api/threads/disconnect", async (req, res) => {
   try {
-    const { userId } = req.body;
-    if (!userId) {
-      return res.status(400).json({ error: "Missing userId parameter" });
+    let authUser: { uid: string } | null = null;
+    try {
+      authUser = await verifyAuthUser(req, typeof req.body?.userId === "string" ? req.body.userId : undefined, { requiredToken: true });
+    } catch (authErr: any) {
+      if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
+        return res.status(403).json({ error: "Account identity mismatch." });
+      }
+      return res.status(401).json({ error: "Sign in to ThreadsWorks to disconnect your account." });
     }
-    return res.json({ success: true, message: "Disconnected successfully" });
+    if (!authUser?.uid) {
+      return res.status(401).json({ error: "Sign in to ThreadsWorks to disconnect your account." });
+    }
+
+    const summary = await deleteStoredThreadsDataForUser(serverDb, authUser.uid, {
+      clearCache: (uid) => threadsCredentialsCache.delete(uid),
+      deleteSyncedAnalytics: req.body?.deleteSyncedAnalytics !== false
+    });
+    return res.json({
+      success: true,
+      disconnected: true,
+      message: "Threads account disconnected and stored Threads tokens/data removed.",
+      ...summary
+    });
   } catch (err: any) {
     console.error("Error/Exception disconnecting Threads:", err);
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: "Could not complete Threads disconnection. Please try again." });
+  }
+});
+
+// 6b. Authenticated self-service deletion of all stored Meta Threads data
+app.post("/api/threads/delete-data", async (req, res) => {
+  try {
+    let authUser: { uid: string } | null = null;
+    try {
+      authUser = await verifyAuthUser(req, typeof req.body?.userId === "string" ? req.body.userId : undefined, { requiredToken: true });
+    } catch (authErr: any) {
+      if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
+        return res.status(403).json({ error: "Account identity mismatch." });
+      }
+      return res.status(401).json({ error: "Sign in to ThreadsWorks to delete your stored Threads data." });
+    }
+    if (!authUser?.uid) {
+      return res.status(401).json({ error: "Sign in to ThreadsWorks to delete your stored Threads data." });
+    }
+
+    const summary = await deleteStoredThreadsDataForUser(serverDb, authUser.uid, {
+      clearCache: (uid) => threadsCredentialsCache.delete(uid),
+      deleteSyncedAnalytics: true,
+      scope: "threads_connection_and_analytics"
+    });
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    console.error("Error deleting Threads data:", err);
+    return res.status(500).json({ error: "Could not delete stored Threads data. Please try again." });
+  }
+});
+
+// 6c. Meta Platform Data Deletion Callback (HMAC-SHA256 signed_request)
+app.post("/api/threads/data-deletion-callback", async (req, res) => {
+  try {
+    const config = await getThreadsConfig();
+    const signedRequest = req.body?.signed_request;
+    const result = await handleMetaDataDeletionCallback(serverDb, signedRequest, String(config.appSecret || ""), {
+      clearCache: (uid) => threadsCredentialsCache.delete(uid),
+      baseUrl: "https://threadsworks.com"
+    });
+    return res.json({
+      url: result.url,
+      confirmation_code: result.confirmation_code
+    });
+  } catch (err: any) {
+    if (err instanceof MetaDataDeletionError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
+    console.error("Error in Meta data deletion callback:", err);
+    return res.status(500).json({ error: "Could not process data deletion callback." });
+  }
+});
+
+// 6d. Public, PII-free confirmation status lookup for Meta data deletion requests
+app.get("/api/threads/data-deletion-status/:code", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const status = await getMetaDataDeletionStatus(serverDb, String(req.params.code || ""));
+    if (!status.found) {
+      return res.status(404).json(status);
+    }
+    return res.json(status);
+  } catch (err: any) {
+    console.error("Error looking up data deletion status:", err);
+    return res.status(500).json({ error: "Could not verify deletion confirmation status." });
+  }
+});
+
+// 6e. Authenticated self-service full account deletion (requires explicit confirmation string)
+app.post("/api/account/delete", async (req, res) => {
+  try {
+    let authUser: { uid: string } | null = null;
+    try {
+      authUser = await verifyAuthUser(req, typeof req.body?.userId === "string" ? req.body.userId : undefined, { requiredToken: true });
+    } catch (authErr: any) {
+      if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
+        return res.status(403).json({ error: "Account identity mismatch." });
+      }
+      return res.status(401).json({ error: "Sign in to ThreadsWorks to delete your account." });
+    }
+    if (!authUser?.uid) {
+      return res.status(401).json({ error: "Sign in to ThreadsWorks to delete your account." });
+    }
+    if (req.body?.confirm !== "DELETE_MY_ACCOUNT") {
+      return res.status(400).json({
+        error: 'Explicit confirmation required: send { "confirm": "DELETE_MY_ACCOUNT" }.'
+      });
+    }
+
+    const uid = authUser.uid;
+    const summary = await deleteStoredThreadsDataForUser(serverDb, uid, {
+      clearCache: (u) => threadsCredentialsCache.delete(u),
+      deleteSyncedAnalytics: true,
+      scope: "full_account"
+    });
+
+    if (serverDb) {
+      const singleDocCollections = ["users", "creator_profiles", "user_preferences"];
+      for (const col of singleDocCollections) {
+        await serverDb.collection(col).doc(uid).delete().catch(() => {});
+      }
+      const userOwnedCollections = ["posts", "saved_tabs", "crm_contacts", "offerworks_offers"];
+      for (const col of userOwnedCollections) {
+        try {
+          const snap = await serverDb.collection(col).where("userId", "==", uid).limit(500).get();
+          for (const doc of snap.docs) {
+            await serverDb.collection(col).doc(doc.id).delete().catch(() => {});
+          }
+        } catch {
+          // Continue deleting remaining collections
+        }
+      }
+    }
+
+    let authAccountDeleted = false;
+    if (serverAuth) {
+      try {
+        await serverAuth.deleteUser(uid);
+        authAccountDeleted = true;
+      } catch (authDelErr: any) {
+        console.warn("[ACCOUNT_DELETE] Firebase Auth deleteUser note:", authDelErr?.message || authDelErr);
+      }
+    }
+
+    return res.json({
+      success: true,
+      authAccountDeleted,
+      ...summary,
+      billingNote:
+        "If you held a paid subscription, Stripe retains statutory billing/invoice records per payment-processor legal obligations."
+    });
+  } catch (err: any) {
+    console.error("Error deleting account:", err);
+    return res.status(500).json({ error: "Could not complete account deletion. Contact support@threadsworks.com for assistance." });
   }
 });
 
