@@ -405,3 +405,8 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Idempotent 24-hour post performance snapshots handling revoked tokens (`reauthorization_required`) and rate limits (`retryAfterSeconds`) with zero extra publish calls.
     - Opt-in (`alertsEnabled: false` by default), deduplicated high-performer alerts and First-Sale-linked user growth experiments.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **526/526 PASS** (`tests/analyticsGrowthPrompt22.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 23 — Connected Application Workflows (`engineering_complete`, Milestone 18–23):**
+  - Created `server/connectedWorkflowsService.ts`, mounted 3 authenticated routes in `server/ecosystemRoutes.ts` (`/workflows/handoffs`, `/workflows/handoffs/:id/:action`):
+    - Versioned typed cross-app handoff envelope (`schemaVersion: 1`) preserving `sourceAppId`, `destinationAppId`, `projectId`, `entityType`, `entityId`, `entityVersion`, `contextSourceIds`, `actorUserId`, and `idempotencyKey`.
+    - Strictly draft-by-default (`deliveryMode: "draft_only"`, rejecting `autoPublishExternal: true` with `403`), canonical alias deep-link resolution, shared project activity history, destination owner isolation (`403`), and retry/cancel recovery state machine.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **528/528 PASS** (`tests/connectedWorkflowsPrompt23.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.

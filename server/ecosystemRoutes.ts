@@ -111,6 +111,12 @@ import {
   recordIdempotent24hSnapshot,
   updateAlertPreferences
 } from "./analyticsGrowthService";
+import {
+  ConnectedWorkflowError,
+  dispatchTypedHandoff,
+  listProjectWorkflowHistory,
+  transitionHandoffStatus
+} from "./connectedWorkflowsService";
 
 interface AuthedCaller {
   uid: string;
@@ -359,6 +365,46 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof AnalyticsGrowthError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not create growth experiment." });
+    }
+  });
+
+  // Prompt 23 — Connected Application Workflows (typed draft-only handoffs, shared history, retry/cancel)
+  router.get("/workflows/handoffs", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const projectId = typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+    const handoffs = await listProjectWorkflowHistory(db, caller.uid, projectId);
+    return res.json({ success: true, handoffs });
+  });
+
+  router.post("/workflows/handoffs", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await dispatchTypedHandoff(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof ConnectedWorkflowError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not dispatch workflow handoff." });
+    }
+  });
+
+  router.post("/workflows/handoffs/:id/:action", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const action = req.params.action as "complete" | "fail" | "retry" | "cancel";
+    if (!["complete", "fail", "retry", "cancel"].includes(action)) {
+      return res.status(400).json({ error: "Invalid handoff action." });
+    }
+    try {
+      const handoff = await transitionHandoffStatus(
+        db,
+        caller.uid,
+        req.params.id,
+        action,
+        typeof req.body?.errorMessage === "string" ? req.body.errorMessage : undefined
+      );
+      return res.json({ success: true, handoff });
+    } catch (err) {
+      if (err instanceof ConnectedWorkflowError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update workflow handoff." });
     }
   });
 
