@@ -3,7 +3,7 @@
 **Updated:** `2026-12-12T15:05:16Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `21`)  
+**Controller State:** `resume` (next prompt: `21`)  
 **Prompts 14–31 Completed:** **`7 / 18`** (overall 13–31: `8 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
@@ -26,7 +26,7 @@
 | 18 | ProductWorks Expansion | `engineering_complete` | `not_built` | 0/3 | — | `b91edc8` | Prompt 18 engineering_complete: templates, 16:10 cover safe-area + cost cap, lock-safe ... |
 | 19 | FunnelWorks | `engineering_complete` | `not_built` | 0/3 | — | `ba301cc` | Prompt 19 engineering_complete: FunnelWorks pages, consent-logged deduplicated CRM lead... |
 | 20 | Content Intelligence | `engineering_complete` | `not_built` | 0/3 | — | `27f2d6d` | Prompt 20 engineering_complete: reproducible idempotent campaign plans, exclusion/opt-o... |
-| 21 | DemandWorks & TopicSniper | `pending` | `not_built` | 0/3 | — | — | — |
+| 21 | DemandWorks & TopicSniper | `in_progress` | `not_built` | 0/3 | — | — | Started Prompt 21 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z |
 | 22 | Analytics & GrowthWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 23 | Connected Application Workflows | `pending` | `not_built` | 0/3 | — | — | — |
 | 24 | Academy | `pending` | `not_built` | 0/3 | — | — | — |
