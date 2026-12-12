@@ -463,19 +463,31 @@
       "depends_on": [
         25
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "6d56d500825527a7ce6ab3a8a0be2c8859c8b9a9",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:29:20Z",
-      "checkpoint": "Started Prompt 26 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:34:05Z",
+      "checkpoint": "Prompt 26 engineering_complete: Partner Hub & AffiliateWorks idempotent attribution, refund reversal, partner isolation, zero auto-payout (534/534 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:34:05Z"
     },
     {
       "id": 27,
