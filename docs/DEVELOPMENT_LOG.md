@@ -369,6 +369,22 @@ Permanent chronological log maintained across all AI and human development sessi
     - HMAC-SHA256 `Stripe-Signature` verification with replay window rejects forged/tampered webhooks (`400`), deduplicates by `event.id`, grants single idempotent entitlement only after confirmed payment, handles failed/expired sessions without access, revokes active entitlements on refund/dispute (including out-of-order tombstones), and stores zero card details.
     - DeliveryWorks buyer library exposes purchase history and short-lived HMAC-signed expiring download tokens (`60–900s`, re-verifying live entitlement status on every download, zero public paid URLs) + seller-isolated fulfillment & buyer support/refund workflow.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **493/493 PASS** (`tests/paidMarketplacePrompt17.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `test_controller.py` **8/8 PASS**.
+- **PR #135 & PR #134 Reconciliation (2026-12-03):**
+  - Reconciled merged PR #135 (Meta Business Verification legal operator in footer/Privacy/Terms) cleanly into `roadmap/v2.1-integration` (`2d509fa`).
+  - Independently audited PR #134 (`fix/core-threads-oauth-scopes`): confirmed `graph.threads.net/debug_token` + `TH|<APP_ID>|<APP_SECRET>` against official Meta Threads API docs; fixed callback open-redirect/unsigned-state (`sanitizeOAuthOrigin` + HMAC-SHA256 signed state) and Firestore dotted-key `.set({ merge: true })` bug (`tokenMetadata` nested map); reconciled `main` (PR #135); validated (`487/487` tests PASS, CI `validate` & `roadmap` PASS) and marked PR #134 ready for founder review (`416b532`).
+- **Prompt 19 — FunnelWorks (`engineering_complete`):**
+  - Created `server/funnelPagesService.ts`, `server/funnelPagesRoutes.ts`, `src/components/ecosystem/FunnelWorksModule.tsx`, mounted `/api/ecosystem/funnel-pages` (public) & `/api/ecosystem/funnels` (authenticated) in `server/ecosystemRoutes.ts`, and wired `case "funnelworks":` in `ContentPaysUsUnifiedWorkspace.tsx`:
+    - Editable landing page, lead magnet, thank-you, and draft follow-up sequence templates with unique immutable slugs, revision history, XSS-safe sanitization, and mobile-friendly responsive HTML preview (`viewport`, `44px` touch targets, `16px` inputs).
+    - Minimal consent-logged lead capture deduplicated into canonical `crm_contacts`, honeypot + per-visitor/per-page rate limits, owner-only lead isolation (`403`), permanent unsubscribe/suppression honored across resubmissions, honest disabled/test email provider status (`liveSendsEnabled: false`), and truthful stats (`pageViews: null`, `conversionRate: null`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **504/504 PASS** (`tests/funnelworksPrompt19.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 20 — Content Intelligence (`engineering_complete`):**
+  - Created `server/contentIntelligenceService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/content-intelligence/templates`, `/content-intelligence/campaigns`, `/content-intelligence/quality-feedback`, `/content-intelligence/campaigns/:id/image-attempt`):
+    - Goal-driven weekly plans & reusable campaign templates with deterministic `idempotencyKey` deduplication (`autoScheduled: false`, `deliveryMode: "draft_only"`).
+    - Shared Intelligence integration strictly honoring `optedOutAll`/`optedOutApp` and topic exclusions.
+    - Subjective content quality feedback (`specificity`, `usefulness`, `voice`, `variety`, `hooks`, `cta`) explicitly separated from measured analytics (`measuredPerformance: null`, zero fake virality scores).
+    - Centralized per-channel constraint checking (Threads 500-char parts, optional Instagram draft-only with `externalPublishingSupported: false`, X 280, LinkedIn 3000) and reusable brand art prompts with album reuse & bounded image/retry caps (`429` on cap breach, `403` owner isolation).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **509/509 PASS** (`tests/contentIntelligencePrompt20.test.ts` 5/5) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+
 
 ### Verified release automation reconciliation
 
@@ -377,3 +393,20 @@ Recovered the original local implementation and integrated its publishing, fresh
 ### Threads analytics sync and disconnect
 
 Preview QA found a generic sync transport error and a disconnect that did not persist. Disconnect now removes both credential records in one authenticated batch, and connection verification treats a confirmed missing connection as authoritative. Analytics honors its post limit, bounds Meta requests, and distinguishes temporary failures from missing Insights permission. Authenticated preview retesting remains pending.
+- **Prompt 21 — DemandWorks & TopicSniper (`engineering_complete`):**
+  - Created `server/demandTopicService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/demand/opportunities`, `/demand/opportunities/:id`, `/demand/opportunities/:id/outreach-draft`):
+    - Honest empty external-source state (`scrapingDisabled: true`, manual input fallback).
+    - Opportunity records strictly separating observed evidence from inferred intent signals, with explainable relevance/freshness ranking (zero fabricated purchase probability) and automatic stale evidence labeling (> 14 days).
+    - Per-user URL/text deduplication, keyword exclusions, search/filter/save/dismiss, owner isolation (`403`), rate limiting (`429`), draft-only contextual replies (`sent: false`), and optional explicit CRM promotion into canonical `crm_contacts`.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **523/523 PASS** (`tests/demandTopicPrompt21.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 22 — Analytics & GrowthWorks (`engineering_complete`):**
+  - Created `server/analyticsGrowthService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/analytics-growth/snapshots-24h`, `/analytics-growth/alert-preferences`, `/analytics-growth/experiments`):
+    - Normalized nullable post metrics (missing provider values stay `null`, never `0`) and honest dashboard summary with sample-size and non-causation disclaimers (`attributedRevenuePerPost: null`).
+    - Idempotent 24-hour post performance snapshots handling revoked tokens (`reauthorization_required`) and rate limits (`retryAfterSeconds`) with zero extra publish calls.
+    - Opt-in (`alertsEnabled: false` by default), deduplicated high-performer alerts and First-Sale-linked user growth experiments.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **526/526 PASS** (`tests/analyticsGrowthPrompt22.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 23 — Connected Application Workflows (`engineering_complete`, Milestone 18–23):**
+  - Created `server/connectedWorkflowsService.ts`, mounted 3 authenticated routes in `server/ecosystemRoutes.ts` (`/workflows/handoffs`, `/workflows/handoffs/:id/:action`):
+    - Versioned typed cross-app handoff envelope (`schemaVersion: 1`) preserving `sourceAppId`, `destinationAppId`, `projectId`, `entityType`, `entityId`, `entityVersion`, `contextSourceIds`, `actorUserId`, and `idempotencyKey`.
+    - Strictly draft-by-default (`deliveryMode: "draft_only"`, rejecting `autoPublishExternal: true` with `403`), canonical alias deep-link resolution, shared project activity history, destination owner isolation (`403`), and retry/cancel recovery state machine.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **528/528 PASS** (`tests/connectedWorkflowsPrompt23.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
