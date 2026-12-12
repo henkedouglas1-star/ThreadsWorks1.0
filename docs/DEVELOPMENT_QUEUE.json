@@ -529,16 +529,19 @@
       "depends_on": [
         27
       ],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
-      "branch": null,
+      "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
       "commit": null,
       "tests": null,
       "blockers": [],
       "release_status": "not_built",
-      "release_blockers": []
+      "release_blockers": [],
+      "owner": "threadsworks-dev-bot-20261212T150500Z",
+      "updated_at": "2026-12-12T15:38:25Z",
+      "checkpoint": "Started Prompt 28 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
     },
     {
       "id": 29,
