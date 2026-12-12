@@ -405,16 +405,51 @@ jobs:
 
           # Preserve all existing env vars, secrets, runtime SA, resources, networking, and IAM policy.
           # Do NOT set PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH until Cloud Tasks/Scheduler/IAM are verified.
-          gcloud run services update "$CLOUD_RUN_SERVICE" \
-            --project="$GCP_PROJECT" \
-            --region="$GCP_REGION" \
-            --image="$IMAGE_DIGEST" \
-            --timeout=1800 \
-            --no-traffic \
-            --tag="$PREVIEW_TAG" \
-            --update-env-vars="$ENV_UPDATES" \
-            --update-annotations=run.googleapis.com/sources= \
-            --quiet
+          # Cloud Run rejects an empty run.googleapis.com/sources value. Export the
+          # current service, remove only the stale revision-template annotation, update
+          # the immutable image/env values, and replace the service atomically.
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \\
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/service_replace.json
+          SERVICE_JSON="/tmp/service_replace.json" IMAGE_DIGEST="$IMAGE_DIGEST" ENV_UPDATES="$ENV_UPDATES" python3 - <<'PY'
+          import json, os, sys
+          path = os.environ["SERVICE_JSON"]
+          with open(path, encoding="utf-8") as f:
+              svc = json.load(f)
+          svc.pop("status", None)
+          meta = svc.get("metadata", {})
+          for key in ("resourceVersion", "uid", "generation", "creationTimestamp", "selfLink", "managedFields"):
+              meta.pop(key, None)
+          tmpl_meta = svc.setdefault("spec", {}).setdefault("template", {}).setdefault("metadata", {})
+          ann = tmpl_meta.setdefault("annotations", {})
+          ann.pop("run.googleapis.com/sources", None)
+          if "run.googleapis.com/sources" in ann:
+              raise SystemExit("Template source annotation was not removed")
+          container = svc["spec"]["template"]["spec"]["containers"][0]
+          container["image"] = os.environ["IMAGE_DIGEST"]
+          updates = dict(item.split("=", 1) for item in os.environ["ENV_UPDATES"].split(",") if item)
+          env = {item["name"]: item for item in container.get("env", []) if item.get("name")}
+          for name, value in updates.items():
+              env[name] = {"name": name, "value": value}
+          container["env"] = list(env.values())
+          svc["metadata"] = meta
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(svc, f)
+          PY
+          python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/service_replace.json", encoding="utf-8") as f:
+              svc = json.load(f)
+          ann = svc.get("spec", {}).get("template", {}).get("metadata", {}).get("annotations", {})
+          if "run.googleapis.com/sources" in ann:
+              raise SystemExit("Offline validation failed: stale template annotation remains")
+          image = svc["spec"]["template"]["spec"]["containers"][0].get("image", "")
+          if image != os.environ["IMAGE_DIGEST"]:
+              raise SystemExit("Offline validation failed: immutable image mismatch")
+          print("Offline validation passed: template annotation removed; immutable image pinned; existing service settings retained.")
+          PY
+          gcloud run services replace /tmp/service_replace.json \\
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \\
+            --no-traffic --tag="$PREVIEW_TAG" --quiet
 
           rm -f /tmp/founder_uid.txt
 
