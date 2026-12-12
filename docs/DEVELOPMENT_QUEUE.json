@@ -364,19 +364,31 @@
       "depends_on": [
         22
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "d8a2ea1dbfea1bce2da8afdbab0ce6afe65ba7de",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:14:59Z",
-      "checkpoint": "Started Prompt 23 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:19:06Z",
+      "checkpoint": "Prompt 23 engineering_complete (Milestone 18-23): typed draft handoffs, idempotency, external side-effect guard, retry/cancel recovery, canonical deep links (528/528 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:19:06Z"
     },
     {
       "id": 24,
