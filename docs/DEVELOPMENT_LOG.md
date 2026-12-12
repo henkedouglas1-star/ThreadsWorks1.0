@@ -399,3 +399,9 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Opportunity records strictly separating observed evidence from inferred intent signals, with explainable relevance/freshness ranking (zero fabricated purchase probability) and automatic stale evidence labeling (> 14 days).
     - Per-user URL/text deduplication, keyword exclusions, search/filter/save/dismiss, owner isolation (`403`), rate limiting (`429`), draft-only contextual replies (`sent: false`), and optional explicit CRM promotion into canonical `crm_contacts`.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **523/523 PASS** (`tests/demandTopicPrompt21.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 22 — Analytics & GrowthWorks (`engineering_complete`):**
+  - Created `server/analyticsGrowthService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/analytics-growth/snapshots-24h`, `/analytics-growth/alert-preferences`, `/analytics-growth/experiments`):
+    - Normalized nullable post metrics (missing provider values stay `null`, never `0`) and honest dashboard summary with sample-size and non-causation disclaimers (`attributedRevenuePerPost: null`).
+    - Idempotent 24-hour post performance snapshots handling revoked tokens (`reauthorization_required`) and rate limits (`retryAfterSeconds`) with zero extra publish calls.
+    - Opt-in (`alertsEnabled: false` by default), deduplicated high-performer alerts and First-Sale-linked user growth experiments.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **526/526 PASS** (`tests/analyticsGrowthPrompt22.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.

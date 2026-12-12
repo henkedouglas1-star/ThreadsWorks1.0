@@ -103,6 +103,14 @@ import {
   recordDemandOpportunity,
   updateDemandOpportunityStatus
 } from "./demandTopicService";
+import {
+  AnalyticsGrowthError,
+  createGrowthExperiment,
+  evaluateHighPerformerAlert,
+  getAlertPreferences,
+  recordIdempotent24hSnapshot,
+  updateAlertPreferences
+} from "./analyticsGrowthService";
 
 interface AuthedCaller {
   uid: string;
@@ -313,6 +321,44 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not generate outreach draft." });
+    }
+  });
+
+  // Prompt 22 — Analytics & GrowthWorks (nullable metrics, idempotent 24h snapshots, opt-in alerts, experiments)
+  router.post("/analytics-growth/snapshots-24h", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordIdempotent24hSnapshot(db, caller.uid, req.body || {});
+      const alert =
+        result.snapshot.status === "captured"
+          ? await evaluateHighPerformerAlert(db, caller.uid, result.snapshot)
+          : { triggered: false, deduplicated: false, reason: result.snapshot.status, alertId: null };
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result, alert });
+    } catch (err) {
+      if (err instanceof AnalyticsGrowthError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record 24h snapshot." });
+    }
+  });
+
+  router.get("/analytics-growth/alert-preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, preferences: await getAlertPreferences(db, caller.uid) });
+  });
+
+  router.put("/analytics-growth/alert-preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const preferences = await updateAlertPreferences(db, caller.uid, req.body || {});
+    return res.json({ success: true, preferences });
+  });
+
+  router.post("/analytics-growth/experiments", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const experiment = await createGrowthExperiment(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, experiment });
+    } catch (err) {
+      if (err instanceof AnalyticsGrowthError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create growth experiment." });
     }
   });
 
