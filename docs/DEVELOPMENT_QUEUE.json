@@ -430,19 +430,31 @@
       "depends_on": [
         24
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "70b0915b4c94dfadff42f1afe0c2fefe6a35c942",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:25:06Z",
-      "checkpoint": "Started Prompt 25 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:29:20Z",
+      "checkpoint": "Prompt 25 engineering_complete: Community visibility, block/mute, audited moderation (no auto-sanctions), spam limits, opt-in notifications (532/532 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:29:20Z"
     },
     {
       "id": 26,
