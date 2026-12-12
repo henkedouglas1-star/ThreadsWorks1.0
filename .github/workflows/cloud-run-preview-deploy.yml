@@ -413,6 +413,7 @@ jobs:
             --no-traffic \
             --tag="$PREVIEW_TAG" \
             --update-env-vars="$ENV_UPDATES" \
+            --remove-annotations=run.googleapis.com/sources \
             --quiet
 
           rm -f /tmp/founder_uid.txt
