@@ -195,7 +195,10 @@ export function AppHubSettingsPanel({
               </button>
               <button
                 type="button"
-                onClick={() => disconnectThreads()}
+                onClick={async () => {
+                  const result = await disconnectThreads();
+                  if (!result.success) window.alert(result.error);
+                }}
                 className="min-h-[34px] rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 px-3 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
               >
                 Disconnect

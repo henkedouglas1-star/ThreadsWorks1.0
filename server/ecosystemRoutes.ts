@@ -167,6 +167,30 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     }
   });
 
+  // Authorized expiring paid-product download (strictly signed token + live entitlement check; never public URL)
+  router.get("/delivery/download/:entitlementId", async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    try {
+      const token = typeof req.query.token === "string" ? req.query.token : "";
+      const authorized = await verifyAndAuthorizeExpiringDownload(db, req.params.entitlementId, token);
+      return res.json({
+        authorized: true,
+        entitlementId: authorized.entitlement.id,
+        orderId: authorized.entitlement.orderId,
+        listingId: authorized.entitlement.listingId,
+        listingVersion: authorized.entitlement.listingVersion,
+        fileName: authorized.fileName,
+        downloadCount: authorized.entitlement.downloadCount,
+        publicUrl: false
+      });
+    } catch (err) {
+      if (err instanceof PaidMarketplaceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Delivery download verification failed." });
+    }
+  });
+
   // All workspace and creator-management routes require a Firebase ID token.
   router.use(async (req, res, next) => {
     const caller = await verifyCaller(auth, req);

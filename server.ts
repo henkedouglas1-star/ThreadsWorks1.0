@@ -1,3 +1,6 @@
+import { deleteThreadsConnection } from "./server/threadsDisconnect";
+import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "./src/lib/threadsScopes";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
 import { executeMessenger, MessengerAccessError, MessengerInputError } from "./server/messengerService";
 import { readMembershipAccess } from "./server/membershipAccessService";
@@ -10143,61 +10146,31 @@ function logMetaApiError(
 async function determineLiveThreadsScopes(
   token?: string,
   storedScopes: string[] = [],
-  userId: string = "unknown",
+  _userId: string = "unknown",
   threadsUserId: string = "me"
-): Promise<{ scopes: string[]; hasInsights: boolean; hasPublish: boolean }> {
-  if (!token) {
-    return { scopes: [], hasInsights: false, hasPublish: false };
-  }
-
-  let hasPublish = false;
-  let hasInsights = false;
-  const verifiedScopes: string[] = [];
-
-  // 1. Live probe for basic profile & publishing token validity on /me
+): Promise<{ scopes: string[]; hasInsights: boolean; hasPublish: boolean; grantsVerified: boolean }> {
+  if (!token) return { ...threadsScopeCapabilities([]), grantsVerified: false };
+  // Meta token inspection is authoritative; a profile or insights probe is not proof of other grants.
   try {
-    const meRes = await fetch(`https://graph.threads.net/v1.0/me?fields=id,username&access_token=${encodeURIComponent(token)}`);
-    if (meRes.ok) {
-      hasPublish = true;
-      verifiedScopes.push("threads_basic", "threads_content_publish");
+    const config = await getThreadsConfig();
+    const params = new URLSearchParams({ input_token: token, access_token: `TH|${config.appId}|${config.appSecret}` });
+    const response = await fetchWithTimeout(`https://graph.threads.net/v1.0/debug_token?${params.toString()}`, {}, 10000);
+    if (response.ok) {
+      const verified = parseThreadsTokenGrants(await response.json(), String(config.appId), threadsUserId);
+      if (verified !== null) return { ...threadsScopeCapabilities(verified), grantsVerified: true };
+      console.warn("[ThreadsOAuth] Token inspection returned unverifiable grants");
     } else {
-      const errJson = await meRes.json().catch(() => ({}));
-      logMetaApiError("determineLiveThreadsScopes.me", userId, threadsUserId, "/me", meRes.status, errJson);
+      const body = await response.json().catch(() => null);
+      const code = body?.error?.code;
+      const subcode = body?.error?.error_subcode;
+      console.warn("[ThreadsOAuth] Token inspection failed", { status: response.status, code: typeof code === "number" ? code : undefined, subcode: typeof subcode === "number" ? subcode : undefined });
     }
-  } catch (meErr: any) {
-    console.warn("[determineLiveThreadsScopes] /me probe network error:", meErr?.message || meErr);
-    if (storedScopes.includes("threads_basic")) {
-      hasPublish = true;
-      verifiedScopes.push("threads_basic", "threads_content_publish");
-    }
+  } catch {
+    // Never log exception messages or token inspection URLs containing credentials.
+    console.warn("[ThreadsOAuth] Token inspection request or response processing failed");
   }
-
-  // 2. Live probe for Insights capability on /{targetEndpoint}/threads_insights
-  const targetEndpoint = (threadsUserId && threadsUserId !== "unknown" && threadsUserId !== "anonymous" && /^\d+$/.test(threadsUserId)) 
-    ? threadsUserId 
-    : "me";
-
-  try {
-    const testRes = await fetch(`https://graph.threads.net/v1.0/${targetEndpoint}/threads_insights?metric=views&access_token=${encodeURIComponent(token)}`);
-    if (testRes.ok) {
-      hasInsights = true;
-      verifiedScopes.push("threads_manage_insights");
-    } else {
-      const errJson = await testRes.json().catch(() => ({}));
-      hasInsights = false;
-      logMetaApiError("determineLiveThreadsScopes.insights_probe", userId, threadsUserId, `/${targetEndpoint}/threads_insights?metric=views`, testRes.status, errJson, "views");
-    }
-  } catch (insightsErr: any) {
-    console.warn("[determineLiveThreadsScopes] Insights probe network error:", insightsErr?.message || insightsErr);
-    hasInsights = false;
-  }
-
-  const scopes = Array.from(new Set(verifiedScopes));
-  return {
-    scopes,
-    hasInsights,
-    hasPublish: hasPublish || scopes.includes("threads_content_publish")
-  };
+  // On a transient failure retain last known grants, but do not persist them as a new verification.
+  return { ...threadsScopeCapabilities(storedScopes), grantsVerified: false };
 }
 
 async function saveThreadsConnectionToFirestore(userId: string, data: {
@@ -10216,11 +10189,7 @@ async function saveThreadsConnectionToFirestore(userId: string, data: {
     return;
   }
   try {
-    const grantedScopes = (data.grantedScopes && data.grantedScopes.length > 0)
-      ? data.grantedScopes
-      : ["threads_basic", "threads_content_publish", "threads_manage_insights", "threads_read_replies", "threads_manage_replies"];
-    const hasInsights = grantedScopes.includes("threads_manage_insights");
-    const hasPublish = grantedScopes.length === 0 || grantedScopes.includes("threads_content_publish");
+    const { scopes: grantedScopes, hasInsights, hasPublish } = threadsScopeCapabilities(data.grantedScopes);
 
     const payload = {
       userId: String(userId),
@@ -10278,9 +10247,29 @@ async function saveThreadsConnectionToFirestore(userId: string, data: {
   }
 }
 
+async function requireThreadsOAuthIdentity(req: express.Request, res: express.Response, target?: unknown): Promise<string | null> {
+  if (target !== undefined && (typeof target !== "string" || !target.trim() || target === "anonymous")) {
+    res.status(400).json({ error: "Invalid account identity." });
+    return null;
+  }
+  try {
+    const identity = await verifyAuthUser(req, target as string | undefined, { requiredToken: true });
+    if (identity) return identity.uid;
+  } catch (error: any) {
+    if (error?.message === "FORBIDDEN_USER_MISMATCH") {
+      res.status(403).json({ error: "Account identity mismatch." });
+      return null;
+    }
+  }
+  res.status(401).json({ error: "Sign in to ThreadsWorks again." });
+  return null;
+}
+
 app.post("/api/threads/sync-credentials", async (req, res) => {
   try {
-    const { userId, accessToken, threadsUserId, threadsUsername } = req.body || {};
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
+    if (!userId) return;
+    const { accessToken, threadsUserId, threadsUsername } = req.body || {};
     if (userId && accessToken) {
       threadsCredentialsCache.set(String(userId), {
         accessToken: String(accessToken),
@@ -10299,10 +10288,8 @@ app.post("/api/threads/sync-credentials", async (req, res) => {
 // 5. Connection Status Endpoint
 app.get("/api/threads/status", async (req, res) => {
   try {
-    const userId = req.query.userId;
-    if (!userId || userId === "anonymous") {
-      return res.json({ connected: false, status: "not_connected" });
-    }
+    const userId = await requireThreadsOAuthIdentity(req, res, req.query.userId);
+    if (!userId) return;
     let connData: any = null;
     let secureData: any = null;
 
@@ -10332,10 +10319,7 @@ app.get("/api/threads/status", async (req, res) => {
 
     const token = secureData?.threadsAccessToken || connData?.threadsAccessToken;
     const isConnected = Boolean(connData && (connData.connectionStatus === "connected" || connData.threadsUserId) && token);
-    const rawScopes = connData?.tokenMetadata?.grantedScopes || connData?.grantedScopes || [];
-    const scopes = rawScopes.length > 0 ? rawScopes : (isConnected ? ["threads_basic", "threads_content_publish", "threads_manage_insights", "threads_read_replies", "threads_manage_replies"] : []);
-    const hasInsights = scopes.includes("threads_manage_insights") || Boolean(connData?.tokenMetadata?.hasInsightsPermission);
-    const hasPublish = scopes.length === 0 || scopes.includes("threads_content_publish") || Boolean(connData?.tokenMetadata?.hasPublishPermission);
+    const { scopes, hasInsights, hasPublish } = threadsScopeCapabilities(isConnected ? (connData?.tokenMetadata?.grantedScopes ?? connData?.grantedScopes) : []);
 
     return res.json({
       connected: isConnected,
@@ -10352,38 +10336,60 @@ app.get("/api/threads/status", async (req, res) => {
   }
 });
 
+async function validateThreadsOAuthState(raw: unknown): Promise<{userId: string; returnTo: string; origin: string; nonce: string} | null> {
+  if (typeof raw !== "string" || raw.length > 4096) return null;
+  const pieces = raw.split(".");
+  if (pieces.length !== 2 || !pieces.every(p => /^[A-Za-z0-9_-]+$/.test(p))) return null;
+  const [payload, signature] = pieces;
+  try {
+    const config = await getThreadsConfig();
+    const signingSecret = String(config.appSecret || "").trim();
+    if (!signingSecret) return null;
+    const expected = createHmac("sha256", signingSecret).update(payload).digest("base64url");
+    const a = Buffer.from(signature);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (typeof decoded.userId !== "string" || !decoded.userId.trim() || !/^[a-f0-9]{24}$/.test(decoded.nonce) || typeof decoded.ts !== "number" || !Number.isFinite(decoded.ts)) return null;
+    const age = Date.now() - decoded.ts;
+    if (age < -60000 || age > 20 * 60000) return null;
+    const origin = sanitizeOAuthOrigin(decoded.origin);
+    if (!origin) return null;
+    return { userId: decoded.userId, returnTo: sanitizeReturnTo(decoded.returnTo), origin, nonce: decoded.nonce };
+  } catch { return null; }
+}
+
 // 6. Obtain Real Threads OAuth authorization URL (Supporting both GET and POST with returnTo preservation)
 const handleThreadsAuthUrl = async (req: express.Request, res: express.Response) => {
-  const rawUserId = req.body?.userId || req.query.userId || "anonymous";
+  const rawUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query.userId);
+  if (!rawUserId) return;
   const rawReturnTo = req.body?.returnTo || req.query.returnTo || "/analytics";
-  const customAppId = req.body?.appId || req.query.appId;
-  const requestedScope = req.body?.scope || req.query?.scope || "threads_basic,threads_content_publish,threads_manage_insights,threads_read_replies,threads_manage_replies";
+  const requestedScope = requestedThreadsScopes(req.body?.enableReplies === true || req.query?.enableReplies === "true");
   const safeReturnTo = sanitizeReturnTo(rawReturnTo);
 
   try {
     const config = await getThreadsConfig();
-    let clientId = customAppId || config.appId || "2270750866796278";
+    let clientId = config.appId || "2270750866796278";
     if (!clientId || clientId === "PLACEHOLDER" || clientId === "1688886785689455" || clientId.trim() === "") {
       clientId = "2270750866796278";
     }
     const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
 
     const rawOrigin = req.body?.origin || req.headers.origin || req.headers.referer || "";
-    let origin = "";
-    if (typeof rawOrigin === "string" && rawOrigin.startsWith("http")) {
-      try {
-        origin = new URL(rawOrigin).origin;
-      } catch (e) {}
-    }
+    const origin = sanitizeOAuthOrigin(rawOrigin);
+    if (!origin) return res.status(400).json({ error: "Untrusted OAuth origin." });
 
     const statePayload = {
       userId: String(rawUserId),
       returnTo: safeReturnTo,
-      origin: origin,
-      nonce: Math.random().toString(36).substring(2, 10),
+      origin,
+      nonce: randomBytes(12).toString("hex"),
       ts: Date.now()
     };
-    const stateStr = Buffer.from(JSON.stringify(statePayload)).toString("base64url");
+    const payloadB64 = Buffer.from(JSON.stringify(statePayload)).toString("base64url");
+    const signingSecret = String(config.appSecret || "").trim();
+    if (!signingSecret) return res.status(503).json({ error: "OAuth configuration unavailable." });
+    const stateStr = `${payloadB64}.${createHmac("sha256", signingSecret).update(payloadB64).digest("base64url")}`;
 
     logOAuthDiagnostic("oauth_started", {
       userId: String(rawUserId),
@@ -10424,14 +10430,12 @@ app.post("/api/threads/auth-url", handleThreadsAuthUrl);
 // 7. Live Server-Authoritative Connection Verification Endpoint
 app.all("/api/threads/verify-connection", async (req, res) => {
   try {
-    const userId = req.body?.userId || req.query?.userId;
-    if (!userId || userId === "anonymous") {
-      return res.status(400).json({ connected: false, status: "not_connected", error: "Missing or invalid userId" });
-    }
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query?.userId);
+    if (!userId) return;
 
-    let token = req.body?.accessToken || req.query?.accessToken;
-    let threadsUserId = req.body?.threadsUserId || req.query?.threadsUserId;
-    let threadsUsername = req.body?.threadsUsername || req.query?.threadsUsername;
+    let token: string | undefined;
+    let threadsUserId: string | undefined;
+    let threadsUsername: string | undefined;
     let storedScopes: string[] = [];
 
     // Look up in Firestore (Check serverDb first)
@@ -10451,11 +10455,12 @@ app.all("/api/threads/verify-connection", async (req, res) => {
           token = token || secureSnap.data()?.threadsAccessToken;
         }
       } catch (sErr: any) {
-        console.warn("[verify-connection] serverDb read note:", sErr?.message || sErr);
+        console.warn("[verify-connection] serverDb read note:", sErr?.code || "unknown");
+        return res.status(503).json({ error: "Could not verify the Threads connection." });
       }
     }
 
-    if ((!token || !threadsUserId) && clientDb) {
+    if (!serverDb && clientDb) {
       try {
         const [connSnap, secureSnap] = await Promise.all([
           clientGetDoc(clientDoc(clientDb, "connections", String(userId))),
@@ -10532,16 +10537,22 @@ app.all("/api/threads/verify-connection", async (req, res) => {
       });
     }
 
-    const { scopes: liveScopes, hasInsights, hasPublish } = await determineLiveThreadsScopes(token, storedScopes, String(userId), String(threadsUserId));
+    const { scopes: liveScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(token, storedScopes, String(userId), String(threadsUserId));
 
-    // Sync updated scopes and verification status back to Firestore
-    try {
+    if (grantsVerified && !liveScopes.includes("threads_basic")) {
+      return res.json({ connected: false, status: "reauthorization_required", grantedScopes: [], hasPublishPermission: false, hasInsightsPermission: false });
+    }
+
+    // Sync only provider-verified grants; transient failures must not erase existing grants.
+    if (grantsVerified) try {
       const updateData = {
         verificationStatus: "verified",
         lastVerifiedAt: new Date().toISOString(),
-        "tokenMetadata.grantedScopes": liveScopes,
-        "tokenMetadata.hasInsightsPermission": hasInsights,
-        "tokenMetadata.hasPublishPermission": hasPublish
+        tokenMetadata: {
+          grantedScopes: liveScopes,
+          hasInsightsPermission: hasInsights,
+          hasPublishPermission: hasPublish
+        }
       };
       if (serverDb) {
         try {
@@ -10573,12 +10584,16 @@ app.all("/api/threads/verify-connection", async (req, res) => {
 // 8. Exchange OAuth code for access token via direct JSON payload fetch
 app.post("/api/threads/exchange-code", async (req, res) => {
   try {
-    const { code, userId, returnTo } = req.body;
+    const { code, state } = req.body;
+    const targetUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
+    if (!targetUserId) return;
     if (!code) {
       return res.status(400).json({ error: "Missing authorization code parameter" });
     }
 
-    const safeReturnTo = sanitizeReturnTo(returnTo);
+    const verifiedState = await validateThreadsOAuthState(state);
+    if (!verifiedState || verifiedState.userId !== targetUserId) return res.status(403).json({ error: "Invalid or expired OAuth session. Reconnect Threads." });
+    const safeReturnTo = verifiedState.returnTo;
     const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
     const config = await getThreadsConfig();
     const clientId = config.appId || "2270750866796278";
@@ -10652,16 +10667,14 @@ app.post("/api/threads/exchange-code", async (req, res) => {
       console.warn("Could not query extended Threads profile parameters on REST endpoint:", profileErr);
     }
 
-    let authUser: { uid: string } | null = null;
-    try {
-      authUser = await verifyAuthUser(req, req.body?.userId);
-    } catch (authErr: any) {
-      console.warn("Auth verification note in exchange-code:", authErr?.message || authErr);
-    }
-    const targetUserId = authUser?.uid || req.body?.userId;
-
     // D. Fetch granted permission scopes from Meta Graph API
-    const { scopes: grantedScopes, hasInsights, hasPublish } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId || "me");
+    const { scopes: grantedScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId || "me");
+    if (!grantsVerified) {
+      return res.status(503).json({ error: "Threads permissions could not be verified. Please retry authorization. Existing connections are unchanged." });
+    }
+    if (!grantedScopes.includes("threads_basic")) {
+      return res.status(403).json({ error: "Threads account access was not granted. Existing connections are unchanged." });
+    }
 
     // Direct-to-Firestore connection save on the backend
     if (targetUserId && targetUserId !== "anonymous") {
@@ -10700,10 +10713,11 @@ app.post("/api/threads/exchange-code", async (req, res) => {
 // 9. Live Permissions Inspection endpoint for Threads connection
 app.all("/api/threads/permissions", async (req, res) => {
   try {
-    const userId = req.body?.userId || req.query?.userId;
-    let token = req.body?.accessToken || req.query?.accessToken;
-    let threadsUserId = req.body?.threadsUserId || req.query?.threadsUserId;
-    let threadsUsername = req.body?.threadsUsername || req.query?.threadsUsername;
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query?.userId);
+    if (!userId) return;
+    let token: string | undefined;
+    let threadsUserId: string | undefined;
+    let threadsUsername: string | undefined;
     let storedScopes: string[] = [];
 
     if (!token && userId) {
@@ -10757,14 +10771,20 @@ app.all("/api/threads/permissions", async (req, res) => {
     }
 
     // Determine live scopes
-    const { scopes: liveScopes, hasInsights, hasPublish } = await determineLiveThreadsScopes(token, storedScopes, String(userId || ""), String(threadsUserId || ""));
+    const { scopes: liveScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(token, storedScopes, String(userId || ""), String(threadsUserId || ""));
 
-    if (userId) {
+    if (grantsVerified && !liveScopes.includes("threads_basic")) {
+      return res.json({ connected: false, status: "reauthorization_required", grantedScopes: [], hasPublishPermission: false, hasInsightsPermission: false, needsInsightsUpgrade: false });
+    }
+
+    if (grantsVerified) {
       try {
         const updateData = {
-          "tokenMetadata.grantedScopes": liveScopes,
-          "tokenMetadata.hasInsightsPermission": hasInsights,
-          "tokenMetadata.hasPublishPermission": hasPublish
+          tokenMetadata: {
+            grantedScopes: liveScopes,
+            hasInsightsPermission: hasInsights,
+            hasPublishPermission: hasPublish
+          }
         };
         if (serverDb) {
           try {
@@ -10792,19 +10812,20 @@ app.all("/api/threads/permissions", async (req, res) => {
 // 10. Official Meta Threads OAuth Callback Redirection URL
 app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/threads/callback/"], async (req, res) => {
   const { code, state: rawState, error, error_reason, error_description } = req.query;
-  const { userId, returnTo, origin } = parseOAuthState(rawState as string);
-  const safeReturnTo = sanitizeReturnTo(returnTo);
+  const rawStateStr = typeof rawState === "string" ? rawState : "";
 
-  let appOrigin = origin || "";
-  if (!appOrigin && req.headers.referer) {
-    try {
-      appOrigin = new URL(req.headers.referer as string).origin;
-    } catch (e) {}
-  }
+  const parsed = await validateThreadsOAuthState(rawStateStr);
+  const stateValid = parsed !== null;
+  const parsedState = parsed ?? { userId: "", returnTo: "/analytics", origin: "" };
+
+  const { userId, returnTo, origin } = parsedState;
+  const safeReturnTo = sanitizeReturnTo(returnTo);
+  const appOrigin = sanitizeOAuthOrigin(origin);
 
   logOAuthDiagnostic("oauth_callback_received", {
     hasCode: Boolean(code),
-    hasState: Boolean(rawState),
+    hasState: Boolean(rawStateStr),
+    stateValid,
     userId,
     appOrigin,
     returnTo: safeReturnTo,
@@ -10823,12 +10844,12 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
     return res.redirect(302, cancelTarget);
   }
 
-  if (!code || !rawState) {
-    logOAuthDiagnostic("oauth_error", { error: "Missing authorization code or state parameter." });
+  if (!code || !rawStateStr || !stateValid) {
+    logOAuthDiagnostic("oauth_error", { error: "Missing or invalid OAuth state/code parameter." });
 
     const errorTarget = appOrigin 
-      ? `${appOrigin}${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Missing OAuth parameters")}`
-      : `${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Missing OAuth parameters")}`;
+      ? `${appOrigin}${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Invalid or expired OAuth session. Please try connecting again.")}`
+      : `${safeReturnTo}?oauth_status=error&error_message=${encodeURIComponent("Invalid or expired OAuth session. Please try connecting again.")}`;
 
     return res.redirect(302, errorTarget);
   }
@@ -10837,23 +10858,23 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
 
   // Redirect directly to the active ThreadsWorks application with the authorization CODE
   const redirectTarget = appOrigin 
-    ? `${appOrigin}${safeReturnTo}?code=${encodeURIComponent(String(code))}`
-    : `${safeReturnTo}?code=${encodeURIComponent(String(code))}`;
+    ? `${appOrigin}${safeReturnTo}?code=${encodeURIComponent(String(code))}&state=${encodeURIComponent(rawStateStr)}`
+    : `${safeReturnTo}?code=${encodeURIComponent(String(code))}&state=${encodeURIComponent(rawStateStr)}`;
 
   return res.redirect(302, redirectTarget);
 });
 
-// 6. Disconnect Threads account (handled on client side, this is a stateless cleanup utility)
+// 6. Disconnect the authenticated account and remove its stored credentials.
 app.post("/api/threads/disconnect", async (req, res) => {
   try {
-    const { userId } = req.body;
-    if (!userId) {
-      return res.status(400).json({ error: "Missing userId parameter" });
-    }
+    const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
+    if (!userId) return;
+    await deleteThreadsConnection(serverDb, userId);
+    threadsCredentialsCache.delete(userId);
     return res.json({ success: true, message: "Disconnected successfully" });
   } catch (err: any) {
-    console.error("Error/Exception disconnecting Threads:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("[ThreadsDisconnect] Credential removal failed:", err?.code || "unknown");
+    return res.status(500).json({ success: false, error: "Could not disconnect Threads. Please try again." });
   }
 });
 
@@ -11644,8 +11665,8 @@ export async function publishToThreads(options: PublishToThreadsOptions): Promis
     }
   }
 
-  // 1. Resolve credentials from in-memory cache or Firestore if not provided directly
-  if (!accessToken || !threadsUserId) {
+  // A different instance may have disconnected this account since the cache was populated.
+  if (!serverDb && (!accessToken || !threadsUserId)) {
     const cachedCreds = threadsCredentialsCache.get(userId);
     if (cachedCreds) {
       accessToken = accessToken || cachedCreds.accessToken;
@@ -11728,6 +11749,19 @@ export async function publishToThreads(options: PublishToThreadsOptions): Promis
       errorType: "AUTH_ERROR",
       isTransient: true
     };
+  }
+
+  // Explicit replies require live reply permission. Self-thread continuation is ordinary publishing.
+  if (replyToId) {
+    const grants = await determineLiveThreadsScopes(accessToken);
+    if (!grants.grantsVerified || !grants.scopes.includes("threads_manage_replies")) {
+      return {
+        success: false,
+        error: "Reply permission is unavailable. Copy your response into Threads or reconnect with reply access when available.",
+        errorType: "AUTH_ERROR",
+        isTransient: !grants.grantsVerified
+      };
+    }
   }
 
   // 2. Parse and clean parts list
@@ -13114,7 +13148,7 @@ app.post("/api/threads/analytics/sync", async (req: express.Request, res: expres
     }
 
     try {
-      await verifyAuthUser(req, String(userId));
+      await verifyAuthUser(req, String(userId), { requiredToken: true });
     } catch (authErr: any) {
       if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
         return res.status(403).json({ success: false, error: "Access Denied: You cannot synchronize analytics for another user." });
@@ -13127,7 +13161,7 @@ app.post("/api/threads/analytics/sync", async (req: express.Request, res: expres
 
     const result = await analyticsService.syncUserAnalytics(String(userId), { maxPosts, forceRefresh });
     if (!result.success) {
-      const statusCode = result.summary?.hasInsightsPermission === false ? 403 : 500;
+      const statusCode = result.retryable ? 503 : result.summary?.hasInsightsPermission === false ? 403 : 500;
       return res.status(statusCode).json(result);
     }
 
@@ -13142,8 +13176,8 @@ app.post("/api/threads/analytics/sync", async (req: express.Request, res: expres
 
     return res.json(result);
   } catch (err: any) {
-    console.error("Error in /api/threads/analytics/sync:", err);
-    return res.status(500).json({ success: false, error: err.message || "Analytics sync failed" });
+    console.error("[AnalyticsSync] Request failed:", err?.code || "unknown");
+    return res.status(500).json({ success: false, error: "Could not synchronize Threads analytics. Please try again." });
   }
 });
 
@@ -13156,7 +13190,7 @@ app.get("/api/threads/analytics/account", async (req: express.Request, res: expr
     }
 
     try {
-      await verifyAuthUser(req, String(userId));
+      await verifyAuthUser(req, String(userId), { requiredToken: true });
     } catch (authErr: any) {
       if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
         return res.status(403).json({ success: false, error: "Access Denied: You cannot view analytics for another user." });
@@ -13182,7 +13216,7 @@ app.get("/api/threads/analytics/posts", async (req: express.Request, res: expres
     }
 
     try {
-      await verifyAuthUser(req, String(userId));
+      await verifyAuthUser(req, String(userId), { requiredToken: true });
     } catch (authErr: any) {
       if (authErr?.message === "FORBIDDEN_USER_MISMATCH") {
         return res.status(403).json({ success: false, error: "Access Denied: You cannot view posts analytics for another user." });

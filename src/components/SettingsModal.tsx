@@ -231,7 +231,10 @@ export default function SettingsModal({
                         Reconnect
                       </button>
                       <button
-                        onClick={() => disconnectThreads()}
+                        onClick={async () => {
+                            const result = await disconnectThreads();
+                            if (!result.success) window.alert(result.error);
+                          }}
                         className="px-3 py-1.5 rounded-xl text-xs font-semibold text-status-danger-text hover:bg-status-danger-bg border border-transparent hover:border-status-danger-border transition cursor-pointer"
                       >
                         Disconnect

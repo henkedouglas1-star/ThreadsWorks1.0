@@ -384,3 +384,12 @@ Permanent chronological log maintained across all AI and human development sessi
     - Subjective content quality feedback (`specificity`, `usefulness`, `voice`, `variety`, `hooks`, `cta`) explicitly separated from measured analytics (`measuredPerformance: null`, zero fake virality scores).
     - Centralized per-channel constraint checking (Threads 500-char parts, optional Instagram draft-only with `externalPublishingSupported: false`, X 280, LinkedIn 3000) and reusable brand art prompts with album reuse & bounded image/retry caps (`429` on cap breach, `403` owner isolation).
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **509/509 PASS** (`tests/contentIntelligencePrompt20.test.ts` 5/5) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+
+
+### Verified release automation reconciliation
+
+Recovered the original local implementation and integrated its publishing, freshness, and rollback safeguards into the existing West1 preview and production workflows. The release path remains disabled by default and retains both founder approval gates. Resolved dependency audit findings using compatible lockfile updates and scoped Firestore gRPC and Express query-parser overrides. See [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md) for setup and recovery.
+
+### Threads analytics sync and disconnect
+
+Preview QA found a generic sync transport error and a disconnect that did not persist. Disconnect now removes both credential records in one authenticated batch, and connection verification treats a confirmed missing connection as authoritative. Analytics honors its post limit, bounds Meta requests, and distinguishes temporary failures from missing Insights permission. Authenticated preview retesting remains pending.

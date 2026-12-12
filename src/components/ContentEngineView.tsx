@@ -882,7 +882,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     if (!window.confirm("Are you sure you want to disconnect your Meta Threads channel? This will disable direct publishing access.")) {
       return;
     }
-    await disconnectThreads();
+    const result = await disconnectThreads();
+    if (!result.success) window.alert(result.error);
   };
 
   // Save Content Instructions handler
