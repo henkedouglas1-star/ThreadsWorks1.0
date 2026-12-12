@@ -595,19 +595,31 @@
       "depends_on": [
         29
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "bc0a151d3c7c4396a6cd2b580adf64a031834511",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:47:33Z",
-      "checkpoint": "Started Prompt 30 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:51:47Z",
+      "checkpoint": "Prompt 30 engineering_complete: FinanceWorks per-currency reconciliation, Stripe event dedup, correction history, owner-only isolation (541/541 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:51:47Z"
     },
     {
       "id": 31,
