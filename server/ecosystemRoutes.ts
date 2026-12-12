@@ -133,6 +133,11 @@ import {
   reviewModerationReport,
   updateUserSafetyControls
 } from "./communitySafetyService";
+import {
+  PartnerAffiliateError,
+  getPartnerEarningsSummary,
+  recordIdempotentAttribution
+} from "./partnerAffiliateService";
 
 interface AuthedCaller {
   uid: string;
@@ -525,6 +530,36 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not review moderation report." });
+    }
+  });
+
+  // Prompt 26 — Partner Hub & AffiliateWorks (idempotent attribution, partner isolation, zero auto-payout)
+  router.get("/partner-v2/earnings", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const targetPartnerId = typeof req.query.partnerUserId === "string" ? req.query.partnerUserId : caller.uid;
+    try {
+      const summary = await getPartnerEarningsSummary(db, caller.uid, targetPartnerId);
+      return res.json({ success: true, summary });
+    } catch (err) {
+      if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load partner earnings." });
+    }
+  });
+
+  router.post("/partner-v2/attribution", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordIdempotentAttribution(db, {
+        partnerUserId: String(req.body?.partnerUserId || ""),
+        referralCode: String(req.body?.referralCode || ""),
+        referredUserId: caller.uid,
+        consentGranted: req.body?.consentGranted === true,
+        attributionWindowDays: req.body?.attributionWindowDays
+      });
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record partner attribution." });
     }
   });
 

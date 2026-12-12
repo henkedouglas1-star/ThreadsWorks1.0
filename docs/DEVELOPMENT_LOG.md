@@ -419,3 +419,8 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Explicit visibility (`public`/`members`/`private_group`) stripping private emails from public display names, blocking private drafts, and enforcing `404`/`403` on deleted/private posts.
     - Per-user block/mute controls, report queue that never auto-sanctions (`autoSanctioned: false`), role-gated audited moderator review, spam rate limits (`429`), and opt-in deduplicated notifications.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **532/532 PASS** (`tests/communityPrompt25.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 26 — Partner Hub & AffiliateWorks (`engineering_complete`):**
+  - Created `server/partnerAffiliateService.ts`, mounted `/partner-v2/earnings` and `/partner-v2/attribution` in `server/ecosystemRoutes.ts`:
+    - Unified idempotent first-touch attribution requiring explicit consent and blocking self-referrals (`400`) & hijack replays.
+    - Verified-billing-only sandbox commission calculation reading approved config rate (never hardcoding new percentages), clean refund reversals (`status: "reversed"`), strict partner data isolation (`403`), and zero automatic payout execution (`payoutExecutionEnabled: false`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **534/534 PASS** (`tests/partnerAffiliatePrompt26.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
