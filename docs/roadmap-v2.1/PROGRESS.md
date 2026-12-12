@@ -3,7 +3,7 @@
 **Updated:** `2026-12-12T15:10:32Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `22`)  
+**Controller State:** `resume` (next prompt: `22`)  
 **Prompts 14–31 Completed:** **`8 / 18`** (overall 13–31: `9 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
@@ -27,7 +27,7 @@
 | 19 | FunnelWorks | `engineering_complete` | `not_built` | 0/3 | — | `ba301cc` | Prompt 19 engineering_complete: FunnelWorks pages, consent-logged deduplicated CRM lead... |
 | 20 | Content Intelligence | `engineering_complete` | `not_built` | 0/3 | — | `27f2d6d` | Prompt 20 engineering_complete: reproducible idempotent campaign plans, exclusion/opt-o... |
 | 21 | DemandWorks & TopicSniper | `engineering_complete` | `not_built` | 0/3 | — | `aa3356a` | Prompt 21 engineering_complete: DemandWorks & TopicSniper honest empty state, dedup, st... |
-| 22 | Analytics & GrowthWorks | `pending` | `not_built` | 0/3 | — | — | — |
+| 22 | Analytics & GrowthWorks | `in_progress` | `not_built` | 0/3 | — | — | Started Prompt 22 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z |
 | 23 | Connected Application Workflows | `pending` | `not_built` | 0/3 | — | — | — |
 | 24 | Academy | `pending` | `not_built` | 0/3 | — | — | — |
 | 25 | Community | `pending` | `not_built` | 0/3 | — | — | — |
