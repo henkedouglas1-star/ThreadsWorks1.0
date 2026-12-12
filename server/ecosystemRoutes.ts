@@ -117,6 +117,12 @@ import {
   listProjectWorkflowHistory,
   transitionHandoffStatus
 } from "./connectedWorkflowsService";
+import {
+  ACADEMY_FIRST_SALE_LESSONS,
+  AcademyError,
+  completeAcademyLesson,
+  getUserAcademyProgress
+} from "./academyProgressService";
 
 interface AuthedCaller {
   uid: string;
@@ -405,6 +411,34 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof ConnectedWorkflowError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not update workflow handoff." });
+    }
+  });
+
+  // Prompt 24 — Academy First-Sale Staged Paths & Cross-Device Progress
+  router.get("/academy-v2/paths", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const progress = await getUserAcademyProgress(db, caller.uid);
+    return res.json({ success: true, lessons: ACADEMY_FIRST_SALE_LESSONS, progress });
+  });
+
+  router.post("/academy-v2/lessons/:lessonId/complete", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const access = await readMembershipAccess(db, caller.uid);
+      const tier: "free" | "pro" | "club" | "bundle" | "owner" = access.isOwner
+        ? "owner"
+        : access.planIds.some((p) => p.includes("bundle"))
+        ? "bundle"
+        : access.planIds.some((p) => p.includes("club"))
+        ? "club"
+        : access.planIds.length > 0
+        ? "pro"
+        : "free";
+      const progress = await completeAcademyLesson(db, caller.uid, req.params.lessonId, tier, req.body || {});
+      return res.json({ success: true, progress });
+    } catch (err) {
+      if (err instanceof AcademyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record lesson progress." });
     }
   });
 
