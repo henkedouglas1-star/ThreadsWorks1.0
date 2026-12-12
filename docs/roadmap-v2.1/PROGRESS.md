@@ -3,7 +3,7 @@
 **Updated:** `2026-12-12T15:29:20Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `26`)  
+**Controller State:** `resume` (next prompt: `26`)  
 **Prompts 14–31 Completed:** **`12 / 18`** (overall 13–31: `13 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
@@ -31,7 +31,7 @@
 | 23 | Connected Application Workflows | `engineering_complete` | `not_built` | 0/3 | #142 | `d8a2ea1` | Prompt 23 engineering_complete (Milestone 18-23): typed draft handoffs, idempotency, ex... |
 | 24 | Academy | `engineering_complete` | `not_built` | 0/3 | — | `f766e56` | Prompt 24 engineering_complete: first-sale staged Academy lessons, canonical deep links... |
 | 25 | Community | `engineering_complete` | `not_built` | 0/3 | — | `70b0915` | Prompt 25 engineering_complete: Community visibility, block/mute, audited moderation (n... |
-| 26 | Partner Hub & AffiliateWorks | `pending` | `not_built` | 0/3 | — | — | — |
+| 26 | Partner Hub & AffiliateWorks | `in_progress` | `not_built` | 0/3 | — | — | Started Prompt 26 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z |
 | 27 | Unified Account & Mobile Experience | `pending` | `not_built` | 0/3 | — | — | — |
 | 28 | AutomationWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 29 | MeetingWorks & TeamWorks | `pending` | `not_built` | 0/3 | — | — | — |
