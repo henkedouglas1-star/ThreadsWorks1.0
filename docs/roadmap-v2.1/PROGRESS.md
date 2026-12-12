@@ -1,6 +1,6 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-12T15:42:31Z`  
+**Updated:** `2026-12-12T15:42:38Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
 **Controller State:** `eligible` (next prompt: `29`)  
@@ -29,11 +29,11 @@
 | 21 | DemandWorks & TopicSniper | `engineering_complete` | `not_built` | 0/3 | #142 | `aa3356a` | Prompt 21 engineering_complete: DemandWorks & TopicSniper honest empty state, dedup, st... |
 | 22 | Analytics & GrowthWorks | `engineering_complete` | `not_built` | 0/3 | #142 | `0cb32a3` | Prompt 22 engineering_complete: nullable metrics, idempotent 24h snapshots, revoked/rat... |
 | 23 | Connected Application Workflows | `engineering_complete` | `not_built` | 0/3 | #142 | `d8a2ea1` | Prompt 23 engineering_complete (Milestone 18-23): typed draft handoffs, idempotency, ex... |
-| 24 | Academy | `engineering_complete` | `not_built` | 0/3 | — | `f766e56` | Prompt 24 engineering_complete: first-sale staged Academy lessons, canonical deep links... |
-| 25 | Community | `engineering_complete` | `not_built` | 0/3 | — | `70b0915` | Prompt 25 engineering_complete: Community visibility, block/mute, audited moderation (n... |
-| 26 | Partner Hub & AffiliateWorks | `engineering_complete` | `not_built` | 0/3 | — | `6d56d50` | Prompt 26 engineering_complete: Partner Hub & AffiliateWorks idempotent attribution, re... |
-| 27 | Unified Account & Mobile Experience | `engineering_complete` | `not_built` | 0/3 | — | `c71e81a` | Prompt 27 engineering_complete: cross-device preferences, non-destructive migration & c... |
-| 28 | AutomationWorks | `engineering_complete` | `not_built` | 0/3 | — | `d8234d0` | Prompt 28 engineering_complete (Milestone 24-28): safe templates, default-off external ... |
+| 24 | Academy | `engineering_complete` | `not_built` | 0/3 | #143 | `f766e56` | Prompt 24 engineering_complete: first-sale staged Academy lessons, canonical deep links... |
+| 25 | Community | `engineering_complete` | `not_built` | 0/3 | #143 | `70b0915` | Prompt 25 engineering_complete: Community visibility, block/mute, audited moderation (n... |
+| 26 | Partner Hub & AffiliateWorks | `engineering_complete` | `not_built` | 0/3 | #143 | `6d56d50` | Prompt 26 engineering_complete: Partner Hub & AffiliateWorks idempotent attribution, re... |
+| 27 | Unified Account & Mobile Experience | `engineering_complete` | `not_built` | 0/3 | #143 | `c71e81a` | Prompt 27 engineering_complete: cross-device preferences, non-destructive migration & c... |
+| 28 | AutomationWorks | `engineering_complete` | `not_built` | 0/3 | #143 | `d8234d0` | Prompt 28 engineering_complete (Milestone 24-28): safe templates, default-off external ... |
 | 29 | MeetingWorks & TeamWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 30 | FinanceWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 31 | AdsWorks | `pending` | `not_built` | 0/3 | — | — | — |
