@@ -145,6 +145,13 @@ import {
   migrateLocalAccountPreferences,
   updateAccountPreferences
 } from "./accountPreferencesService";
+import {
+  AUTOMATION_SAFE_TEMPLATES,
+  AutomationEngineError,
+  createAutomationRule,
+  executeAutomationTrigger,
+  setAutomationRuleStatus
+} from "./automationEngineService";
 
 interface AuthedCaller {
   uid: string;
@@ -601,6 +608,48 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
 
   router.get("/account/pwa-auth-audit", (_req, res) => {
     return res.json({ success: true, audit: getPwaAuthAuditReport() });
+  });
+
+  // Prompt 28 — AutomationWorks (safe templates, default-off external actions, idempotent bounded execution)
+  router.get("/automations-v2/templates", (_req, res) => {
+    return res.json({ success: true, templates: AUTOMATION_SAFE_TEMPLATES });
+  });
+
+  router.post("/automations-v2/rules", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const rule = await createAutomationRule(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, rule });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create automation rule." });
+    }
+  });
+
+  router.patch("/automations-v2/rules/:id/status", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const status = req.body?.status;
+      if (!["draft", "active", "paused", "disabled"].includes(status)) {
+        return res.status(400).json({ error: "Invalid automation status." });
+      }
+      const rule = await setAutomationRuleStatus(db, caller.uid, req.params.id, status);
+      return res.json({ success: true, rule });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update automation status." });
+    }
+  });
+
+  router.post("/automations-v2/rules/:id/trigger", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await executeAutomationTrigger(db, caller.uid, req.params.id, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not execute automation trigger." });
+    }
   });
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
