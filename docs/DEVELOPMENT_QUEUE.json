@@ -331,19 +331,31 @@
       "depends_on": [
         21
       ],
-      "status": "in_progress",
+      "status": "engineering_complete",
       "attempts": 0,
       "branch": "roadmap/v2.1-integration",
       "pr": null,
       "milestone_pr": null,
-      "commit": null,
-      "tests": null,
+      "commit": "0cb32a3d395ef519213dd88953758a3cf6cf1d93",
+      "tests": {
+        "authentication": "pass",
+        "authorization": "pass",
+        "ci": "pending_milestone_pr",
+        "documentation": "pass",
+        "feature_tests": "pass",
+        "production_build": "pass",
+        "regression": "pass",
+        "responsive": "pass",
+        "server_syntax": "pass",
+        "typescript": "pass"
+      },
       "blockers": [],
       "release_status": "not_built",
       "release_blockers": [],
       "owner": "threadsworks-dev-bot-20261212T150500Z",
-      "updated_at": "2026-12-12T15:10:32Z",
-      "checkpoint": "Started Prompt 22 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z"
+      "updated_at": "2026-12-12T15:14:58Z",
+      "checkpoint": "Prompt 22 engineering_complete: nullable metrics, idempotent 24h snapshots, revoked/rate-limit handling, opt-in deduped alerts, honest disclaimers, growth experiments (526/526 tests, 56/56 layout).",
+      "completed_at": "2026-12-12T15:14:58Z"
     },
     {
       "id": 23,
