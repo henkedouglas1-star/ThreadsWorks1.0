@@ -1,9 +1,9 @@
 # ThreadsWorks V2.1 — Live Development Progress
 
-**Updated:** `2026-12-12T15:19:12Z`  
+**Updated:** `2026-12-12T15:19:30Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `24`)  
+**Controller State:** `resume` (next prompt: `24`)  
 **Prompts 14–31 Completed:** **`10 / 18`** (overall 13–31: `11 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
@@ -29,7 +29,7 @@
 | 21 | DemandWorks & TopicSniper | `engineering_complete` | `not_built` | 0/3 | #142 | `aa3356a` | Prompt 21 engineering_complete: DemandWorks & TopicSniper honest empty state, dedup, st... |
 | 22 | Analytics & GrowthWorks | `engineering_complete` | `not_built` | 0/3 | #142 | `0cb32a3` | Prompt 22 engineering_complete: nullable metrics, idempotent 24h snapshots, revoked/rat... |
 | 23 | Connected Application Workflows | `engineering_complete` | `not_built` | 0/3 | #142 | `d8a2ea1` | Prompt 23 engineering_complete (Milestone 18-23): typed draft handoffs, idempotency, ex... |
-| 24 | Academy | `pending` | `not_built` | 0/3 | — | — | — |
+| 24 | Academy | `in_progress` | `not_built` | 0/3 | — | — | Started Prompt 24 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z |
 | 25 | Community | `pending` | `not_built` | 0/3 | — | — | — |
 | 26 | Partner Hub & AffiliateWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 27 | Unified Account & Mobile Experience | `pending` | `not_built` | 0/3 | — | — | — |
