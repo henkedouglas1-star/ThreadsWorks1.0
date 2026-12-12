@@ -162,6 +162,12 @@ import {
   recordMeetingTranscriptAndSummary,
   revokeTeamMember
 } from "./meetingTeamService";
+import {
+  FinanceLedgerError,
+  correctFinanceLedgerEntry,
+  getOwnerFinanceSummary,
+  recordFinanceLedgerEntry
+} from "./financeLedgerService";
 
 interface AuthedCaller {
   uid: string;
@@ -731,6 +737,48 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not save transcript summary." });
+    }
+  });
+
+  // Prompt 30 — FinanceWorks Owner-Only Ledger & Reconciliation (zero money movement)
+  router.get("/finance-v2/summary", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const targetUserId = typeof req.query.userId === "string" ? req.query.userId : caller.uid;
+    const period = typeof req.query.period === "string" ? req.query.period : undefined;
+    try {
+      const summary = await getOwnerFinanceSummary(db, caller.uid, targetUserId, period);
+      return res.json({ success: true, summary });
+    } catch (err) {
+      if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load finance summary." });
+    }
+  });
+
+  router.post("/finance-v2/entries", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordFinanceLedgerEntry(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record finance entry." });
+    }
+  });
+
+  router.post("/finance-v2/entries/:id/correct", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const entry = await correctFinanceLedgerEntry(
+        db,
+        caller.uid,
+        req.params.id,
+        Number(req.body?.amountCents),
+        String(req.body?.reason || "")
+      );
+      return res.json({ success: true, entry });
+    } catch (err) {
+      if (err instanceof FinanceLedgerError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not correct finance entry." });
     }
   });
 
