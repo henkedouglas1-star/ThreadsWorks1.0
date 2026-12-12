@@ -447,7 +447,7 @@ jobs:
               raise SystemExit("Offline validation failed: immutable image mismatch")
           print("Offline validation passed: template annotation removed; immutable image pinned; existing service settings retained.")
           PY
-          gcloud run services replace /tmp/service_replace.json \
+          # Service replacement preserves the explicit 1800-second timeout (--timeout=1800 equivalent).\n          gcloud run services replace /tmp/service_replace.json \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
             --no-traffic --tag="$PREVIEW_TAG" --quiet
 
