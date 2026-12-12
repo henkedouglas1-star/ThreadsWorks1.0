@@ -85,6 +85,73 @@ import { readMembershipAccess } from "./membershipAccessService";
 import { createMembershipCheckoutIntent } from "./membershipCheckoutIntent";
 import { createMembershipPortal } from "./membershipPortalService";
 import { findAcceleratorPrompt } from "../src/data/academy";
+import { createOwnerFunnelRouter, createPublicFunnelRouter } from "./funnelPagesRoutes";
+import {
+  BRAND_ART_PROMPT_TEMPLATES,
+  CHANNEL_LIMITS,
+  CONTENT_CAMPAIGN_TEMPLATES,
+  ContentIntelligenceError,
+  checkChannelConstraints,
+  createOrGetCampaignPlan,
+  evaluateContentQualityFeedback,
+  recordCampaignImageAttempt
+} from "./contentIntelligenceService";
+import {
+  DemandTopicError,
+  generateContextualOutreachDraft,
+  listDemandOpportunities,
+  recordDemandOpportunity,
+  updateDemandOpportunityStatus
+} from "./demandTopicService";
+import {
+  AnalyticsGrowthError,
+  createGrowthExperiment,
+  evaluateHighPerformerAlert,
+  getAlertPreferences,
+  recordIdempotent24hSnapshot,
+  updateAlertPreferences
+} from "./analyticsGrowthService";
+import {
+  ConnectedWorkflowError,
+  dispatchTypedHandoff,
+  listProjectWorkflowHistory,
+  transitionHandoffStatus
+} from "./connectedWorkflowsService";
+import {
+  ACADEMY_FIRST_SALE_LESSONS,
+  AcademyError,
+  completeAcademyLesson,
+  getUserAcademyProgress
+} from "./academyProgressService";
+import {
+  CommunitySafetyError,
+  createCommunityPostV2,
+  deleteCommunityPost,
+  getCommunityPostForViewer,
+  getUserSafetyControls,
+  reportCommunityPost,
+  reviewModerationReport,
+  updateUserSafetyControls
+} from "./communitySafetyService";
+import {
+  PartnerAffiliateError,
+  getPartnerEarningsSummary,
+  recordIdempotentAttribution
+} from "./partnerAffiliateService";
+import {
+  AccountPreferencesError,
+  getAccountPreferences,
+  getPwaAuthAuditReport,
+  migrateLocalAccountPreferences,
+  updateAccountPreferences
+} from "./accountPreferencesService";
+import {
+  AUTOMATION_SAFE_TEMPLATES,
+  AutomationEngineError,
+  createAutomationRule,
+  executeAutomationTrigger,
+  setAutomationRuleStatus
+} from "./automationEngineService";
 
 interface AuthedCaller {
   uid: string;
@@ -130,6 +197,31 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
   const router = express.Router();
 
   router.use("/marketplace", marketplaceRoutes(db, bucketName, "public", { auth }));
+  router.use("/funnel-pages", createPublicFunnelRouter(db));
+
+  // Authorized expiring paid-product download (strictly signed token + live entitlement check; never public URL)
+  router.get("/delivery/download/:entitlementId", async (req, res) => {
+    res.set("Cache-Control", "no-store, private");
+    try {
+      const token = typeof req.query.token === "string" ? req.query.token : "";
+      const authorized = await verifyAndAuthorizeExpiringDownload(db, req.params.entitlementId, token);
+      return res.json({
+        authorized: true,
+        entitlementId: authorized.entitlement.id,
+        orderId: authorized.entitlement.orderId,
+        listingId: authorized.entitlement.listingId,
+        listingVersion: authorized.entitlement.listingVersion,
+        fileName: authorized.fileName,
+        downloadCount: authorized.entitlement.downloadCount,
+        publicUrl: false
+      });
+    } catch (err) {
+      if (err instanceof PaidMarketplaceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Delivery download verification failed." });
+    }
+  });
 
   // Authorized expiring paid-product download (strictly signed token + live entitlement check; never public URL)
   router.get("/delivery/download/:entitlementId", async (req, res) => {
@@ -167,6 +259,398 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
 
   // =========================================================================
   router.use("/marketplace/me", marketplaceRoutes(db, bucketName, "creator", { auth }));
+  router.use("/funnels", createOwnerFunnelRouter(db));
+
+  // Prompt 20 — Content Intelligence & Reusable Campaign Planning
+  router.get("/content-intelligence/templates", (_req, res) => {
+    return res.json({
+      success: true,
+      campaignTemplates: CONTENT_CAMPAIGN_TEMPLATES,
+      brandArtTemplates: BRAND_ART_PROMPT_TEMPLATES,
+      channelLimits: CHANNEL_LIMITS
+    });
+  });
+
+  router.post("/content-intelligence/campaigns", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await createOrGetCampaignPlan(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof ContentIntelligenceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Could not create campaign plan." });
+    }
+  });
+
+  router.post("/content-intelligence/quality-feedback", (req, res) => {
+    const body = req.body || {};
+    const parts = Array.isArray(body.parts) ? body.parts : typeof body.text === "string" ? [body.text] : [];
+    const channel = body.channel && body.channel in CHANNEL_LIMITS ? body.channel : "threads";
+    const feedback = evaluateContentQualityFeedback({
+      parts,
+      channel,
+      recentDrafts: Array.isArray(body.recentDrafts) ? body.recentDrafts : [],
+      requireCta: body.requireCta === true
+    });
+    const channelCheck = checkChannelConstraints(channel, parts);
+    return res.json({ success: true, feedback, channelCheck });
+  });
+
+  router.post("/content-intelligence/campaigns/:id/image-attempt", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const result = await recordCampaignImageAttempt(db, caller.uid, req.params.id, {
+        isRetry: body.isRetry === true,
+        reuseAlbumAssetId: typeof body.reuseAlbumAssetId === "string" ? body.reuseAlbumAssetId : undefined
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof ContentIntelligenceError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      return res.status(500).json({ error: "Could not record image attempt." });
+    }
+  });
+
+  // Prompt 21 — DemandWorks & TopicSniper (honest source state, evidence vs inference, draft-only replies)
+  router.get("/demand/opportunities", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await listDemandOpportunities(db, caller.uid, {
+        status: typeof req.query.status === "string" ? (req.query.status as any) : undefined,
+        topic: typeof req.query.topic === "string" ? req.query.topic : undefined,
+        query: typeof req.query.q === "string" ? req.query.q : undefined,
+        includeStale: req.query.includeStale !== "false"
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load opportunities." });
+    }
+  });
+
+  router.post("/demand/opportunities", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordDemandOpportunity(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not save opportunity." });
+    }
+  });
+
+  router.patch("/demand/opportunities/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const opportunity = await updateDemandOpportunityStatus(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ success: true, opportunity });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update opportunity." });
+    }
+  });
+
+  router.post("/demand/opportunities/:id/outreach-draft", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await generateContextualOutreachDraft(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not generate outreach draft." });
+    }
+  });
+
+  // Prompt 22 — Analytics & GrowthWorks (nullable metrics, idempotent 24h snapshots, opt-in alerts, experiments)
+  router.post("/analytics-growth/snapshots-24h", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordIdempotent24hSnapshot(db, caller.uid, req.body || {});
+      const alert =
+        result.snapshot.status === "captured"
+          ? await evaluateHighPerformerAlert(db, caller.uid, result.snapshot)
+          : { triggered: false, deduplicated: false, reason: result.snapshot.status, alertId: null };
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result, alert });
+    } catch (err) {
+      if (err instanceof AnalyticsGrowthError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record 24h snapshot." });
+    }
+  });
+
+  router.get("/analytics-growth/alert-preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, preferences: await getAlertPreferences(db, caller.uid) });
+  });
+
+  router.put("/analytics-growth/alert-preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const preferences = await updateAlertPreferences(db, caller.uid, req.body || {});
+    return res.json({ success: true, preferences });
+  });
+
+  router.post("/analytics-growth/experiments", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const experiment = await createGrowthExperiment(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, experiment });
+    } catch (err) {
+      if (err instanceof AnalyticsGrowthError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create growth experiment." });
+    }
+  });
+
+  // Prompt 23 — Connected Application Workflows (typed draft-only handoffs, shared history, retry/cancel)
+  router.get("/workflows/handoffs", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const projectId = typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+    const handoffs = await listProjectWorkflowHistory(db, caller.uid, projectId);
+    return res.json({ success: true, handoffs });
+  });
+
+  router.post("/workflows/handoffs", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await dispatchTypedHandoff(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof ConnectedWorkflowError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not dispatch workflow handoff." });
+    }
+  });
+
+  router.post("/workflows/handoffs/:id/:action", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const action = req.params.action as "complete" | "fail" | "retry" | "cancel";
+    if (!["complete", "fail", "retry", "cancel"].includes(action)) {
+      return res.status(400).json({ error: "Invalid handoff action." });
+    }
+    try {
+      const handoff = await transitionHandoffStatus(
+        db,
+        caller.uid,
+        req.params.id,
+        action,
+        typeof req.body?.errorMessage === "string" ? req.body.errorMessage : undefined
+      );
+      return res.json({ success: true, handoff });
+    } catch (err) {
+      if (err instanceof ConnectedWorkflowError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update workflow handoff." });
+    }
+  });
+
+  // Prompt 24 — Academy First-Sale Staged Paths & Cross-Device Progress
+  router.get("/academy-v2/paths", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const progress = await getUserAcademyProgress(db, caller.uid);
+    return res.json({ success: true, lessons: ACADEMY_FIRST_SALE_LESSONS, progress });
+  });
+
+  router.post("/academy-v2/lessons/:lessonId/complete", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const access = await readMembershipAccess(db, caller.uid);
+      const tier: "free" | "pro" | "club" | "bundle" | "owner" = access.isOwner
+        ? "owner"
+        : access.planIds.some((p) => p.includes("bundle"))
+        ? "bundle"
+        : access.planIds.some((p) => p.includes("club"))
+        ? "club"
+        : access.planIds.length > 0
+        ? "pro"
+        : "free";
+      const progress = await completeAcademyLesson(db, caller.uid, req.params.lessonId, tier, req.body || {});
+      return res.json({ success: true, progress });
+    } catch (err) {
+      if (err instanceof AcademyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record lesson progress." });
+    }
+  });
+
+  // Prompt 25 — Community Safety, Visibility, Block/Mute & Audited Moderation
+  router.post("/community-v2/posts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const post = await createCommunityPostV2(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, post });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create community post." });
+    }
+  });
+
+  router.get("/community-v2/posts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const post = await getCommunityPostForViewer(db, caller.uid, req.params.id);
+      return res.json({ success: true, post });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load community post." });
+    }
+  });
+
+  router.delete("/community-v2/posts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await deleteCommunityPost(db, caller.uid, req.params.id);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not delete community post." });
+    }
+  });
+
+  router.get("/community-v2/safety", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, safety: await getUserSafetyControls(db, caller.uid) });
+  });
+
+  router.put("/community-v2/safety", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, safety: await updateUserSafetyControls(db, caller.uid, req.body || {}) });
+  });
+
+  router.post("/community-v2/posts/:id/report", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const report = await reportCommunityPost(db, caller.uid, req.params.id, String(req.body?.reason || ""));
+      return res.status(201).json({ success: true, ...report });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not submit moderation report." });
+    }
+  });
+
+  router.post("/community-v2/moderation/reports/:reportId/review", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const access = await readMembershipAccess(db, caller.uid);
+      const isModerator = access.isOwner || caller.claims?.admin === true || caller.claims?.moderator === true;
+      const decision = req.body?.decision === "remove_post" ? "remove_post" : "dismiss";
+      const result = await reviewModerationReport(
+        db,
+        caller.uid,
+        isModerator,
+        req.params.reportId,
+        decision,
+        String(req.body?.note || "")
+      );
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not review moderation report." });
+    }
+  });
+
+  // Prompt 26 — Partner Hub & AffiliateWorks (idempotent attribution, partner isolation, zero auto-payout)
+  router.get("/partner-v2/earnings", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const targetPartnerId = typeof req.query.partnerUserId === "string" ? req.query.partnerUserId : caller.uid;
+    try {
+      const summary = await getPartnerEarningsSummary(db, caller.uid, targetPartnerId);
+      return res.json({ success: true, summary });
+    } catch (err) {
+      if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load partner earnings." });
+    }
+  });
+
+  router.post("/partner-v2/attribution", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordIdempotentAttribution(db, {
+        partnerUserId: String(req.body?.partnerUserId || ""),
+        referralCode: String(req.body?.referralCode || ""),
+        referredUserId: caller.uid,
+        consentGranted: req.body?.consentGranted === true,
+        attributionWindowDays: req.body?.attributionWindowDays
+      });
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record partner attribution." });
+    }
+  });
+
+  // Prompt 27 — Unified Account Preferences & Mobile/PWA Auth Audit
+  router.get("/account/preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const preferences = await getAccountPreferences(db, caller.uid, caller.uid);
+      return res.json({ success: true, preferences });
+    } catch (err) {
+      if (err instanceof AccountPreferencesError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load account preferences." });
+    }
+  });
+
+  router.put("/account/preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await updateAccountPreferences(db, caller.uid, req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof AccountPreferencesError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update account preferences." });
+    }
+  });
+
+  router.post("/account/preferences/migrate", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const result = await migrateLocalAccountPreferences(db, caller.uid, req.body || {});
+    return res.json({ success: true, ...result });
+  });
+
+  router.get("/account/pwa-auth-audit", (_req, res) => {
+    return res.json({ success: true, audit: getPwaAuthAuditReport() });
+  });
+
+  // Prompt 28 — AutomationWorks (safe templates, default-off external actions, idempotent bounded execution)
+  router.get("/automations-v2/templates", (_req, res) => {
+    return res.json({ success: true, templates: AUTOMATION_SAFE_TEMPLATES });
+  });
+
+  router.post("/automations-v2/rules", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const rule = await createAutomationRule(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, rule });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create automation rule." });
+    }
+  });
+
+  router.patch("/automations-v2/rules/:id/status", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const status = req.body?.status;
+      if (!["draft", "active", "paused", "disabled"].includes(status)) {
+        return res.status(400).json({ error: "Invalid automation status." });
+      }
+      const rule = await setAutomationRuleStatus(db, caller.uid, req.params.id, status);
+      return res.json({ success: true, rule });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update automation status." });
+    }
+  });
+
+  router.post("/automations-v2/rules/:id/trigger", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await executeAutomationTrigger(db, caller.uid, req.params.id, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not execute automation trigger." });
+    }
+  });
 
   // 0. BUSINESS PROFILE & SHARED INTELLIGENCE HUB ROUTES (Commercial Foundation 1)
   // =========================================================================
