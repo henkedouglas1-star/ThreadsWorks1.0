@@ -393,3 +393,9 @@ Recovered the original local implementation and integrated its publishing, fresh
 ### Threads analytics sync and disconnect
 
 Preview QA found a generic sync transport error and a disconnect that did not persist. Disconnect now removes both credential records in one authenticated batch, and connection verification treats a confirmed missing connection as authoritative. Analytics honors its post limit, bounds Meta requests, and distinguishes temporary failures from missing Insights permission. Authenticated preview retesting remains pending.
+- **Prompt 21 — DemandWorks & TopicSniper (`engineering_complete`):**
+  - Created `server/demandTopicService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/demand/opportunities`, `/demand/opportunities/:id`, `/demand/opportunities/:id/outreach-draft`):
+    - Honest empty external-source state (`scrapingDisabled: true`, manual input fallback).
+    - Opportunity records strictly separating observed evidence from inferred intent signals, with explainable relevance/freshness ranking (zero fabricated purchase probability) and automatic stale evidence labeling (> 14 days).
+    - Per-user URL/text deduplication, keyword exclusions, search/filter/save/dismiss, owner isolation (`403`), rate limiting (`429`), draft-only contextual replies (`sent: false`), and optional explicit CRM promotion into canonical `crm_contacts`.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **523/523 PASS** (`tests/demandTopicPrompt21.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.

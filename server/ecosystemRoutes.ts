@@ -96,6 +96,13 @@ import {
   evaluateContentQualityFeedback,
   recordCampaignImageAttempt
 } from "./contentIntelligenceService";
+import {
+  DemandTopicError,
+  generateContextualOutreachDraft,
+  listDemandOpportunities,
+  recordDemandOpportunity,
+  updateDemandOpportunityStatus
+} from "./demandTopicService";
 
 interface AuthedCaller {
   uid: string;
@@ -256,6 +263,56 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
         return res.status(err.status).json({ error: err.message, code: err.code });
       }
       return res.status(500).json({ error: "Could not record image attempt." });
+    }
+  });
+
+  // Prompt 21 — DemandWorks & TopicSniper (honest source state, evidence vs inference, draft-only replies)
+  router.get("/demand/opportunities", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await listDemandOpportunities(db, caller.uid, {
+        status: typeof req.query.status === "string" ? (req.query.status as any) : undefined,
+        topic: typeof req.query.topic === "string" ? req.query.topic : undefined,
+        query: typeof req.query.q === "string" ? req.query.q : undefined,
+        includeStale: req.query.includeStale !== "false"
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load opportunities." });
+    }
+  });
+
+  router.post("/demand/opportunities", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordDemandOpportunity(db, caller.uid, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not save opportunity." });
+    }
+  });
+
+  router.patch("/demand/opportunities/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const opportunity = await updateDemandOpportunityStatus(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ success: true, opportunity });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update opportunity." });
+    }
+  });
+
+  router.post("/demand/opportunities/:id/outreach-draft", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await generateContextualOutreachDraft(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof DemandTopicError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not generate outreach draft." });
     }
   });
 
