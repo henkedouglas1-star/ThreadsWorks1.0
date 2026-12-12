@@ -408,7 +408,7 @@ jobs:
           # Cloud Run rejects an empty run.googleapis.com/sources value. Export the
           # current service, remove only the stale revision-template annotation, update
           # the immutable image/env values, and replace the service atomically.
-          gcloud run services describe "$CLOUD_RUN_SERVICE" \\
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/service_replace.json
           SERVICE_JSON="/tmp/service_replace.json" IMAGE_DIGEST="$IMAGE_DIGEST" ENV_UPDATES="$ENV_UPDATES" python3 - <<'PY'
           import json, os, sys
@@ -447,8 +447,8 @@ jobs:
               raise SystemExit("Offline validation failed: immutable image mismatch")
           print("Offline validation passed: template annotation removed; immutable image pinned; existing service settings retained.")
           PY
-          gcloud run services replace /tmp/service_replace.json \\
-            --project="$GCP_PROJECT" --region="$GCP_REGION" \\
+          gcloud run services replace /tmp/service_replace.json \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
             --no-traffic --tag="$PREVIEW_TAG" --quiet
 
           rm -f /tmp/founder_uid.txt
