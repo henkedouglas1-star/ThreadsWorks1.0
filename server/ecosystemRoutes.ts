@@ -123,6 +123,16 @@ import {
   completeAcademyLesson,
   getUserAcademyProgress
 } from "./academyProgressService";
+import {
+  CommunitySafetyError,
+  createCommunityPostV2,
+  deleteCommunityPost,
+  getCommunityPostForViewer,
+  getUserSafetyControls,
+  reportCommunityPost,
+  reviewModerationReport,
+  updateUserSafetyControls
+} from "./communitySafetyService";
 
 interface AuthedCaller {
   uid: string;
@@ -439,6 +449,82 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof AcademyError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not record lesson progress." });
+    }
+  });
+
+  // Prompt 25 — Community Safety, Visibility, Block/Mute & Audited Moderation
+  router.post("/community-v2/posts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const post = await createCommunityPostV2(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, post });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create community post." });
+    }
+  });
+
+  router.get("/community-v2/posts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const post = await getCommunityPostForViewer(db, caller.uid, req.params.id);
+      return res.json({ success: true, post });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load community post." });
+    }
+  });
+
+  router.delete("/community-v2/posts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await deleteCommunityPost(db, caller.uid, req.params.id);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not delete community post." });
+    }
+  });
+
+  router.get("/community-v2/safety", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, safety: await getUserSafetyControls(db, caller.uid) });
+  });
+
+  router.put("/community-v2/safety", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, safety: await updateUserSafetyControls(db, caller.uid, req.body || {}) });
+  });
+
+  router.post("/community-v2/posts/:id/report", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const report = await reportCommunityPost(db, caller.uid, req.params.id, String(req.body?.reason || ""));
+      return res.status(201).json({ success: true, ...report });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not submit moderation report." });
+    }
+  });
+
+  router.post("/community-v2/moderation/reports/:reportId/review", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const access = await readMembershipAccess(db, caller.uid);
+      const isModerator = access.isOwner || caller.claims?.admin === true || caller.claims?.moderator === true;
+      const decision = req.body?.decision === "remove_post" ? "remove_post" : "dismiss";
+      const result = await reviewModerationReport(
+        db,
+        caller.uid,
+        isModerator,
+        req.params.reportId,
+        decision,
+        String(req.body?.note || "")
+      );
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not review moderation report." });
     }
   });
 

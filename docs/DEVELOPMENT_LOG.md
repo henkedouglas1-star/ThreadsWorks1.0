@@ -414,3 +414,8 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
   - Created `server/academyProgressService.ts`, mounted `/academy-v2/paths` and `/academy-v2/lessons/:lessonId/complete` in `server/ecosystemRoutes.ts`, preserving existing `src/data/academy.ts` courses untouched:
     - First-sale-staged lessons with canonical `/apps/*` assignment deep links, cross-device progress persistence (`academy_user_progress/{userId}`), server-side entitlement checks (`free`/`pro`/`club`/`bundle`/`owner`), and explicit `countsAsVerifiedSale: false` separation.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **530/530 PASS** (`tests/academyPrompt24.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 25 — Community (`engineering_complete`):**
+  - Created `server/communitySafetyService.ts`, mounted 7 authenticated routes in `server/ecosystemRoutes.ts` (`/community-v2/posts*`, `/community-v2/safety`, `/community-v2/posts/:id/report`, `/community-v2/moderation/reports/:reportId/review`):
+    - Explicit visibility (`public`/`members`/`private_group`) stripping private emails from public display names, blocking private drafts, and enforcing `404`/`403` on deleted/private posts.
+    - Per-user block/mute controls, report queue that never auto-sanctions (`autoSanctioned: false`), role-gated audited moderator review, spam rate limits (`429`), and opt-in deduplicated notifications.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **532/532 PASS** (`tests/communityPrompt25.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
