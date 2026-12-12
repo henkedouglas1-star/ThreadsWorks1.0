@@ -117,6 +117,41 @@ import {
   listProjectWorkflowHistory,
   transitionHandoffStatus
 } from "./connectedWorkflowsService";
+import {
+  ACADEMY_FIRST_SALE_LESSONS,
+  AcademyError,
+  completeAcademyLesson,
+  getUserAcademyProgress
+} from "./academyProgressService";
+import {
+  CommunitySafetyError,
+  createCommunityPostV2,
+  deleteCommunityPost,
+  getCommunityPostForViewer,
+  getUserSafetyControls,
+  reportCommunityPost,
+  reviewModerationReport,
+  updateUserSafetyControls
+} from "./communitySafetyService";
+import {
+  PartnerAffiliateError,
+  getPartnerEarningsSummary,
+  recordIdempotentAttribution
+} from "./partnerAffiliateService";
+import {
+  AccountPreferencesError,
+  getAccountPreferences,
+  getPwaAuthAuditReport,
+  migrateLocalAccountPreferences,
+  updateAccountPreferences
+} from "./accountPreferencesService";
+import {
+  AUTOMATION_SAFE_TEMPLATES,
+  AutomationEngineError,
+  createAutomationRule,
+  executeAutomationTrigger,
+  setAutomationRuleStatus
+} from "./automationEngineService";
 
 interface AuthedCaller {
   uid: string;
@@ -405,6 +440,215 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof ConnectedWorkflowError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not update workflow handoff." });
+    }
+  });
+
+  // Prompt 24 — Academy First-Sale Staged Paths & Cross-Device Progress
+  router.get("/academy-v2/paths", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const progress = await getUserAcademyProgress(db, caller.uid);
+    return res.json({ success: true, lessons: ACADEMY_FIRST_SALE_LESSONS, progress });
+  });
+
+  router.post("/academy-v2/lessons/:lessonId/complete", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const access = await readMembershipAccess(db, caller.uid);
+      const tier: "free" | "pro" | "club" | "bundle" | "owner" = access.isOwner
+        ? "owner"
+        : access.planIds.some((p) => p.includes("bundle"))
+        ? "bundle"
+        : access.planIds.some((p) => p.includes("club"))
+        ? "club"
+        : access.planIds.length > 0
+        ? "pro"
+        : "free";
+      const progress = await completeAcademyLesson(db, caller.uid, req.params.lessonId, tier, req.body || {});
+      return res.json({ success: true, progress });
+    } catch (err) {
+      if (err instanceof AcademyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record lesson progress." });
+    }
+  });
+
+  // Prompt 25 — Community Safety, Visibility, Block/Mute & Audited Moderation
+  router.post("/community-v2/posts", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const post = await createCommunityPostV2(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, post });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create community post." });
+    }
+  });
+
+  router.get("/community-v2/posts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const post = await getCommunityPostForViewer(db, caller.uid, req.params.id);
+      return res.json({ success: true, post });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load community post." });
+    }
+  });
+
+  router.delete("/community-v2/posts/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await deleteCommunityPost(db, caller.uid, req.params.id);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not delete community post." });
+    }
+  });
+
+  router.get("/community-v2/safety", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, safety: await getUserSafetyControls(db, caller.uid) });
+  });
+
+  router.put("/community-v2/safety", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    return res.json({ success: true, safety: await updateUserSafetyControls(db, caller.uid, req.body || {}) });
+  });
+
+  router.post("/community-v2/posts/:id/report", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const report = await reportCommunityPost(db, caller.uid, req.params.id, String(req.body?.reason || ""));
+      return res.status(201).json({ success: true, ...report });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not submit moderation report." });
+    }
+  });
+
+  router.post("/community-v2/moderation/reports/:reportId/review", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const access = await readMembershipAccess(db, caller.uid);
+      const isModerator = access.isOwner || caller.claims?.admin === true || caller.claims?.moderator === true;
+      const decision = req.body?.decision === "remove_post" ? "remove_post" : "dismiss";
+      const result = await reviewModerationReport(
+        db,
+        caller.uid,
+        isModerator,
+        req.params.reportId,
+        decision,
+        String(req.body?.note || "")
+      );
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof CommunitySafetyError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not review moderation report." });
+    }
+  });
+
+  // Prompt 26 — Partner Hub & AffiliateWorks (idempotent attribution, partner isolation, zero auto-payout)
+  router.get("/partner-v2/earnings", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const targetPartnerId = typeof req.query.partnerUserId === "string" ? req.query.partnerUserId : caller.uid;
+    try {
+      const summary = await getPartnerEarningsSummary(db, caller.uid, targetPartnerId);
+      return res.json({ success: true, summary });
+    } catch (err) {
+      if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load partner earnings." });
+    }
+  });
+
+  router.post("/partner-v2/attribution", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await recordIdempotentAttribution(db, {
+        partnerUserId: String(req.body?.partnerUserId || ""),
+        referralCode: String(req.body?.referralCode || ""),
+        referredUserId: caller.uid,
+        consentGranted: req.body?.consentGranted === true,
+        attributionWindowDays: req.body?.attributionWindowDays
+      });
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof PartnerAffiliateError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not record partner attribution." });
+    }
+  });
+
+  // Prompt 27 — Unified Account Preferences & Mobile/PWA Auth Audit
+  router.get("/account/preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const preferences = await getAccountPreferences(db, caller.uid, caller.uid);
+      return res.json({ success: true, preferences });
+    } catch (err) {
+      if (err instanceof AccountPreferencesError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load account preferences." });
+    }
+  });
+
+  router.put("/account/preferences", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await updateAccountPreferences(db, caller.uid, req.body || {});
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof AccountPreferencesError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update account preferences." });
+    }
+  });
+
+  router.post("/account/preferences/migrate", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    const result = await migrateLocalAccountPreferences(db, caller.uid, req.body || {});
+    return res.json({ success: true, ...result });
+  });
+
+  router.get("/account/pwa-auth-audit", (_req, res) => {
+    return res.json({ success: true, audit: getPwaAuthAuditReport() });
+  });
+
+  // Prompt 28 — AutomationWorks (safe templates, default-off external actions, idempotent bounded execution)
+  router.get("/automations-v2/templates", (_req, res) => {
+    return res.json({ success: true, templates: AUTOMATION_SAFE_TEMPLATES });
+  });
+
+  router.post("/automations-v2/rules", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const rule = await createAutomationRule(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, rule });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create automation rule." });
+    }
+  });
+
+  router.patch("/automations-v2/rules/:id/status", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const status = req.body?.status;
+      if (!["draft", "active", "paused", "disabled"].includes(status)) {
+        return res.status(400).json({ error: "Invalid automation status." });
+      }
+      const rule = await setAutomationRuleStatus(db, caller.uid, req.params.id, status);
+      return res.json({ success: true, rule });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not update automation status." });
+    }
+  });
+
+  router.post("/automations-v2/rules/:id/trigger", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const result = await executeAutomationTrigger(db, caller.uid, req.params.id, req.body || {});
+      return res.status(result.deduplicated ? 200 : 201).json({ success: true, ...result });
+    } catch (err) {
+      if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not execute automation trigger." });
     }
   });
 
