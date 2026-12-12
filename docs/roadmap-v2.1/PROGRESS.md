@@ -3,7 +3,7 @@
 **Updated:** `2026-12-12T15:42:38Z`  
 **Execution Mode:** `continuous_integration`  
 **Queue Enabled (`main`):** `true`  
-**Controller State:** `eligible` (next prompt: `29`)  
+**Controller State:** `resume` (next prompt: `29`)  
 **Prompts 14–31 Completed:** **`15 / 18`** (overall 13–31: `16 / 19`)  
 **Integration Branch:** `roadmap/v2.1-integration`  
 **Milestone PR Boundaries:** `15, 17, 23, 28, 31`  
@@ -34,6 +34,6 @@
 | 26 | Partner Hub & AffiliateWorks | `engineering_complete` | `not_built` | 0/3 | #143 | `6d56d50` | Prompt 26 engineering_complete: Partner Hub & AffiliateWorks idempotent attribution, re... |
 | 27 | Unified Account & Mobile Experience | `engineering_complete` | `not_built` | 0/3 | #143 | `c71e81a` | Prompt 27 engineering_complete: cross-device preferences, non-destructive migration & c... |
 | 28 | AutomationWorks | `engineering_complete` | `not_built` | 0/3 | #143 | `d8234d0` | Prompt 28 engineering_complete (Milestone 24-28): safe templates, default-off external ... |
-| 29 | MeetingWorks & TeamWorks | `pending` | `not_built` | 0/3 | — | — | — |
+| 29 | MeetingWorks & TeamWorks | `in_progress` | `not_built` | 0/3 | — | — | Started Prompt 29 on roadmap/v2.1-integration by threadsworks-dev-bot-20261212T150500Z |
 | 30 | FinanceWorks | `pending` | `not_built` | 0/3 | — | — | — |
 | 31 | AdsWorks | `pending` | `not_built` | 0/3 | — | — | — |
