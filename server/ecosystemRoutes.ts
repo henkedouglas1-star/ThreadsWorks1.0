@@ -152,6 +152,16 @@ import {
   executeAutomationTrigger,
   setAutomationRuleStatus
 } from "./automationEngineService";
+import {
+  MeetingTeamError,
+  createMeetingSession,
+  createTeamWorkspace,
+  getMeetingMediaInfrastructureStatus,
+  getMeetingSession,
+  inviteTeamMember,
+  recordMeetingTranscriptAndSummary,
+  revokeTeamMember
+} from "./meetingTeamService";
 
 interface AuthedCaller {
   uid: string;
@@ -649,6 +659,78 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
     } catch (err) {
       if (err instanceof AutomationEngineError) return res.status(err.status).json({ error: err.message, code: err.code });
       return res.status(500).json({ error: "Could not execute automation trigger." });
+    }
+  });
+
+  // Prompt 29 — MeetingWorks & TeamWorks (links/agenda/notes, recording consent, least-privilege roles)
+  router.get("/meeting-team/media-status", (_req, res) => {
+    return res.json({ success: true, media: getMeetingMediaInfrastructureStatus() });
+  });
+
+  router.post("/meeting-team/workspaces", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const workspace = await createTeamWorkspace(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, workspace });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create workspace." });
+    }
+  });
+
+  router.post("/meeting-team/workspaces/:id/invite", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const role = req.body?.role === "admin" || req.body?.role === "member" ? req.body.role : "viewer";
+      const workspace = await inviteTeamMember(db, caller.uid, req.params.id, String(req.body?.userId || ""), role);
+      return res.json({ success: true, workspace });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not invite team member." });
+    }
+  });
+
+  router.post("/meeting-team/workspaces/:id/revoke", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const workspace = await revokeTeamMember(db, caller.uid, req.params.id, String(req.body?.userId || ""));
+      return res.json({ success: true, workspace });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not revoke team member." });
+    }
+  });
+
+  router.post("/meeting-team/meetings", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const meeting = await createMeetingSession(db, caller.uid, req.body || {});
+      return res.status(201).json({ success: true, meeting });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not create meeting." });
+    }
+  });
+
+  router.get("/meeting-team/meetings/:id", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const meeting = await getMeetingSession(db, caller.uid, req.params.id);
+      return res.json({ success: true, meeting });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not load meeting." });
+    }
+  });
+
+  router.post("/meeting-team/meetings/:id/transcript", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const meeting = await recordMeetingTranscriptAndSummary(db, caller.uid, req.params.id, req.body || {});
+      return res.json({ success: true, meeting });
+    } catch (err) {
+      if (err instanceof MeetingTeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+      return res.status(500).json({ error: "Could not save transcript summary." });
     }
   });
 
