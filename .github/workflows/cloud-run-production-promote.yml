@@ -256,7 +256,6 @@ jobs:
           TARGET_REV="$TARGET_REVISION"
           WORKERS_DISABLED="${{ steps.inspect.outputs.workers_disabled }}"
           TARGET_IMAGE="${{ steps.inspect.outputs.target_image }}"
-          TARGET_TIMEOUT="${{ steps.inspect.outputs.target_timeout }}"
           PREVIOUS_REV="${{ steps.inspect.outputs.rollback_revision }}"
 
           if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
@@ -281,44 +280,123 @@ jobs:
           fi
 
           if [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
-            if [ -n "$EXPECTED_IMAGE" ]; then
-              echo "Creating production candidate from the exact approved immutable digest (no rebuild)..."
-              TARGET_IMAGE="$EXPECTED_IMAGE"
+            TARGET_IMAGE="${EXPECTED_IMAGE:-$TARGET_IMAGE}"
+            # Manifest replacement is the supported equivalent of --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS.
+            CANDIDATE_REV="threadsworks-prod-${GITHUB_RUN_ID}"
+            echo "Exporting current Cloud Run service for atomic source-to-image migration..."
+            gcloud run services describe "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=export > /tmp/service.yaml
+            TARGET_IMAGE="$TARGET_IMAGE" SOURCE_COMMIT="$SOURCE_COMMIT" CANDIDATE_REV="$CANDIDATE_REV" PREVIOUS_REV="$PREVIOUS_REV" ruby <<'RUBY'
+          require "yaml"
+
+          file = "/tmp/service.yaml"
+          service = YAML.unsafe_load_file(file)
+          target_image = ENV.fetch("TARGET_IMAGE")
+          source_commit = ENV.fetch("SOURCE_COMMIT", "")
+          candidate_rev = ENV.fetch("CANDIDATE_REV")
+          previous_rev = ENV.fetch("PREVIOUS_REV")
+
+          metadata = service.fetch("metadata")
+          %w[resourceVersion uid generation creationTimestamp managedFields].each { |key| metadata.delete(key) }
+          service_annotations = (metadata["annotations"] || {}).dup
+          service_annotations.delete("run.googleapis.com/sources")
+          metadata["annotations"] = service_annotations unless service_annotations.empty?
+
+          spec = service.fetch("spec")
+          template = spec.fetch("template")
+          template_metadata = (template["metadata"] || {}).dup
+          template_annotations = (template_metadata["annotations"] || {}).dup
+          template_annotations.delete("run.googleapis.com/sources")
+          template_metadata["annotations"] = template_annotations unless template_annotations.empty?
+          template_metadata["name"] = candidate_rev
+          template["metadata"] = template_metadata
+
+          template_spec = template.fetch("spec")
+          containers = template_spec.fetch("containers")
+          raise "No application container in exported service" if containers.empty?
+          containers.first["image"] = target_image
+          env = Array(containers.first["env"])
+          env.reject! { |entry| entry["name"] == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" }
+          unless source_commit.empty?
+            marker = env.find { |entry| entry["name"] == "THREADSWORKS_COMMIT_SHA" }
+            if marker
+              marker["value"] = source_commit
             else
-              echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
-            fi
-            UPDATE_ARGS=(
-              "--image=$TARGET_IMAGE"
-              "--timeout=$TARGET_TIMEOUT"
-              "--no-traffic"
-              "--tag=prod-candidate"
-            )
-            if [ "$WORKERS_DISABLED" = "true" ]; then
-              UPDATE_ARGS+=(--remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS)
-            fi
-            if [ -n "$SOURCE_COMMIT" ]; then
-              UPDATE_ARGS+=(--update-env-vars=THREADSWORKS_COMMIT_SHA="$SOURCE_COMMIT")
-            fi
-            gcloud run services update "$CLOUD_RUN_SERVICE" \
-              --project="$GCP_PROJECT" \
-              --region="$GCP_REGION" \
-              "${UPDATE_ARGS[@]}" \
-              --quiet
+              env << {"name" => "THREADSWORKS_COMMIT_SHA", "value" => source_commit}
+            end
+          end
+          containers.first["env"] = env
+          template["spec"] = template_spec
+          spec["template"] = template
+
+          traffic = Array(spec["traffic"])
+          serving = traffic.select { |entry| entry["percent"].to_i > 0 }
+          raise "Exported service must have one 100% serving revision: #{traffic.inspect}" unless serving.length == 1 && serving.first["percent"].to_i == 100
+          serving_revision = serving.first["revisionName"]
+          raise "Exported service did not identify current production revision" if serving_revision.nil? || serving_revision.empty?
+          raise "Rollback target changed during replacement preparation" unless serving_revision == previous_rev
+
+          traffic.each do |entry|
+            if entry["latestRevision"] == true
+              entry.delete("latestRevision")
+              entry["revisionName"] = serving_revision
+            end
+          end
+          traffic.reject! { |entry| entry["tag"] == "prod-candidate" }
+          production = traffic.find { |entry| entry["revisionName"] == serving_revision }
+          raise "Production traffic entry missing after normalization" unless production
+          production["percent"] = 100
+          production.delete("latestRevision")
+          traffic << {"revisionName" => candidate_rev, "tag" => "prod-candidate", "percent" => 0}
+          spec["traffic"] = traffic
+          service["spec"] = spec
+          service.delete("status")
+
+          File.write(file, YAML.dump(service))
+          written = YAML.unsafe_load_file(file)
+          wmeta = written.fetch("metadata")
+          wtmpl = written.fetch("spec").fetch("template")
+          wspec = written.fetch("spec")
+          anns = (wmeta["annotations"] || {}).merge(wtmpl.dig("metadata", "annotations") || {})
+          raise "stale source annotation remains" if anns.key?("run.googleapis.com/sources")
+          actual_image = wtmpl.fetch("spec").fetch("containers").first.fetch("image")
+          raise "candidate image mismatch" unless actual_image == target_image
+          raise "candidate revision name mismatch" unless wtmpl.dig("metadata", "name") == candidate_rev
+          normalized = Array(wspec["traffic"])
+          prod = normalized.find { |entry| entry["revisionName"] == serving_revision }
+          cand = normalized.find { |entry| entry["revisionName"] == candidate_rev && entry["tag"] == "prod-candidate" }
+          raise "production traffic was not preserved at 100%" unless prod && prod["percent"].to_i == 100 && !prod.key?("latestRevision")
+          raise "candidate tag was not configured at zero traffic" unless cand && cand["percent"].to_i == 0
+          puts "Sanitized manifest: #{candidate_rev} uses #{target_image}; #{serving_revision} remains at 100%; prod-candidate is 0%; stale source metadata removed."
+          RUBY
+
+            echo "Validating the complete replacement with Cloud Run server-side dry-run..."
+            gcloud run services replace /tmp/service.yaml \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --dry-run --quiet
+
+            echo "Applying the validated atomic replacement (production remains at 100% until promotion)..."
+            gcloud run services replace /tmp/service.yaml \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
 
             svc_cand=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
             printf '%s' "$svc_cand" > /tmp/svc_cand.json
 
-            CAND_INFO=$(python3 - <<'PY'
-          import json, sys
+            CAND_INFO=$(CANDIDATE_REV="$CANDIDATE_REV" PREVIOUS_REV="$PREVIOUS_REV" python3 - <<'PY'
+          import json, os, sys
           with open("/tmp/svc_cand.json", "r", encoding="utf-8") as f:
               svc = json.load(f)
           entries = [t for t in svc.get("status", {}).get("traffic", []) if t.get("tag") == "prod-candidate"]
           if len(entries) != 1:
-              sys.exit(f"Could not find exactly one prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
+              sys.exit(f"Could not find exactly one prod-candidate tag in persisted traffic: {svc.get('status', {}).get('traffic')}")
           entry = entries[0]
+          if entry.get("revisionName") != os.environ.get("CANDIDATE_REV", ""):
+              sys.exit(f"Persisted candidate revision mismatch: {entry}")
           if int(entry.get("percent", 0)) != 0 or not str(entry.get("url", "")).startswith("https://"):
               sys.exit(f"prod-candidate tag is not a zero-traffic HTTPS endpoint: {entry}")
+          serving = [t for t in svc.get("status", {}).get("traffic", []) if int(t.get("percent", 0)) > 0]
+          if len(serving) != 1 or serving[0].get("revisionName") != os.environ.get("PREVIOUS_REV", "") or int(serving[0].get("percent", 0)) != 100:
+              sys.exit(f"Production traffic changed during candidate creation: {svc.get('status', {}).get('traffic')}")
           print(entry["revisionName"] + "|" + entry["url"])
           PY
             )
@@ -326,42 +404,39 @@ jobs:
             CAND_URL="${CAND_INFO#*|}"
             echo "Verifying prod-candidate health before shifting production traffic: ${CAND_URL}/api/health"
             curl -fsS --retry 3 --retry-delay 2 "${CAND_URL}/api/health" > /tmp/cand_health.json
-            PROMOTED_REV="$PROMOTED_REV" python3 - <<'PY'
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_COMMIT="$SOURCE_COMMIT" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/cand_health.json", "r", encoding="utf-8") as f:
               data = json.load(f)
           if data.get("status") != "ok" or data.get("revision") != os.environ["PROMOTED_REV"]:
               sys.exit(f"prod-candidate health mismatch: {data}")
+          if os.environ.get("EXPECTED_COMMIT") and data.get("commitSha") != os.environ["EXPECTED_COMMIT"]:
+              sys.exit(f"prod-candidate commit mismatch: {data}")
           print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
           PY
-
-            if [[ -n "$EXPECTED_IMAGE" || "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-              candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
-                --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
-              if [[ -n "$EXPECTED_IMAGE" ]]; then
-                [[ "$candidate_image" == "$EXPECTED_IMAGE" ]]
-              else
-                [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
-              fi
-            fi
+            candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
+            [[ "$candidate_image" == "$TARGET_IMAGE" ]]
             gcloud run revisions describe "$PROMOTED_REV" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
-            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$EXPECTED_IMAGE" python3 - <<'PY'
-          import json, os, re, sys
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" python3 - <<'PY'
+          import json, os, sys
           with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
               rev = json.load(f)
           metadata = rev.get("metadata", {})
           template_metadata = rev.get("spec", {}).get("template", {}).get("metadata", {})
-          if "run.googleapis.com/sources" in metadata.get("annotations", {}) or "run.googleapis.com/sources" in template_metadata.get("annotations", {}):
-              sys.exit("Candidate revision retains stale run.googleapis.com/sources annotation.")
-          ready = [c for c in rev.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+          annotations = {}
+          annotations.update(metadata.get("annotations", {}) or {})
+          annotations.update(template_metadata.get("annotations", {}) or {})
+          if "run.googleapis.com/sources" in annotations:
+              sys.exit("Persisted candidate retains stale run.googleapis.com/sources annotation.")
+          ready = [item for item in rev.get("status", {}).get("conditions", []) if item.get("type") == "Ready"]
           if not ready or ready[0].get("status") != "True":
               sys.exit(f"Candidate revision is not Ready: {ready}")
-          if os.environ.get("EXPECTED_IMAGE", "").strip():
-              image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
-              if image != os.environ["EXPECTED_IMAGE"].strip():
-                  sys.exit(f"Candidate image mismatch: {image}")
-          print(f"Candidate revision {os.environ['PROMOTED_REV']} has no stale source annotation and is Ready.")
+          image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
+          if image != os.environ["EXPECTED_IMAGE"]:
+              sys.exit(f"Persisted candidate image mismatch: {image}")
+          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image, and has no stale source annotation.")
           PY
             echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
@@ -374,7 +449,7 @@ jobs:
               --to-revisions="${PROMOTED_REV}=100" \
               --quiet
             echo "active_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
-            echo "promotion_mode=exact_digest_workers_reenabled" >> "$GITHUB_OUTPUT"
+            echo "promotion_mode=atomic_manifest_exact_digest" >> "$GITHUB_OUTPUT"
           else
             echo "Shifting 100% production traffic directly to verified revision $TARGET_REV..."
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
