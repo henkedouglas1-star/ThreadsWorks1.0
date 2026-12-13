@@ -256,7 +256,6 @@ jobs:
           TARGET_REV="$TARGET_REVISION"
           WORKERS_DISABLED="${{ steps.inspect.outputs.workers_disabled }}"
           TARGET_IMAGE="${{ steps.inspect.outputs.target_image }}"
-          TARGET_TIMEOUT="${{ steps.inspect.outputs.target_timeout }}"
           PREVIOUS_REV="${{ steps.inspect.outputs.rollback_revision }}"
 
           if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
@@ -400,6 +399,56 @@ jobs:
           print(entry["revisionName"] + "|" + entry["url"])
           PY
             )
+            PROMOTED_REV="\${CAND_INFO%%|*}"
+            CAND_URL="\${CAND_INFO#*|}"
+            echo "Verifying prod-candidate health before shifting production traffic: \${CAND_URL}/api/health"
+            curl -fsS --retry 3 --retry-delay 2 "\${CAND_URL}/api/health" > /tmp/cand_health.json
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_COMMIT="$SOURCE_COMMIT" python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/cand_health.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          if data.get("status") != "ok" or data.get("revision") != os.environ["PROMOTED_REV"]:
+              sys.exit(f"prod-candidate health mismatch: {data}")
+          if os.environ.get("EXPECTED_COMMIT") and data.get("commitSha") != os.environ["EXPECTED_COMMIT"]:
+              sys.exit(f"prod-candidate commit mismatch: {data}")
+          print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
+          PY
+            candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
+            [[ "$candidate_image" == "$TARGET_IMAGE" ]]
+            gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
+              rev = json.load(f)
+          metadata = rev.get("metadata", {})
+          template_metadata = rev.get("spec", {}).get("template", {}).get("metadata", {})
+          annotations = {}
+          annotations.update(metadata.get("annotations", {}) or {})
+          annotations.update(template_metadata.get("annotations", {}) or {})
+          if "run.googleapis.com/sources" in annotations:
+              sys.exit("Persisted candidate retains stale run.googleapis.com/sources annotation.")
+          ready = [item for item in rev.get("status", {}).get("conditions", []) if item.get("type") == "Ready"]
+          if not ready or ready[0].get("status") != "True":
+              sys.exit(f"Candidate revision is not Ready: {ready}")
+          image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
+          if image != os.environ["EXPECTED_IMAGE"]:
+              sys.exit(f"Persisted candidate image mismatch: {image}")
+          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image, and has no stale source annotation.")
+          PY
+            echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              bash scripts/release/require-main.sh
+              bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
+            fi
+            gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" \
+              --region="$GCP_REGION" \
+              --to-revisions="\${PROMOTED_REV}=100" \
+              --quiet
+            echo "active_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
+            echo "promotion_mode=atomic_manifest_exact_digest" >> "$GITHUB_OUTPUT"
           else
             echo "Shifting 100% production traffic directly to verified revision $TARGET_REV..."
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
