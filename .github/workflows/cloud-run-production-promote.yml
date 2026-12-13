@@ -30,6 +30,14 @@ on:
         description: "Exact Cloud Run revision name (verified preview revision for promote, or recorded prior revision for rollback)"
         required: true
         type: string
+      image_digest:
+        description: "Verified immutable image digest for direct promote (optional; promote only)"
+        required: false
+        type: string
+      source_commit:
+        description: "40-character main commit corresponding to image_digest (required with direct promote)"
+        required: false
+        type: string
       confirm_action:
         description: "Type PROMOTE_TO_PRODUCTION (for promote) or ROLLBACK_PRODUCTION (for rollback)"
         required: true
@@ -67,6 +75,7 @@ jobs:
       CONFIRM_ACTION: ${{ inputs.confirm_action }}
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       EXPECTED_IMAGE: ${{ inputs.image_digest }}
+      GH_TOKEN: ${{ github.token }}
       VERIFIED_REVISION_IMAGE: ${{ inputs.verified_revision_image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -107,6 +116,35 @@ jobs:
               sys.exit(f"Invalid target_revision format: '{target_rev}'.")
 
           print(f"Verified explicit confirmation for action={action} targeting revision={target_rev}.")
+          PY
+
+      - name: Verify direct digest source and CI provenance
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote' && inputs.image_digest != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          image = os.environ["EXPECTED_IMAGE"].strip()
+          source = os.environ["SOURCE_COMMIT"].strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          expected_repo = os.environ["ARTIFACT_REPO_IMAGE"]
+          if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", image):
+              sys.exit("Direct promote requires an immutable Artifact Registry digest.")
+          if not re.fullmatch(r"[a-f0-9]{40}", source):
+              sys.exit("Direct promote requires a 40-character lowercase main commit SHA.")
+          compare = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/compare/{source}...main"], text=True
+          ))
+          if compare.get("status") not in {"identical", "ahead"}:
+              sys.exit(f"source_commit is not on main (compare status={compare.get('status')}).")
+          runs = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/actions/workflows/threadsworks-validation.yml/runs?per_page=50"],
+              text=True
+          )).get("workflow_runs", [])
+          if not any(r.get("head_sha") == source and r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+              sys.exit("No passing ThreadsWorks validation run found for source_commit.")
+          print(f"Verified direct release digest and passing CI provenance for {source}.")
           PY
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
@@ -157,8 +195,13 @@ jobs:
           workers_disabled = str(env_map.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") or "") == "1"
           commit_sha = str(env_map.get("THREADSWORKS_COMMIT_SHA") or "")
 
+          direct_digest = action == "promote" and bool(os.environ.get("EXPECTED_IMAGE", "").strip())
           if action == "promote":
-              if not image.startswith(f"{expected_repo}@sha256:"):
+              if direct_digest:
+                  expected_image = os.environ["EXPECTED_IMAGE"].strip()
+                  if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", expected_image):
+                      sys.exit("Refusing promote: direct image_digest is not an immutable Artifact Registry digest.")
+              elif not image.startswith(f"{expected_repo}@sha256:"):
                   sys.exit(f"Refusing promote: target revision image is not an immutable reviewed digest: {image}")
               if timeout_s < 1800:
                   sys.exit(f"Refusing promote: target revision timeoutSeconds={timeout_s} (< 1800s required).")
@@ -237,16 +280,29 @@ jobs:
             exit 0
           fi
 
-          if [ "$WORKERS_DISABLED" = "true" ]; then
-            echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
+          if [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
+            if [ -n "$EXPECTED_IMAGE" ]; then
+              echo "Creating production candidate from the exact approved immutable digest (no rebuild)..."
+              TARGET_IMAGE="$EXPECTED_IMAGE"
+            else
+              echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
+            fi
+            UPDATE_ARGS=(
+              "--image=$TARGET_IMAGE"
+              "--timeout=$TARGET_TIMEOUT"
+              "--no-traffic"
+              "--tag=prod-candidate"
+            )
+            if [ "$WORKERS_DISABLED" = "true" ]; then
+              UPDATE_ARGS+=(--remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS)
+            fi
+            if [ -n "$SOURCE_COMMIT" ]; then
+              UPDATE_ARGS+=(--update-env-vars=THREADSWORKS_COMMIT_SHA="$SOURCE_COMMIT")
+            fi
             gcloud run services update "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
               --region="$GCP_REGION" \
-              --image="$TARGET_IMAGE" \
-              --timeout="$TARGET_TIMEOUT" \
-              --no-traffic \
-              --tag=prod-candidate \
-              --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS \
+              "${UPDATE_ARGS[@]}" \
               --quiet
 
             svc_cand=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
