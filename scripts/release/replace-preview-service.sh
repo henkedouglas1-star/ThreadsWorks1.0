@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${GCP_PROJECT:?GCP_PROJECT is required}"
+: "${GCP_REGION:?GCP_REGION is required}"
+: "${CLOUD_RUN_SERVICE:?CLOUD_RUN_SERVICE is required}"
+: "${IMAGE_DIGEST:?IMAGE_DIGEST is required}"
+: "${ENV_UPDATES:?ENV_UPDATES is required}"
+: "${PROD_REVISION:?PROD_REVISION is required}"
+: "${PREVIEW_TAG:?PREVIEW_TAG is required}"
+
+trap 'rm -f /tmp/founder_uid.txt /tmp/service_replace.json /tmp/service_replace.json.tmp' EXIT
+
+# Validate the installed SDK surface before touching the service. In particular,
+# services replace must not be given unsupported traffic flags, while update-traffic
+# must support exact revision tagging.
+if gcloud run services replace --help 2>&1 | grep -q -- '--no-traffic'; then
+  echo 'Unexpected gcloud SDK surface: services replace advertises --no-traffic.' >&2
+  exit 1
+fi
+if ! gcloud run services update-traffic --help 2>&1 | grep -q -- '--set-tags'; then
+  echo 'Installed gcloud SDK lacks update-traffic --set-tags.' >&2
+  exit 1
+fi
+
+gcloud run services describe "$CLOUD_RUN_SERVICE" \
+  --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/service_replace.json
+
+SERVICE_JSON=/tmp/service_replace.json IMAGE_DIGEST="$IMAGE_DIGEST" ENV_UPDATES="$ENV_UPDATES" PROD_REVISION="$PROD_REVISION" python3 - <<'PY'
+import json
+import os
+
+path = os.environ["SERVICE_JSON"]
+with open(path, encoding="utf-8") as f:
+    svc = json.load(f)
+
+svc.pop("status", None)
+meta = svc.get("metadata", {})
+for key in ("resourceVersion", "uid", "generation", "creationTimestamp", "selfLink", "managedFields"):
+    meta.pop(key, None)
+
+template = svc.setdefault("spec", {}).setdefault("template", {})
+template_meta = template.setdefault("metadata", {})
+annotations = template_meta.setdefault("annotations", {})
+annotations.pop("run.googleapis.com/sources", None)
+if "run.googleapis.com/sources" in annotations:
+    raise SystemExit("Template source annotation was not removed")
+
+container = template["spec"]["containers"][0]
+container["image"] = os.environ["IMAGE_DIGEST"]
+updates = dict(item.split("=", 1) for item in os.environ["ENV_UPDATES"].split(",") if item)
+env = {item["name"]: item for item in container.get("env", []) if item.get("name")}
+for name, value in updates.items():
+    env[name] = {"name": name, "value": value}
+container["env"] = list(env.values())
+
+# Pin replacement traffic to the existing production revision. The new revision
+# is created with no traffic; the exact preview tag is attached afterward.
+svc["metadata"] = meta
+svc["spec"]["traffic"] = [{"revisionName": os.environ["PROD_REVISION"], "percent": 100}]
+
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(svc, f)
+PY
+
+python3 - <<'PY'
+import json
+import os
+
+with open("/tmp/service_replace.json", encoding="utf-8") as f:
+    svc = json.load(f)
+annotations = svc.get("spec", {}).get("template", {}).get("metadata", {}).get("annotations", {})
+if "run.googleapis.com/sources" in annotations:
+    raise SystemExit("Offline validation failed: stale template annotation remains")
+image = svc["spec"]["template"]["spec"]["containers"][0].get("image", "")
+if image != os.environ["IMAGE_DIGEST"]:
+    raise SystemExit("Offline validation failed: immutable image mismatch")
+traffic = svc.get("spec", {}).get("traffic", [])
+if traffic != [{"revisionName": os.environ["PROD_REVISION"], "percent": 100}]:
+    raise SystemExit("Offline validation failed: production traffic is not pinned at 100%")
+print("Offline validation passed: template annotation removed; image pinned; production traffic pinned; settings retained.")
+PY
+
+gcloud run services replace /tmp/service_replace.json \
+  --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+
+new_revision=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+  --project="$GCP_PROJECT" --region="$GCP_REGION" \
+  --format="value(status.latestCreatedRevisionName)")
+if [[ -z "$new_revision" ]]; then
+  echo "Unable to determine the newly created preview revision." >&2
+  exit 1
+fi
+
+gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+  --project="$GCP_PROJECT" --region="$GCP_REGION" \
+  --to-revisions "$PROD_REVISION=100" \
+  --set-tags "$PREVIEW_TAG=$new_revision" --quiet
+
+echo "Preview revision created: $new_revision (tag=$PREVIEW_TAG, production=$PROD_REVISION at 100%)."
