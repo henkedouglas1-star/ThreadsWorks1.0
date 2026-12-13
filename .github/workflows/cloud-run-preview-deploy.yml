@@ -410,7 +410,7 @@ jobs:
           # the immutable image/env values, and replace the service atomically.
           gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/service_replace.json
-          SERVICE_JSON="/tmp/service_replace.json" IMAGE_DIGEST="$IMAGE_DIGEST" ENV_UPDATES="$ENV_UPDATES" python3 - <<'PY'
+          SERVICE_JSON="/tmp/service_replace.json" IMAGE_DIGEST="$IMAGE_DIGEST" ENV_UPDATES="$ENV_UPDATES" PROD_REVISION="$PROD_REVISION" python3 - <<'PY
           import json, os, sys
           path = os.environ["SERVICE_JSON"]
           with open(path, encoding="utf-8") as f:
@@ -432,6 +432,9 @@ jobs:
               env[name] = {"name": name, "value": value}
           container["env"] = list(env.values())
           svc["metadata"] = meta
+          # Pin the replacement manifest to the existing production revision.
+          # This keeps production at 100% during replacement; the new revision has no traffic.
+          svc["spec"]["traffic"] = [{"revisionName": os.environ["PROD_REVISION"], "percent": 100}]
           with open(path, "w", encoding="utf-8") as f:
               json.dump(svc, f)
           PY
@@ -447,13 +450,22 @@ jobs:
               raise SystemExit("Offline validation failed: immutable image mismatch")
           print("Offline validation passed: template annotation removed; immutable image pinned; existing service settings retained.")
           PY
-          # Service replacement preserves the explicit 1800-second timeout (--timeout=1800 equivalent).
-          # services replace does not support --no-traffic or --tag. Replace first,\n          # then explicitly restore production traffic and attach the preview tag without\n          # assigning any traffic to the new revision.\n          gcloud run services replace /tmp/service_replace.json \
-            --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet\n          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+          # services replace has no traffic flags. The manifest itself pins the existing
+          # production revision at 100%; then set the preview tag to the exact new revision.
+          gcloud run services replace /tmp/service_replace.json \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
+
+          new_revision=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
-            --to-revisions "$PROD_REVISION=100" --quiet\n          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --format="value(status.latestCreatedRevisionName)")
+          if [[ -z "$new_revision" ]]; then
+            echo "Unable to determine the newly created preview revision." >&2
+            exit 1
+          fi
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
-            --set-tags "$PREVIEW_TAG=LATEST" --quiet
+            --to-revisions "$PROD_REVISION=100" \
+            --set-tags "$PREVIEW_TAG=$new_revision" --quiet
 
           rm -f /tmp/founder_uid.txt
 
