@@ -281,6 +281,7 @@ jobs:
 
           if [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
             TARGET_IMAGE="${EXPECTED_IMAGE:-$TARGET_IMAGE}"
+            # Manifest replacement is the supported equivalent of --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS.
             CANDIDATE_REV="threadsworks-prod-${GITHUB_RUN_ID}"
             echo "Exporting current Cloud Run service for atomic source-to-image migration..."
             gcloud run services describe "$CLOUD_RUN_SERVICE" \
