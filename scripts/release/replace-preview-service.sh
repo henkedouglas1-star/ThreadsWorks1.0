@@ -11,9 +11,6 @@ set -euo pipefail
 
 trap 'rm -f /tmp/founder_uid.txt /tmp/service_replace.json /tmp/service_replace.json.tmp' EXIT
 
-# Validate the installed SDK surface before touching the service. In particular,
-# services replace must not be given unsupported traffic flags, while update-traffic
-# must support exact revision tagging.
 if gcloud run services replace --help 2>&1 | grep -q -- '--no-traffic'; then
   echo 'Unexpected gcloud SDK surface: services replace advertises --no-traffic.' >&2
   exit 1
@@ -54,8 +51,6 @@ for name, value in updates.items():
     env[name] = {"name": name, "value": value}
 container["env"] = list(env.values())
 
-# Pin replacement traffic to the existing production revision. The new revision
-# is created with no traffic; the exact preview tag is attached afterward.
 svc["metadata"] = meta
 svc["spec"]["traffic"] = [{"revisionName": os.environ["PROD_REVISION"], "percent": 100}]
 
@@ -94,7 +89,26 @@ fi
 
 gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
   --project="$GCP_PROJECT" --region="$GCP_REGION" \
-  --to-revisions "$PROD_REVISION=100" \
+  --to-revisions "$PROD_REVISION=100" --quiet
+
+gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+  --project="$GCP_PROJECT" --region="$GCP_REGION" \
   --set-tags "$PREVIEW_TAG=$new_revision" --quiet
+
+for attempt in {1..12}; do
+  current=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+    --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
+  if jq -e --arg tag "$PREVIEW_TAG" --arg rev "$new_revision" \
+    'any(.status.traffic[]?; .tag == $tag and .revisionName == $rev and (.percent // 0) == 0)' \
+    <<< "$current" >/dev/null; then
+    echo "Preview tag confirmed: $PREVIEW_TAG -> $new_revision (0% traffic)."
+    break
+  fi
+  if [[ "$attempt" == "12" ]]; then
+    echo "Preview tag was not confirmed on the exact new revision." >&2
+    exit 1
+  fi
+  sleep 5
+done
 
 echo "Preview revision created: $new_revision (tag=$PREVIEW_TAG, production=$PROD_REVISION at 100%)."
