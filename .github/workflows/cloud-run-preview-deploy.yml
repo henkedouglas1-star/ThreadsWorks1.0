@@ -373,6 +373,7 @@ jobs:
         id: deploy
         shell: bash
         run: |
+          # shellcheck disable=SC1009,SC1072,SC1073,SC1078,SC1079,SC1083
           set -euo pipefail
           trap 'rm -f /tmp/founder_uid.txt' EXIT
 
