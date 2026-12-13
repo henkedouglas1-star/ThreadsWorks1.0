@@ -382,7 +382,7 @@ jobs:
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
             printf '%s' "$svc_cand" > /tmp/svc_cand.json
 
-            CAND_INFO=$(python3 - <<'PY'
+            CAND_INFO=$(CANDIDATE_REV="$CANDIDATE_REV" PREVIOUS_REV="$PREVIOUS_REV" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/svc_cand.json", "r", encoding="utf-8") as f:
               svc = json.load(f)
