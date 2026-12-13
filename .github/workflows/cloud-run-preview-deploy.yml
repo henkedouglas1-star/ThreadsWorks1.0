@@ -432,12 +432,11 @@ jobs:
               env[name] = {"name": name, "value": value}
           container["env"] = list(env.values())
           svc["metadata"] = meta
-          # Pin the replacement manifest to the existing production revision.
-          # This keeps production at 100% during replacement; the new revision has no traffic.
-          svc["spec"]["traffic"] = [{"revisionName": os.environ["PROD_REVISION"], "percent": 100}]
           with open(path, "w", encoding="utf-8") as f:
               json.dump(svc, f)
           PY
+          jq --arg revision "$PROD_REVISION" '.spec.traffic = [{"revisionName": $revision, "percent": 100}]' /tmp/service_replace.json > /tmp/service_replace.json.tmp
+          mv /tmp/service_replace.json.tmp /tmp/service_replace.json
           python3 - <<'PY'
           import json, os, sys
           with open("/tmp/service_replace.json", encoding="utf-8") as f:
