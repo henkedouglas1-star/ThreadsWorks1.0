@@ -15,8 +15,8 @@ if gcloud run services replace --help 2>&1 | grep -q -- '--no-traffic'; then
   echo 'Unexpected gcloud SDK surface: services replace advertises --no-traffic.' >&2
   exit 1
 fi
-if ! gcloud run services update-traffic --help 2>&1 | grep -q -- '--set-tags'; then
-  echo 'Installed gcloud SDK lacks update-traffic --set-tags.' >&2
+if ! gcloud run services update-traffic --help 2>&1 | grep -q -- '--update-tags'; then
+  echo 'Installed gcloud SDK lacks update-traffic --update-tags.' >&2
   exit 1
 fi
 
@@ -87,13 +87,12 @@ if [[ -z "$new_revision" ]]; then
   exit 1
 fi
 
+# Cloud Run applies tag changes before traffic changes when both are supplied.
+# Use update-tags to preserve unrelated tags while targeting the exact revision.
 gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
   --project="$GCP_PROJECT" --region="$GCP_REGION" \
-  --to-revisions "$PROD_REVISION=100" --quiet
-
-gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
-  --project="$GCP_PROJECT" --region="$GCP_REGION" \
-  --set-tags "$PREVIEW_TAG=$new_revision" --quiet
+  --update-tags="$PREVIEW_TAG=$new_revision" \
+  --to-revisions="$PROD_REVISION=100" --quiet
 
 for attempt in {1..12}; do
   current=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
