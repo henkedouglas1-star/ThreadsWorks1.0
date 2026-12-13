@@ -166,7 +166,7 @@ jobs:
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/target_rev.json
 
           python3 - <<'PY'
-          import json, os, sys
+          import json, os, re, sys
 
           with open("/tmp/svc_before.json", "r", encoding="utf-8") as f:
               svc = json.load(f)
@@ -315,8 +315,11 @@ jobs:
               svc = json.load(f)
           entries = [t for t in svc.get("status", {}).get("traffic", []) if t.get("tag") == "prod-candidate"]
           if len(entries) != 1:
-              sys.exit(f"Could not find prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
-          print(entries[0]["revisionName"] + "|" + entries[0]["url"])
+              sys.exit(f"Could not find exactly one prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
+          entry = entries[0]
+          if int(entry.get("percent", 0)) != 0 or not str(entry.get("url", "")).startswith("https://"):
+              sys.exit(f"prod-candidate tag is not a zero-traffic HTTPS endpoint: {entry}")
+          print(entry["revisionName"] + "|" + entry["url"])
           PY
             )
             PROMOTED_REV="${CAND_INFO%%|*}"
@@ -341,10 +344,29 @@ jobs:
                 [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
               fi
             fi
+            gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$EXPECTED_IMAGE" python3 - <<'PY'
+          import json, os, re, sys
+          with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
+              rev = json.load(f)
+          metadata = rev.get("metadata", {})
+          template_metadata = rev.get("spec", {}).get("template", {}).get("metadata", {})
+          if "run.googleapis.com/sources" in metadata.get("annotations", {}) or "run.googleapis.com/sources" in template_metadata.get("annotations", {}):
+              sys.exit("Candidate revision retains stale run.googleapis.com/sources annotation.")
+          ready = [c for c in rev.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+          if not ready or ready[0].get("status") != "True":
+              sys.exit(f"Candidate revision is not Ready: {ready}")
+          if os.environ.get("EXPECTED_IMAGE", "").strip():
+              image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
+              if image != os.environ["EXPECTED_IMAGE"].strip():
+                  sys.exit(f"Candidate image mismatch: {image}")
+          print(f"Candidate revision {os.environ['PROMOTED_REV']} has no stale source annotation and is Ready.")
+          PY
+            echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
               bash scripts/release/require-main.sh
               bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
-              echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             fi
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
@@ -408,7 +430,7 @@ jobs:
           PY
 
       - name: Restore prior production traffic after a failed automatic promotion
-        if: failure() && github.event_name == 'workflow_run' && steps.execute.outputs.attempted_revision != ''
+        if: failure() && steps.execute.outputs.attempted_revision != ''
         env:
           ATTEMPTED: ${{ steps.execute.outputs.attempted_revision }}
           PREVIOUS: ${{ steps.inspect.outputs.rollback_revision }}
