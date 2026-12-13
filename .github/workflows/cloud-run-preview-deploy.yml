@@ -435,7 +435,7 @@ jobs:
           with open(path, "w", encoding="utf-8") as f:
               json.dump(svc, f)
           PY
-          jq --arg revision "$PROD_REVISION" '.spec.traffic = [{"revisionName": $revision, "percent": 100}]' /tmp/service_replace.json > /tmp/service_replace.json.tmp
+          jq --arg revision "$PROD_REVISION" ".spec.traffic = [{\"revisionName\": \$revision, \"percent\": 100}]" /tmp/service_replace.json > /tmp/service_replace.json.tmp
           mv /tmp/service_replace.json.tmp /tmp/service_replace.json
           python3 - <<'PY'
           import json, os, sys
