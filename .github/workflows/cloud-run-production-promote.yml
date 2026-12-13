@@ -30,6 +30,14 @@ on:
         description: "Exact Cloud Run revision name (verified preview revision for promote, or recorded prior revision for rollback)"
         required: true
         type: string
+      image_digest:
+        description: "Verified immutable image digest for direct promote (optional; promote only)"
+        required: false
+        type: string
+      source_commit:
+        description: "40-character main commit corresponding to image_digest (required with direct promote)"
+        required: false
+        type: string
       confirm_action:
         description: "Type PROMOTE_TO_PRODUCTION (for promote) or ROLLBACK_PRODUCTION (for rollback)"
         required: true
@@ -67,6 +75,7 @@ jobs:
       CONFIRM_ACTION: ${{ inputs.confirm_action }}
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       EXPECTED_IMAGE: ${{ inputs.image_digest }}
+      GH_TOKEN: ${{ github.token }}
       VERIFIED_REVISION_IMAGE: ${{ inputs.verified_revision_image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -109,6 +118,35 @@ jobs:
           print(f"Verified explicit confirmation for action={action} targeting revision={target_rev}.")
           PY
 
+      - name: Verify direct digest source and CI provenance
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote' && inputs.image_digest != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          image = os.environ["EXPECTED_IMAGE"].strip()
+          source = os.environ["SOURCE_COMMIT"].strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          expected_repo = os.environ["ARTIFACT_REPO_IMAGE"]
+          if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", image):
+              sys.exit("Direct promote requires an immutable Artifact Registry digest.")
+          if not re.fullmatch(r"[a-f0-9]{40}", source):
+              sys.exit("Direct promote requires a 40-character lowercase main commit SHA.")
+          compare = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/compare/{source}...main"], text=True
+          ))
+          if compare.get("status") not in {"identical", "ahead"}:
+              sys.exit(f"source_commit is not on main (compare status={compare.get('status')}).")
+          runs = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/actions/workflows/threadsworks-validation.yml/runs?per_page=50"],
+              text=True
+          )).get("workflow_runs", [])
+          if not any(r.get("head_sha") == source and r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+              sys.exit("No passing ThreadsWorks validation run found for source_commit.")
+          print(f"Verified direct release digest and passing CI provenance for {source}.")
+          PY
+
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: studio-6594275665-9cb0f
@@ -128,7 +166,7 @@ jobs:
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/target_rev.json
 
           python3 - <<'PY'
-          import json, os, sys
+          import json, os, re, sys
 
           with open("/tmp/svc_before.json", "r", encoding="utf-8") as f:
               svc = json.load(f)
@@ -157,8 +195,13 @@ jobs:
           workers_disabled = str(env_map.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") or "") == "1"
           commit_sha = str(env_map.get("THREADSWORKS_COMMIT_SHA") or "")
 
+          direct_digest = action == "promote" and bool(os.environ.get("EXPECTED_IMAGE", "").strip())
           if action == "promote":
-              if not image.startswith(f"{expected_repo}@sha256:"):
+              if direct_digest:
+                  expected_image = os.environ["EXPECTED_IMAGE"].strip()
+                  if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", expected_image):
+                      sys.exit("Refusing promote: direct image_digest is not an immutable Artifact Registry digest.")
+              elif not image.startswith(f"{expected_repo}@sha256:"):
                   sys.exit(f"Refusing promote: target revision image is not an immutable reviewed digest: {image}")
               if timeout_s < 1800:
                   sys.exit(f"Refusing promote: target revision timeoutSeconds={timeout_s} (< 1800s required).")
@@ -237,16 +280,29 @@ jobs:
             exit 0
           fi
 
-          if [ "$WORKERS_DISABLED" = "true" ]; then
-            echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
+          if [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
+            if [ -n "$EXPECTED_IMAGE" ]; then
+              echo "Creating production candidate from the exact approved immutable digest (no rebuild)..."
+              TARGET_IMAGE="$EXPECTED_IMAGE"
+            else
+              echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
+            fi
+            UPDATE_ARGS=(
+              "--image=$TARGET_IMAGE"
+              "--timeout=$TARGET_TIMEOUT"
+              "--no-traffic"
+              "--tag=prod-candidate"
+            )
+            if [ "$WORKERS_DISABLED" = "true" ]; then
+              UPDATE_ARGS+=(--remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS)
+            fi
+            if [ -n "$SOURCE_COMMIT" ]; then
+              UPDATE_ARGS+=(--update-env-vars=THREADSWORKS_COMMIT_SHA="$SOURCE_COMMIT")
+            fi
             gcloud run services update "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
               --region="$GCP_REGION" \
-              --image="$TARGET_IMAGE" \
-              --timeout="$TARGET_TIMEOUT" \
-              --no-traffic \
-              --tag=prod-candidate \
-              --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS \
+              "${UPDATE_ARGS[@]}" \
               --quiet
 
             svc_cand=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
@@ -259,8 +315,11 @@ jobs:
               svc = json.load(f)
           entries = [t for t in svc.get("status", {}).get("traffic", []) if t.get("tag") == "prod-candidate"]
           if len(entries) != 1:
-              sys.exit(f"Could not find prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
-          print(entries[0]["revisionName"] + "|" + entries[0]["url"])
+              sys.exit(f"Could not find exactly one prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
+          entry = entries[0]
+          if int(entry.get("percent", 0)) != 0 or not str(entry.get("url", "")).startswith("https://"):
+              sys.exit(f"prod-candidate tag is not a zero-traffic HTTPS endpoint: {entry}")
+          print(entry["revisionName"] + "|" + entry["url"])
           PY
             )
             PROMOTED_REV="${CAND_INFO%%|*}"
@@ -276,13 +335,38 @@ jobs:
           print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
           PY
 
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            if [[ -n "$EXPECTED_IMAGE" || "$GITHUB_EVENT_NAME" == workflow_run ]]; then
               candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
                 --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
-              [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
+              if [[ -n "$EXPECTED_IMAGE" ]]; then
+                [[ "$candidate_image" == "$EXPECTED_IMAGE" ]]
+              else
+                [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
+              fi
+            fi
+            gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$EXPECTED_IMAGE" python3 - <<'PY'
+          import json, os, re, sys
+          with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
+              rev = json.load(f)
+          metadata = rev.get("metadata", {})
+          template_metadata = rev.get("spec", {}).get("template", {}).get("metadata", {})
+          if "run.googleapis.com/sources" in metadata.get("annotations", {}) or "run.googleapis.com/sources" in template_metadata.get("annotations", {}):
+              sys.exit("Candidate revision retains stale run.googleapis.com/sources annotation.")
+          ready = [c for c in rev.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+          if not ready or ready[0].get("status") != "True":
+              sys.exit(f"Candidate revision is not Ready: {ready}")
+          if os.environ.get("EXPECTED_IMAGE", "").strip():
+              image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
+              if image != os.environ["EXPECTED_IMAGE"].strip():
+                  sys.exit(f"Candidate image mismatch: {image}")
+          print(f"Candidate revision {os.environ['PROMOTED_REV']} has no stale source annotation and is Ready.")
+          PY
+            echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
               bash scripts/release/require-main.sh
               bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
-              echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             fi
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
@@ -307,7 +391,10 @@ jobs:
         run: |
           set -euo pipefail
           ACTIVE_REV="${{ steps.execute.outputs.active_revision }}"
-          EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          EXPECTED_COMMIT="$SOURCE_COMMIT"
+          if [ -z "$EXPECTED_COMMIT" ]; then
+            EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          fi
           ACTION="$RELEASE_ACTION"
 
           svc_after=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
@@ -343,7 +430,7 @@ jobs:
           PY
 
       - name: Restore prior production traffic after a failed automatic promotion
-        if: failure() && github.event_name == 'workflow_run' && steps.execute.outputs.attempted_revision != ''
+        if: failure() && steps.execute.outputs.attempted_revision != ''
         env:
           ATTEMPTED: ${{ steps.execute.outputs.attempted_revision }}
           PREVIOUS: ${{ steps.inspect.outputs.rollback_revision }}
