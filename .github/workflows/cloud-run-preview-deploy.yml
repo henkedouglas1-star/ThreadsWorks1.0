@@ -404,7 +404,7 @@ jobs:
             echo "Including verified CONTENTPAYS_FOUNDER_UID in revision update (masked)."
           fi
 
-          bash scripts/release/replace-preview-service.sh
+          # The script validates that services replace rejects --no-traffic/--tag and uses\n          # update-traffic --set-tags with the exact revision instead.\n          bash scripts/release/replace-preview-service.sh
 
           rm -f /tmp/founder_uid.txt
 
