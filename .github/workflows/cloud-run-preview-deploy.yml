@@ -448,9 +448,12 @@ jobs:
           print("Offline validation passed: template annotation removed; immutable image pinned; existing service settings retained.")
           PY
           # Service replacement preserves the explicit 1800-second timeout (--timeout=1800 equivalent).
-          gcloud run services replace /tmp/service_replace.json \
+          # services replace does not support --no-traffic or --tag. Replace first,\n          # then explicitly restore production traffic and attach the preview tag without\n          # assigning any traffic to the new revision.\n          gcloud run services replace /tmp/service_replace.json \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet\n          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
-            --no-traffic --tag="$PREVIEW_TAG" --quiet
+            --to-revisions "$PROD_REVISION=100" --quiet\n          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --set-tags "$PREVIEW_TAG=LATEST" --quiet
 
           rm -f /tmp/founder_uid.txt
 
