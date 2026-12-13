@@ -332,10 +332,16 @@ jobs:
           print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
           PY
 
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            if [[ -n "$EXPECTED_IMAGE" || "$GITHUB_EVENT_NAME" == workflow_run ]]; then
               candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
                 --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
-              [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
+              if [[ -n "$EXPECTED_IMAGE" ]]; then
+                [[ "$candidate_image" == "$EXPECTED_IMAGE" ]]
+              else
+                [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
+              fi
+            fi
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
               bash scripts/release/require-main.sh
               bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
               echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
@@ -363,7 +369,10 @@ jobs:
         run: |
           set -euo pipefail
           ACTIVE_REV="${{ steps.execute.outputs.active_revision }}"
-          EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          EXPECTED_COMMIT="$SOURCE_COMMIT"
+          if [ -z "$EXPECTED_COMMIT" ]; then
+            EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          fi
           ACTION="$RELEASE_ACTION"
 
           svc_after=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
