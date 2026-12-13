@@ -411,6 +411,7 @@ jobs:
           # the immutable image/env values, and replace the service atomically.
           gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/service_replace.json
+          export PROD_REVISION="$PROD_REVISION"
           SERVICE_JSON="/tmp/service_replace.json" IMAGE_DIGEST="$IMAGE_DIGEST" ENV_UPDATES="$ENV_UPDATES" python3 - <<'PY
           import json, os, sys
           path = os.environ["SERVICE_JSON"]
