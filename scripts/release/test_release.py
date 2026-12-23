@@ -80,6 +80,13 @@ class ReleaseGuardsTest(unittest.TestCase):
         self.assertEqual(self.run_guard("production-traffic", args, serving="threadsworks-old"), (0, "threadsworks-old"))
         self.assertEqual(self.run_guard("production-traffic", args, serving="threadsworks-external"), (1, "threadsworks-external"))
 
+    def test_preview_workflow_invokes_replace_script_uncommented(self):
+        workflow = (ROOT / ".github/workflows/cloud-run-preview-deploy.yml").read_text(encoding="utf-8")
+        lines = [line.strip() for line in workflow.splitlines()]
+        self.assertIn("bash scripts/release/replace-preview-service.sh", lines)
+        self.assertTrue(any('ENV_UPDATES="$ENV_UPDATES"' in line for line in lines))
+        self.assertTrue(any('PROD_REVISION="${{ steps.baseline.outputs.prod_revision }}"' in line for line in lines))
+
 
 if __name__ == "__main__":
     unittest.main()
