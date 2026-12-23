@@ -223,7 +223,18 @@ const ESSAY_TONE_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
   { label: '"It\'s important to remember"', pattern: /\bit(?:'s| is)\s+important\s+to\s+(?:remember|note)\b/i },
   { label: '"Ultimately,"', pattern: /(?:^|[.\n]\s*)ultimately,\s/i },
   { label: 'lazy "Thoughts?" ending', pattern: /(?:^|[\n.!?]\s*)(?:what\s+are\s+your\s+)?thoughts\??\s*$/i },
-  { label: '"Let\'s discuss in the comments"', pattern: /\blet(?:'s| us)\s+discuss\s+in\s+the\s+comments\b/i }
+  { label: 'lazy "Agree?" ending', pattern: /(?:^|[\n.!?]\s*)agree\?\s*$/i },
+  { label: 'lazy "What do you think?" ending', pattern: /(?:^|[\n.!?]\s*)what\s+do\s+you\s+think\?\s*$/i },
+  { label: '"Let\'s discuss in the comments"', pattern: /\blet(?:'s| us)\s+discuss\s+in\s+the\s+comments\b/i },
+  { label: 'forced "share this" bait', pattern: /\b(?:share|send)\s+this\s+(?:with\s+someone|to\s+someone|if\s+you|right\s+now)\b/i },
+  { label: 'forced "repost if" bait', pattern: /\brepost\s+(?:this\s+)?if\s+you\s+agree\b/i },
+  { label: 'generic motivational filler', pattern: /\b(?:believe\s+in\s+yourself|never\s+give\s+up|success\s+is\s+a\s+journey|your\s+only\s+limit\s+is\s+you|consistency\s+is\s+key)\b/i },
+  { label: 'fake positivity or manipulative urgency', pattern: /\b(?:this\s+product\s+will\s+make\s+you\s+happy|guaranteed\s+income|only\s+\d+\s+spots?\s+left|you(?:'ll|\s+will)\s+regret\s+this\s+forever)\b/i },
+  { label: 'AI buzzword "delve"', pattern: /\bdelve(?:s|d|ing)?\s+into\b/i },
+  { label: 'AI buzzword "unlock your potential"', pattern: /\bunlock\s+your\s+(?:full\s+)?potential\b/i },
+  { label: 'AI buzzword "game-changer"', pattern: /\bgame[- ]changer\b/i },
+  { label: 'AI buzzword "streamline your workflow"', pattern: /\bstreamline\s+your\s+workflow\b/i },
+  { label: 'AI buzzword "in today\'s fast-paced"', pattern: /\bin\s+today(?:'s|’s)\s+fast[- ]paced\b/i }
 ];
 
 /**
@@ -249,8 +260,10 @@ export function detectEssayToneDefects(parts: string[]): string[] {
 export function hasConversationTrigger(parts: string[]): boolean {
   const text = (Array.isArray(parts) ? parts : []).join("\n").trim();
   if (!text) return false;
-  if (/\?/.test(text) && !/(?:^|[\n.!?]\s*)(?:what\s+are\s+your\s+)?thoughts\??\s*$/i.test(text)) return true;
-  if (/\b(pick one|which side|agree or disagree|hot take|be honest|tell me|drop your|am i wrong|change my mind|vs\.?)\b/i.test(text)) {
+  const endsWithLazyPrompt = /(?:^|[\n.!?]\s*)(?:(?:what\s+are\s+your\s+)?thoughts|agree|what\s+do\s+you\s+think)\??\s*$/i.test(text);
+  if (/\?/.test(text) && !endsWithLazyPrompt) return true;
+  if (/_{3,}/.test(text)) return true;
+  if (/\b(pick one|which side|agree or disagree|hot take|be honest|tell me|drop your|am i wrong|change my mind|vs\.?|fill in the blank|what(?:'s| is) yours|what would you|which one)\b/i.test(text)) {
     return true;
   }
   return false;
