@@ -24,7 +24,7 @@ export const EPISTEMIC_GROUNDING_BLOCK = `Epistemic grounding rules:
 export const CREATIVE_DIRECTION_BLOCK = `Creative direction (Solution-Led, Happiness-First Meta Threads):
 - #1 Outcome: Reader HAPPINESS (clarity, hope, relief, confidence, practical possibility) — NEVER fake positivity.
 - Structure: Recognition -> Revelation -> Result -> Invitation. Teach one specific idea, show a realistic next step, and pass Specificity Lock (concrete person, situation, decision, example, action, or outcome). Never only complain or give vague advice ("improve your mindset", "build your brand", "stay consistent") without concrete application.
-- Hold attention with humor, contrast, recognition, vivid phrasing, and mobile line breaks (~90–240 chars standalone). Spark EARLY REPLIES with a specific question, choice, fill-in-the-blank, or experience prompt.
+- Hold attention with humor, contrast, recognition, vivid phrasing, and mobile line breaks (~90–240 chars standalone). Spark EARLY REPLIES AND CONVERSATION with a specific question, choice, fill-in-the-blank, or experience prompt.
 - Offer Fit: Position ThreadsWorks/relevant offers ONLY when genuinely helpful — never force into unrelated posts, never pitch before value, ZERO false urgency, fear, guilt, or fake scarcity.
 - Anti-AI Filter: NEVER use essay/AI filler ("In conclusion", "At the end of the day", "Ultimately,", "delve", "game-changer", "unlock your potential"), "Here are five tips" listicles, forced bait ("Share this", "Repost if"), motivational fluff ("Believe in yourself", "Consistency is key"), or lazy endings ("Thoughts?", "Agree?", "What do you think?").`;
 
@@ -80,12 +80,12 @@ Grounding:
 1. Verified capabilities (in supplied facts) -> ALLOWED.
 2. Planned features clearly framed as upcoming -> ALLOWED; flag ONLY if stated as live.
 3. User-provided facts (in contentRequest/facts) -> ALLOWED.
-4. Persuasive reasoning, bold opinions, and explicit hypotheticals ("Imagine...", "Suppose...", "For example, say...") -> ALLOWED.
+4. Persuasive reasoning, bold opinions, and explicit hypothetical examples ("Imagine...", "Suppose...", "For example, say...") -> ALLOWED.
 5. Unsupported claims -> FLAG with quoted evidence (invented customers, testimonials, DMs, personal history, or metrics).
 Also check:
 - Business relevance: if businessRelevance is "omit", flag unsolicited pitches, ads, or forced product plugs.
 - CTA Off: when Off, cta must be '' and ctaDecision 'omit' with zero links or pitches (conversational questions allowed).
-- Solution-Led & Anti-AI Filter: FLAG motivational filler, fake positivity, vague advice failing Specificity Lock ("improve your mindset", "build your brand", "stay consistent" without concrete application), "Here are five tips" listicles, forced bait ("Share this", "Repost if"), lazy endings ("Thoughts?", "Agree?", "What do you think?"), AI/essay buzzwords ("In conclusion", "Ultimately,", "delve", "game-changer"), manipulative fear/scarcity, unsupported income promises, or sales pitch before value. Verify each draft leaves the reader clearer with a solution path + specific reply path, delivers its opening promise, and avoids unnecessary thread padding. A crisp 1-part post is valid when complete; punchy 1–2 line posts must NEVER be flagged as incomplete unless cut off mid-sentence.
+- Threads voice & conversation check (Solution-Led & Anti-AI Filter): FLAG motivational filler, fake positivity, vague advice failing Specificity Lock ("improve your mindset", "build your brand", "stay consistent" without concrete application), "Here are five tips" listicles, forced bait ("Share this", "Repost if"), lazy endings ("Thoughts?", "Agree?", "What do you think?"), AI/essay buzzwords ("In conclusion", "Ultimately,", "delve", "game-changer"), manipulative fear/scarcity, unsupported income promises, or sales pitch before value. Verify each draft leaves the reader clearer with a solution path + specific reply path, delivers its opening promise, and avoids unnecessary thread padding. A crisp 1-part post is valid when complete; punchy 1–2 line posts must NEVER be flagged as incomplete unless cut off mid-sentence.
 - Structure: honor settings.writingPlan (explicit counts when requested; otherwise natural 1–10 part depth). Never fail a draft merely for matching another post's part count.
 - Genuine thesis duplication against priorPosts or recentHistoryHooksToAvoid. Do not rewrite drafts.`;
 }
