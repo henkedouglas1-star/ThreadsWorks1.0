@@ -404,7 +404,12 @@ jobs:
             echo "Including verified CONTENTPAYS_FOUNDER_UID in revision update (masked)."
           fi
 
-          # The script preserves the existing --timeout=1800 setting, validates that services\n          # replace rejects --no-traffic and --tag="$PREVIEW_TAG", and uses update-traffic\n          # --set-tags with the exact revision instead.\n          bash scripts/release/replace-preview-service.sh
+          # The script preserves the existing --timeout=1800 setting, validates that services
+          # replace rejects --no-traffic and --tag="$PREVIEW_TAG", and uses update-traffic
+          # --set-tags with the exact revision instead.
+          ENV_UPDATES="$ENV_UPDATES" \
+          PROD_REVISION="${{ steps.baseline.outputs.prod_revision }}" \
+          bash scripts/release/replace-preview-service.sh
 
           rm -f /tmp/founder_uid.txt
 
