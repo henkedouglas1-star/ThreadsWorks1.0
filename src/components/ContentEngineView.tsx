@@ -1304,6 +1304,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     try {
       const data = await apiFetch<any>("/api/ai/content-request-generator", {
         method: "POST",
+        timeoutMs: 25000,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idea: (manualTopic || "").trim(),
