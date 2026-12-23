@@ -413,10 +413,53 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          svc_after=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
-            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
-          printf '%s' "$svc_after" > /tmp/service_after.json
+          # Cloud Run status can lag briefly after update-traffic sets the preview tag.
+          # Poll for a coherent snapshot before running the strict verification below.
+          for attempt in {1..12}; do
+            gcloud run services describe "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json \
+              > /tmp/service_after.json
 
+            if PREVIEW_TAG="$PREVIEW_TAG" PROD_REVISION="$PROD_REVISION" python3 - <<'PY'
+          import json, os, sys
+
+          with open("/tmp/service_after.json", "r", encoding="utf-8") as f:
+              svc = json.load(f)
+
+          traffic = svc.get("status", {}).get("traffic", [])
+          prod_rev = os.environ["PROD_REVISION"]
+          prod_pct = sum(int(t.get("percent", 0)) for t in traffic if t.get("revisionName") == prod_rev)
+          if prod_pct != 100:
+              print(
+                  f"CRITICAL: Production revision {prod_rev} traffic changed to {prod_pct}%! Traffic={traffic}",
+                  file=sys.stderr,
+              )
+              raise SystemExit(2)
+
+          tag = os.environ["PREVIEW_TAG"]
+          tagged = [t for t in traffic if t.get("tag") == tag]
+          if len(tagged) == 1 and int(tagged[0].get("percent", 0)) == 0:
+              raise SystemExit(0)
+          raise SystemExit(1)
+          PY
+            then
+              break
+            else
+              check_rc=$?
+            fi
+
+            if [[ "$check_rc" -eq 2 ]]; then
+              exit 1
+            fi
+            if [[ "$attempt" == "12" ]]; then
+              echo "::error::Preview tag '$PREVIEW_TAG' was not visible in a zero-traffic status snapshot after 60 seconds." >&2
+              cat /tmp/service_after.json >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          svc_after=$(< /tmp/service_after.json)
           PREVIEW_REV=$(python3 - <<'PY'
           import json, os, sys
 
