@@ -459,7 +459,6 @@ jobs:
             sleep 5
           done
 
-          svc_after=$(< /tmp/service_after.json)
           PREVIEW_REV=$(python3 - <<'PY'
           import json, os, sys
 
