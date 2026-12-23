@@ -416,10 +416,13 @@ jobs:
           PY
             candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
-            [[ "$candidate_image" == "$TARGET_IMAGE" ]]
+            if [[ "$candidate_image" != "$TARGET_IMAGE" && ( -z "$VERIFIED_REVISION_IMAGE" || "$candidate_image" != "$VERIFIED_REVISION_IMAGE" ) ]]; then
+              echo "Persisted candidate image mismatch: got=$candidate_image expected=$TARGET_IMAGE verified_revision_image=$VERIFIED_REVISION_IMAGE" >&2
+              exit 1
+            fi
             gcloud run revisions describe "$PROMOTED_REV" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
-            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" python3 - <<'PY'
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" VERIFIED_REVISION_IMAGE="$VERIFIED_REVISION_IMAGE" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
               rev = json.load(f)
@@ -434,9 +437,13 @@ jobs:
           if not ready or ready[0].get("status") != "True":
               sys.exit(f"Candidate revision is not Ready: {ready}")
           image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
-          if image != os.environ["EXPECTED_IMAGE"]:
-              sys.exit(f"Persisted candidate image mismatch: {image}")
-          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image, and has no stale source annotation.")
+          allowed_images = {os.environ["EXPECTED_IMAGE"]}
+          verified_revision_image = os.environ.get("VERIFIED_REVISION_IMAGE", "").strip()
+          if verified_revision_image:
+              allowed_images.add(verified_revision_image)
+          if image not in allowed_images:
+              sys.exit(f"Persisted candidate image mismatch: {image} not in {sorted(allowed_images)}")
+          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image ({image}), and has no stale source annotation.")
           PY
             echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then

@@ -87,6 +87,12 @@ class ReleaseGuardsTest(unittest.TestCase):
         self.assertTrue(any('ENV_UPDATES="$ENV_UPDATES"' in line for line in lines))
         self.assertTrue(any('PROD_REVISION="${{ steps.baseline.outputs.prod_revision }}"' in line for line in lines))
 
+    def test_promote_workflow_accepts_verified_revision_image(self):
+        workflow = (ROOT / ".github/workflows/cloud-run-production-promote.yml").read_text(encoding="utf-8")
+        self.assertIn('"$candidate_image" != "$VERIFIED_REVISION_IMAGE"', workflow)
+        self.assertIn('VERIFIED_REVISION_IMAGE="$VERIFIED_REVISION_IMAGE" python3', workflow)
+        self.assertIn('if image not in allowed_images:', workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
