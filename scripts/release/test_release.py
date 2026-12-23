@@ -93,6 +93,10 @@ class ReleaseGuardsTest(unittest.TestCase):
         self.assertIn('VERIFIED_REVISION_IMAGE="$VERIFIED_REVISION_IMAGE" python3', workflow)
         self.assertIn('if image not in allowed_images:', workflow)
 
+    def test_preview_replace_script_strips_template_revision_name(self):
+        script = (ROOT / "scripts/release/replace-preview-service.sh").read_text(encoding="utf-8")
+        self.assertIn('template_meta.pop("name", None)', script)
+
 
 if __name__ == "__main__":
     unittest.main()

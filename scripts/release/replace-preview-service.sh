@@ -38,6 +38,7 @@ for key in ("resourceVersion", "uid", "generation", "creationTimestamp", "selfLi
 
 template = svc.setdefault("spec", {}).setdefault("template", {})
 template_meta = template.setdefault("metadata", {})
+template_meta.pop("name", None)
 annotations = template_meta.setdefault("annotations", {})
 annotations.pop("run.googleapis.com/sources", None)
 if "run.googleapis.com/sources" in annotations:

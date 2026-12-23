@@ -3,7 +3,7 @@ import PostResponder from "./PostResponder";
 import TheMessenger from "./TheMessenger";
 import { PostArt } from "./PostArt";
 import { CONTENT_BATCH_SIZES, normalizeContentBatchSelection } from "../../contentBatchConfig";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { UserProfile, ContentPillar, CreationMode, ContentActionType, CreationContext } from "../types";
 import { auth, db, withTimeout, handleFirestoreError, OperationType, sanitizeForFirestore } from "../firebase";
 import { collection, addDoc, doc, setDoc, deleteDoc, onSnapshot, getDoc, getDocsFromServer, query, where } from "firebase/firestore";
@@ -364,6 +364,39 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const [instructionsSavedSuccess, setInstructionsSavedSuccess] = useState(false);
   const [instructionsEnhanceSuccess, setInstructionsEnhanceSuccess] = useState(false);
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
+
+  // Content Generator V3 State (Viral Modes, Write Like Me voice samples, Content Request Generator, 1-Click Rewrites)
+  const [viralMode, setViralMode] = useState<"spark_replies" | "hot_take" | "relatable" | "story">("spark_replies");
+  const [showVoiceDrawer, setShowVoiceDrawer] = useState(false);
+  const [voiceSamplesText, setVoiceSamplesText] = useState<string>(() => {
+    try {
+      return localStorage.getItem("tw_voice_samples_v3") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [generatingRequests, setGeneratingRequests] = useState(false);
+  const [generatedRequests, setGeneratedRequests] = useState<Array<{ title: string; angleType: string; requestText: string; whyItHits: string }>>([]);
+  const [requestGenError, setRequestGenError] = useState<string | null>(null);
+  const [copiedFirstReplyId, setCopiedFirstReplyId] = useState<string | null>(null);
+  const [rewritingActionByPostId, setRewritingActionByPostId] = useState<Record<string, string | null>>({});
+
+  const parsedVoiceSamples = useMemo(() => {
+    if (!voiceSamplesText.trim()) return [] as string[];
+    return voiceSamplesText
+      .split(/\n\s*---+\s*\n|\n{3,}/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 15)
+      .slice(0, 5);
+  }, [voiceSamplesText]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("tw_voice_samples_v3", voiceSamplesText);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [voiceSamplesText]);
 
   // User ID and Pro Status
   const effectiveUserId = auth.currentUser?.uid || profile?.uid || "anonymous";
@@ -1264,9 +1297,76 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
     };
   };
 
-  const handleOptimizePost = async (post: GeneratedPost, index: number) => {
+  const handleGenerateContentRequests = async () => {
+    if (generatingRequests) return;
+    setGeneratingRequests(true);
+    setRequestGenError(null);
+    try {
+      const data = await apiFetch<any>("/api/ai/content-request-generator", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idea: (manualTopic || "").trim(),
+          viralMode,
+          voiceSamples: parsedVoiceSamples,
+          offer: profile?.offer || "",
+          audience: profile?.audience || "",
+          desiredResult: profile?.desiredResult || "",
+          writingStyle: profile?.writingStyle || "",
+          rawVoice: profile?.rawVoice || undefined,
+          creatorIdentity: profile?.creatorIdentity,
+          rawBusinessText: profile?.rawBusinessText
+        })
+      }, true);
+      if (Array.isArray(data?.requests) && data.requests.length > 0) {
+        setGeneratedRequests(data.requests);
+      } else {
+        setRequestGenError("Could not generate viral content requests right now. Please try again.");
+      }
+    } catch (err: any) {
+      setRequestGenError(err?.message || "Could not generate viral content requests right now.");
+    } finally {
+      setGeneratingRequests(false);
+    }
+  };
+
+  const handleApplyHookVariant = (postIndex: number, newHook: string) => {
+    const cleanHook = String(newHook || "").trim();
+    if (!cleanHook) return;
+    const list = [...getPostsForCategory(activeCategory)];
+    const target = list[postIndex];
+    if (!target) return;
+    const parts = Array.isArray(target.threadParts) && target.threadParts.length > 0
+      ? [...target.threadParts]
+      : [target.singlePost || ""];
+    const firstPart = parts[0] || "";
+    const oldHook = (target.hook || "").trim();
+    let updatedFirstPart = cleanHook;
+    if (oldHook && firstPart.startsWith(oldHook)) {
+      const remainder = firstPart.slice(oldHook.length);
+      updatedFirstPart = `${cleanHook}${remainder}`;
+    } else if (firstPart.includes("\n")) {
+      const rest = firstPart.split("\n").slice(1).join("\n");
+      updatedFirstPart = `${cleanHook}\n${rest}`;
+    }
+    parts[0] = updatedFirstPart;
+    list[postIndex] = {
+      ...target,
+      hook: cleanHook,
+      singlePost: parts[0],
+      threadParts: parts
+    };
+    setPostsForCategory(activeCategory, list);
+  };
+
+  const handleOptimizePost = async (
+    post: GeneratedPost,
+    index: number,
+    rewriteAction: "optimize" | "spicier" | "shorter" | "more_replyable" | "more_entertaining" = "optimize"
+  ) => {
     if (optimizingPostIds[post.id]) return;
     setOptimizingPostIds(prev => ({ ...prev, [post.id]: true }));
+    setRewritingActionByPostId(prev => ({ ...prev, [post.id]: rewriteAction }));
 
     try {
       const activePillar = isPillarFilteringActive && pillars.length > 0 ? pillars[activePillarIndex] : undefined;
@@ -1276,6 +1376,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           post,
+          rewriteAction,
           category: activeCategory,
           offer: profile?.offer || "",
           audience: profile?.audience || "",
@@ -1366,6 +1467,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       setExpandedScores(prev => ({ ...prev, [post.id]: true }));
     } finally {
       setOptimizingPostIds(prev => ({ ...prev, [post.id]: false }));
+      setRewritingActionByPostId(prev => ({ ...prev, [post.id]: null }));
     }
   };
 
@@ -2051,6 +2153,8 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
       requestPayload = {
         topic: effectiveTopic,
         contentRequest: (manualTopic || "").trim() || strategicCreatorRequest || (activeIdea ? (activeIdea.originalIdea || activeIdea.title) : "") || (rawCreatorThought || "").trim() || undefined,
+        viralMode,
+        voiceSamples: parsedVoiceSamples.length > 0 ? parsedVoiceSamples : undefined,
         category: targetCat,
         offer: profile?.offer || "",
         audience: profile?.audience || "",
@@ -3171,6 +3275,82 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
           );
         })()}
 
+        {/* One-Tap Viral Mode Pills + Tucked-Away Write Like Me Drawer */}
+        <div className="space-y-2.5" id="viral-mode-selector-bar">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Viral Mode">
+              {([
+                { id: "spark_replies", label: "🔥 Spark Replies" },
+                { id: "hot_take", label: "🌶️ Hot Take" },
+                { id: "relatable", label: "😂 Relatable" },
+                { id: "story", label: "📖 Story" }
+              ] as const).map((mode) => {
+                const active = viralMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setViralMode(mode.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                      active
+                        ? "bg-purple-600 text-white border-purple-600 shadow-sm shadow-purple-600/20"
+                        : "bg-bg-app text-text-secondary border-border-primary hover:text-text-primary hover:border-purple-400/50"
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              id="write-like-me-toggle-btn"
+              onClick={() => setShowVoiceDrawer((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                parsedVoiceSamples.length > 0 || showVoiceDrawer
+                  ? "bg-brand-surface border-brand-border text-brand-text-strong"
+                  : "bg-bg-app border-border-primary text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-brand-text" />
+              <span>
+                Write Like Me{parsedVoiceSamples.length > 0 ? ` (${parsedVoiceSamples.length})` : ""}
+              </span>
+            </button>
+          </div>
+
+          {showVoiceDrawer && (
+            <div className="rounded-xl border border-brand-border bg-brand-surface/30 p-3.5 space-y-2 animate-fade-in" id="write-like-me-drawer">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="voice-samples-input" className="text-xs font-bold text-text-primary">
+                  Paste 1–5 of your favorite Threads posts (separate with --- or blank lines)
+                </label>
+                {voiceSamplesText && (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceSamplesText("")}
+                    className="text-[11px] text-text-muted hover:text-text-primary underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="voice-samples-input"
+                rows={4}
+                value={voiceSamplesText}
+                onChange={(e) => setVoiceSamplesText(e.target.value)}
+                placeholder={"Paste 2–5 of your best posts here so the AI copies your exact rhythm, humor, and wording...\n---\nAnother post you loved writing..."}
+                className="w-full rounded-lg border border-border-primary bg-bg-input px-3 py-2 text-xs text-text-primary placeholder-text-muted outline-none focus:border-purple-500 font-sans leading-relaxed"
+              />
+              <p className="text-[11px] text-text-secondary">
+                Saved automatically. Also mirrors your highest-reply synced Threads posts from Analytics.
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Content Request Label & Input */}
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3180,7 +3360,27 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             >
               Content Request
             </label>
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                id="content-request-generator-btn"
+                onClick={handleGenerateContentRequests}
+                disabled={generatingRequests}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-600/10 hover:bg-purple-600/20 px-2.5 py-1 text-[11px] font-bold text-purple-700 dark:text-purple-300 transition cursor-pointer disabled:opacity-50"
+                title="Turn a rough idea (or your profile) into 3 entertaining, viral Content Requests"
+              >
+                {generatingRequests ? (
+                  <>
+                    <RefreshCw className="h-3 w-3 animate-spin" />
+                    <span>Building Viral Requests...</span>
+                  </>
+                ) : (
+                  <>
+                    <Flame className="h-3 w-3" />
+                    <span>{manualTopic.trim() ? "Turn Idea Into Viral Request" : "Generate Viral Requests"}</span>
+                  </>
+                )}
+              </button>
               <VoiceToTextButton
                 id="content-engine-voice-btn"
                 voice={contentRequestVoice}
@@ -3224,10 +3424,59 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             rows={5}
             value={manualTopic}
             onChange={(e) => setManualTopic(e.target.value)}
-            placeholder="What do you want to create? Type or tap Speak to dictate your idea or instructions."
+            placeholder="Type a rough 3-word idea and tap 'Turn Idea Into Viral Request' — or write your full request directly."
             className="w-full rounded-xl border border-border-primary bg-bg-input px-4 py-3.5 text-sm text-text-primary placeholder-text-muted outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/20 transition leading-relaxed font-sans"
           />
           <VoiceInputStatusPanel voice={contentRequestVoice} />
+
+          {requestGenError && (
+            <p className="text-xs text-status-danger-text font-medium">{requestGenError}</p>
+          )}
+
+          {generatedRequests.length > 0 && (
+            <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-3 space-y-2.5 animate-fade-in" id="generated-content-requests-panel">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300 font-mono">
+                  Pick a Viral Content Request (1 click fills box)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setGeneratedRequests([])}
+                  className="text-[11px] text-text-muted hover:text-text-primary cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                {generatedRequests.map((reqItem, rIdx) => (
+                  <button
+                    key={rIdx}
+                    type="button"
+                    onClick={() => {
+                      setManualTopic(reqItem.requestText);
+                      setGeneratedRequests([]);
+                    }}
+                    className="text-left rounded-xl border border-border-primary bg-bg-card hover:border-purple-500 hover:bg-bg-card-hover p-3 space-y-1.5 transition cursor-pointer flex flex-col justify-between"
+                  >
+                    <div className="space-y-1">
+                      <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-600/10 text-purple-700 dark:text-purple-300">
+                        {reqItem.angleType}
+                      </span>
+                      <p className="!text-left !mx-0 text-xs font-bold text-text-primary leading-snug">
+                        {reqItem.title}
+                      </p>
+                      <p className="!text-left !mx-0 text-[11px] text-text-secondary leading-relaxed">
+                        {reqItem.requestText}
+                      </p>
+                    </div>
+                    <p className="!text-left !mx-0 text-[10px] text-text-muted italic pt-1 border-t border-border-primary/60">
+                      Why it hits: {reqItem.whyItHits}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Create Content Action Button & Settings Row */}
@@ -3739,7 +3988,22 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
+                      {post.replyMagnet && (
+                        <span
+                          title={post.replyMagnet.tip}
+                          className={`text-[11px] font-bold flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
+                            post.replyMagnet.score >= 82
+                              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                              : post.replyMagnet.score >= 68
+                                ? "bg-purple-500/10 border-purple-500/30 text-purple-700 dark:text-purple-300"
+                                : "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          <Flame className="h-3 w-3" />
+                          <span>Reply Magnet {post.replyMagnet.score}</span>
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => setExpandedScores(prev => ({ ...prev, [post.id]: !isExpandedScore }))}
@@ -3805,8 +4069,43 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                       <div className="space-y-4">
                         {(() => {
                           const parts = post.threadParts || [post.singlePost || ""];
+                          const hookOptions = Array.isArray(post.hookVariants) && post.hookVariants.length > 1
+                            ? post.hookVariants
+                            : [];
+                          const activeRewrite = rewritingActionByPostId[post.id];
                           return (
                             <>
+                              {/* 3 Scroll-Stopping Hook Options Switcher */}
+                              {hookOptions.length > 1 && (
+                                <div className="rounded-xl border border-border-primary bg-bg-app/70 p-3 space-y-2">
+                                  <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-text-secondary">
+                                    Swap Opening Hook ({hookOptions.length} options)
+                                  </div>
+                                  <div className="flex flex-col gap-1.5">
+                                    {hookOptions.map((hOpt, hIdx) => {
+                                      const isCurrentHook = (post.hook || "").trim() === hOpt.trim();
+                                      return (
+                                        <button
+                                          key={hIdx}
+                                          type="button"
+                                          onClick={() => handleApplyHookVariant(index, hOpt)}
+                                          className={`text-left text-xs px-2.5 py-1.5 rounded-lg border transition cursor-pointer ${
+                                            isCurrentHook
+                                              ? "bg-purple-600/10 border-purple-500 text-text-primary font-semibold"
+                                              : "bg-bg-card border-border-primary text-text-secondary hover:border-purple-400/60 hover:text-text-primary"
+                                          }`}
+                                        >
+                                          <span className="font-mono text-[10px] font-bold mr-1.5 text-purple-600 dark:text-purple-400">
+                                            #{hIdx + 1}
+                                          </span>
+                                          {hOpt}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
                               <div className="text-[10px] font-bold text-text-muted uppercase tracking-widest pl-1 select-none">
                                 Thread Flow ({parts.length} {parts.length === 1 ? 'Part' : 'Parts'})
                               </div>
@@ -3872,6 +4171,68 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                                         </div>
                                       )}
                                     </div>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Auto "First Reply" Conversation Starter */}
+                              {post.firstReply && (
+                                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                  <div className="space-y-0.5 min-w-0">
+                                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 block">
+                                      💬 First Reply Starter (post right after publishing)
+                                    </span>
+                                    <p className="!text-left !mx-0 text-xs text-text-primary leading-relaxed">
+                                      {post.firstReply}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(post.firstReply || "");
+                                      setCopiedFirstReplyId(post.id);
+                                      setTimeout(() => setCopiedFirstReplyId(prev => (prev === post.id ? null : prev)), 1800);
+                                    }}
+                                    className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-bg-card hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer"
+                                  >
+                                    {copiedFirstReplyId === post.id ? (
+                                      <>
+                                        <Check className="h-3 w-3" /> Copied
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3 w-3" /> Copy Reply
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              )}
+
+                              {/* 1-Click Rewrite Pills */}
+                              <div className="pt-1 flex items-center flex-wrap gap-1.5">
+                                {([
+                                  { id: "more_entertaining", label: "✨ More Entertaining" },
+                                  { id: "spicier", label: "🌶️ Spicier" },
+                                  { id: "shorter", label: "✂️ Shorter" },
+                                  { id: "more_replyable", label: "💬 More Replyable" }
+                                ] as const).map((rw) => {
+                                  const isBusyThis = optimizingPostIds[post.id] && activeRewrite === rw.id;
+                                  return (
+                                    <button
+                                      key={rw.id}
+                                      type="button"
+                                      disabled={!!optimizingPostIds[post.id]}
+                                      onClick={() => handleOptimizePost(post, index, rw.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-purple-500/30 bg-purple-500/5 hover:bg-purple-500/15 text-purple-700 dark:text-purple-300 font-bold px-2.5 py-1 text-[11px] transition cursor-pointer disabled:opacity-50"
+                                    >
+                                      {isBusyThis ? (
+                                        <>
+                                          <RefreshCw className="h-3 w-3 animate-spin" /> Rewriting...
+                                        </>
+                                      ) : (
+                                        rw.label
+                                      )}
+                                    </button>
                                   );
                                 })}
                               </div>

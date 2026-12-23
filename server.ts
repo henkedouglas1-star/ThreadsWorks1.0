@@ -18,6 +18,7 @@ import { computeAdaptiveChunkSize, computeBatchExecutionProfile, planDurableWave
 import { buildGatedWriteContext, resolveWritingLengthPlan, resolveEffectivePostCount, extractExplicitPostCount } from "./server/writeContextGate";
 import { planSmallBatchAiDecideParts, buildRollingLedger, planBatchSlots, buildCompactExclusionSummary, detectFormulaicOpener, checkDraftNovelty } from "./server/writeDiversityEngine";
 import { composeBatchWriterSystemInstruction, composeReviewerSystemInstruction, composeSingleWriteSystemInstruction } from "./server/writePromptComposer";
+import { normalizeViralMode, normalizeQuickRewriteAction, getQuickRewriteInstruction, getViralModeDirective, sanitizeVoiceSamples, scoreReplyMagnet, BATCH_FORMAT_VARIETY, CONTENT_QUALITY_CORE_STANDARD, buildBatchDiversityPlan } from "./server/viralContentEngine";
 import { THREADSWORKS_MODELS } from "./server/aiCostOptimizationEngine";
 import {
   contentGenerationJobStore,
@@ -6102,6 +6103,16 @@ async function executeBatchGenerationCore(params: {
         );
       }
     };
+    const viralMode = normalizeViralMode(body.viralMode);
+    const voiceSamples = sanitizeVoiceSamples(body.voiceSamples ?? snapshot?.voiceSamples);
+    const topReplyExemplars = Array.isArray(snapshot?.topReplyExemplars)
+      ? snapshot.topReplyExemplars.slice(0, 4).map((ex: any) => ({
+          excerpt: String(ex?.text || "").slice(0, 260),
+          replies: Number(ex?.replies || 0),
+          views: Number(ex?.views || 0)
+        })).filter((ex: any) => ex.excerpt.length >= 15)
+      : [];
+
     // singlePost is derived deterministically from threadParts[0] on the server,
     // eliminating single-post schema anchoring and saving ~20–35% output tokens.
     const draftObjectSchema = {
@@ -6109,6 +6120,8 @@ async function executeBatchGenerationCore(params: {
       properties: {
         title: { type: Type.STRING },
         hook: { type: Type.STRING },
+        hookVariants: { type: Type.ARRAY, items: { type: Type.STRING } },
+        firstReply: { type: Type.STRING },
         threadParts: { type: Type.ARRAY, items: { type: Type.STRING } },
         cta: { type: Type.STRING },
         ctaDecision: { type: Type.STRING },
@@ -6128,13 +6141,14 @@ async function executeBatchGenerationCore(params: {
       }
     };
 
-    // Compact, contradiction-free instructions composed per business relevance & CTA mode.
-    // composeBatchWriterSystemInstruction(gated) already enforces: "Do not invent anecdotes to add specificity."
-    const systemInstruction = composeBatchWriterSystemInstruction(gated);
+    // Compact, contradiction-free instructions composed per business relevance, CTA mode & viralMode.
+    // composeBatchWriterSystemInstruction(gated, viralMode) already enforces: "Do not invent anecdotes to add specificity."
+    const systemInstruction = composeBatchWriterSystemInstruction(gated, viralMode);
     const reviewerSystemInstruction = composeReviewerSystemInstruction();
 
     const staticSettings = {
       category,
+      viralMode,
       totalPosts: postCount,
       characterLimit,
       partCount: partCount || "auto",
@@ -6146,11 +6160,31 @@ async function executeBatchGenerationCore(params: {
       destinations
     };
 
+    const voiceAndStyleExemplars =
+      voiceSamples.length > 0 || topReplyExemplars.length > 0
+        ? {
+            usageRule: "Mirror ONLY the sentence cadence, wit, personality, and spoken-word rhythm of these samples. NEVER copy their specific topics, stories, or claims.",
+            ...(voiceSamples.length > 0 ? { creatorVoiceSamples: voiceSamples } : {}),
+            ...(topReplyExemplars.length > 0 ? { topReplyThreadsFromAnalytics: topReplyExemplars } : {})
+          }
+        : undefined;
+
+    const hiddenDiversityPlan = buildBatchDiversityPlan(postCount, {
+      contentRequest,
+      audience: resolvedContext?.audience,
+      offer: resolvedContext?.offer,
+      desiredResult: resolvedContext?.desiredResult,
+      businessRelevance: gated.businessRelevance,
+      viralMode
+    });
+
     const buildAssignment = (slotNumbers: number[], priorDrafts: any[]) => ({
       contentRequest,
       facts: gated.factsPayload,
+      ...(voiceAndStyleExemplars ? { voiceAndStyleExemplars } : {}),
       slotPlan: slotNumbers.map(slotNum => slotPlan[slotNum - 1]).filter(Boolean),
-      creativeGuidance: { prioritize: "original reasoning, concrete insight, creator voice, meaningful variation", avoid: "generic advice, formulaic hooks, forced controversy, invented stories, invented customers or metrics", variation: "follow each slot's assigned rhetorical lens and editorial structure without repeating earlier mechanisms" },
+      hiddenContentPlans: slotNumbers.map(slotNum => hiddenDiversityPlan[slotNum - 1]).filter(Boolean),
+      creativeGuidance: { prioritize: "Solution-Led Happiness-First Threads (Recognition -> Revelation -> Result -> Invitation): lively wording, concrete Specificity Lock detail, clear solution path, authentic creator voice, and natural reply hooks", avoid: "boring robotic advice, generic motivational filler, vague mindset/brand cliches without concrete application, repetitive 'Here are five tips' listicles, forced 'share this' bait, lazy 'Thoughts?'/'Agree?' endings, sales pitch before value, invented stories or metrics", variation: "follow each slot's assigned hiddenContentPlan (primary_intent, reply_type, offer_fit) and conversation archetype without repeating earlier hook structures or emotional angles", formatVariety: BATCH_FORMAT_VARIETY },
       settings: {
         ...staticSettings,
         postNumbers: [slotNumbers[0], slotNumbers[slotNumbers.length - 1]],
@@ -6260,6 +6294,7 @@ async function executeBatchGenerationCore(params: {
             }),
             config: {
               systemInstruction,
+              temperature: 0.9,
               responseMimeType: "application/json",
               maxOutputTokens: Math.min(14000, Math.max(6000, chunkPlannedParts * 550 + 2500)),
               httpOptions: { timeout: Math.max(1000, Math.min(perCallTimeoutMs, deadline - Date.now())) },
@@ -6603,11 +6638,30 @@ Return ONLY a single JSON draft object matching the schema.`;
       allowedUrls,
       sourceTexts: gated.verbatimSourceTexts,
       ctaOff
-    }).map((post, idx) => ({ ...post,
-      id: `post_v3_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-      category: category !== "auto" ? category : post.category || "trust",
-      generationMethod: "GeneratorV3"
-    }));
+    }).map((post, idx) => {
+      const cleanHookVariants = Array.isArray(post.hookVariants)
+        ? Array.from(
+            new Set(
+              [post.hook, ...post.hookVariants]
+                .map((h: any) => String(h || "").trim())
+                .filter((h: string) => h.length >= 10 && h.length <= 220)
+            )
+          ).slice(0, 3)
+        : undefined;
+      const cleanFirstReply = typeof post.firstReply === "string" && post.firstReply.trim().length >= 8
+        ? post.firstReply.trim().slice(0, 260)
+        : undefined;
+      return {
+        ...post,
+        id: `post_v3_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        category: category !== "auto" ? category : post.category || "trust",
+        viralMode,
+        ...(cleanHookVariants && cleanHookVariants.length > 0 ? { hookVariants: cleanHookVariants } : {}),
+        ...(cleanFirstReply ? { firstReply: cleanFirstReply } : {}),
+        replyMagnet: scoreReplyMagnet(post),
+        generationMethod: "GeneratorV3"
+      };
+    });
     // Validate the actual normalized payload too; downstream normalization must not weaken the universal contract.
     validateUniversalBatch(finalPosts, {
       expectedCount: isPartial ? finalPosts.length : postCount,
@@ -8853,13 +8907,15 @@ app.post("/api/optimize-post", async (req: any, res: any) => {
             writingPlan: gated.writingPlan,
             ctaPreferences: gated.directives.ctaPreferences,
             ctaOff,
-            allowedUrls
+            allowedUrls,
+            rewriteAction: normalizeQuickRewriteAction(body.rewriteAction)
           },
-          instructions: "Sharpen the hook (no formulaic 'Most people'/'The unfiltered truth:' clichés), tighten rhythm and clarity, preserve factual accuracy without inventing new proof or customers, keep every part <= characterLimit, match hook to exact start of threadParts[0], and provide honest realistic 1-100 quality scores with one actionable tip.",
+          instructions: getQuickRewriteInstruction(body.rewriteAction),
           ...(repairFeedback ? { repairFeedback } : {})
         }),
         config: {
           systemInstruction,
+          temperature: ["spicier", "more_entertaining"].includes(normalizeQuickRewriteAction(body.rewriteAction)) ? 0.9 : 0.75,
           responseMimeType: "application/json",
           maxOutputTokens: 3200,
           responseSchema
@@ -8912,15 +8968,108 @@ app.post("/api/optimize-post", async (req: any, res: any) => {
         id: post.id,
         category: effectiveCategory,
         explanation: parsed.explanation || post.explanation || "",
+        hookVariants: Array.isArray(post.hookVariants) ? post.hookVariants : undefined,
+        firstReply: typeof post.firstReply === "string" ? post.firstReply : undefined,
+        replyMagnet: scoreReplyMagnet(validatedPost),
         generatorVersion: "V3"
       },
       scores: parsed.scores,
       optimizationsApplied: Array.isArray(parsed.optimizationsApplied) ? parsed.optimizationsApplied : [],
+      rewriteAction: normalizeQuickRewriteAction(body.rewriteAction),
       generatorVersion: "V3"
     });
   } catch (err: any) {
     console.error("[Optimize Post Error]:", err);
     return sendPipelineErrorResponse(res, err, "Post optimization failed.");
+  }
+});
+
+// REST route to turn a rough idea (or creator profile) into 3 entertaining, viral Content Requests
+app.post("/api/ai/content-request-generator", async (req: any, res: any) => {
+  try {
+    const body = req.body || {};
+    const rawIdea = String(body.idea || "").trim().slice(0, 600);
+    const viralMode = normalizeViralMode(body.viralMode);
+    const voiceSamples = sanitizeVoiceSamples(body.voiceSamples);
+    const gated = buildGatedWriteContext(body, body, rawIdea || String(body.businessConcept || body.offer || "creator growth"));
+
+    const ai = getAI();
+    const systemInstruction = `You are a sharp, entertaining Meta Threads creative director.
+Your job: turn a rough idea (or the creator's background if no idea is typed) into 3 DISTINCT, lively, specific Content Requests that will produce hilarious, bold, relatable, or conversation-starting Meta Threads posts.
+${CONTENT_QUALITY_CORE_STANDARD}
+${getViralModeDirective(viralMode)}
+Rules:
+- Each Content Request must give the AI writer a crisp angle, clear contrast or tension, playful human energy, and a specific reply-worthy direction — NEVER generic advice like "Write a post about consistency."
+- Make the 3 options genuinely different in flavor: (1) Spicy Hot Take / Debate, (2) Relatable Everyday Truth / Wit, (3) 5-Second Reply Magnet / Audience Question.
+- Never invent personal biography, fake customer metrics, or fabricated stories.
+- Keep each requestText punchy (1–3 sentences, 110–260 chars) so the user can drop it straight into the Content Request box and hit Create Content.
+Return ONLY valid JSON matching the schema.`;
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        requests: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              angleType: { type: Type.STRING },
+              requestText: { type: Type.STRING },
+              whyItHits: { type: Type.STRING }
+            },
+            required: ["title", "angleType", "requestText", "whyItHits"]
+          }
+        }
+      },
+      required: ["requests"]
+    };
+
+    const response = await callGenerateContentWithRetry(ai, {
+      model: THREADSWORKS_MODELS.FLASH_36,
+      optimizationTaskId: "CONTENT_REQUEST_GENERATOR",
+      optimizationComplexity: "LEVEL_1_LIGHT",
+      strictContentGeneration: true,
+      contents: JSON.stringify({
+        roughIdea: rawIdea || "(No rough idea typed — invent 3 sharp angles based on the creator's audience, niche, and voice)",
+        viralMode,
+        facts: gated.factsPayload,
+        ...(voiceSamples.length > 0 ? { voiceStyleSamples: voiceSamples } : {})
+      }),
+      config: {
+        systemInstruction,
+        temperature: 0.95,
+        responseMimeType: "application/json",
+        maxOutputTokens: 1600,
+        responseSchema
+      }
+    });
+
+    if (response.isSimulated) {
+      throw new GenerationPipelineError("PROVIDER_ERROR", "Content Request Generator is unavailable.", { httpStatus: 503, retryable: true });
+    }
+
+    const parsed = parseGeminiJsonResponse(response.text || "");
+    const requests = Array.isArray(parsed?.requests)
+      ? parsed.requests
+          .map((item: any) => ({
+            title: String(item?.title || "").trim().slice(0, 90),
+            angleType: String(item?.angleType || "Viral Angle").trim().slice(0, 40),
+            requestText: String(item?.requestText || "").trim().slice(0, 420),
+            whyItHits: String(item?.whyItHits || "").trim().slice(0, 160)
+          }))
+          .filter((item: any) => item.requestText.length >= 20)
+          .slice(0, 3)
+      : [];
+
+    if (requests.length === 0) {
+      throw new GenerationPipelineError("SCHEMA_ERROR", "No valid content requests were generated.", { httpStatus: 502, retryable: true });
+    }
+
+    return res.json({ requests, viralMode });
+  } catch (err: any) {
+    console.error("[Content Request Generator Error]:", err);
+    return sendPipelineErrorResponse(res, err, "Could not generate content requests.");
   }
 });
 
