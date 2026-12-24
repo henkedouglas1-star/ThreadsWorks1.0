@@ -7042,10 +7042,12 @@ async function executeDurableGenerationStep(params: {
         chunkSize,
         chunkCount
       };
-      const systemInstruction = composeBatchWriterSystemInstruction(gated);
+      const viralMode = normalizeViralMode(body.viralMode);
+      const systemInstruction = composeBatchWriterSystemInstruction(gated, viralMode);
       const reviewerSystemInstruction = composeReviewerSystemInstruction();
       const staticSettings = {
         category,
+        viralMode,
         totalPosts: postCount,
         characterLimit,
         partCount: partCount || "auto",
@@ -7138,11 +7140,39 @@ async function executeDurableGenerationStep(params: {
         }
       };
 
+      const durableViralMode = normalizeViralMode(body.viralMode);
+      const durableVoiceSamples = sanitizeVoiceSamples(body.voiceSamples ?? snapshot?.voiceSamples);
+      const durableTopReplyExemplars = Array.isArray(snapshot?.topReplyExemplars)
+        ? snapshot.topReplyExemplars.slice(0, 4).map((ex: any) => ({
+            excerpt: String(ex?.text || "").slice(0, 260),
+            replies: Number(ex?.replies || 0),
+            views: Number(ex?.views || 0)
+          })).filter((ex: any) => ex.excerpt.length >= 15)
+        : [];
+      const durableVoiceAndStyleExemplars =
+        durableVoiceSamples.length > 0 || durableTopReplyExemplars.length > 0
+          ? {
+              usageRule: "Mirror ONLY the sentence cadence, wit, personality, and spoken-word rhythm of these samples. NEVER copy their specific topics, stories, or claims.",
+              ...(durableVoiceSamples.length > 0 ? { creatorVoiceSamples: durableVoiceSamples } : {}),
+              ...(durableTopReplyExemplars.length > 0 ? { topReplyThreadsFromAnalytics: durableTopReplyExemplars } : {})
+            }
+          : undefined;
+      const durableHiddenDiversityPlan = buildBatchDiversityPlan(postCount, {
+        contentRequest,
+        audience: prepared.resolvedContext?.audience,
+        offer: prepared.resolvedContext?.offer,
+        desiredResult: prepared.resolvedContext?.desiredResult,
+        businessRelevance: gated.businessRelevance,
+        viralMode: durableViralMode
+      });
+
       const draftObjectSchema = {
         type: Type.OBJECT,
         properties: {
           title: { type: Type.STRING },
           hook: { type: Type.STRING },
+          hookVariants: { type: Type.ARRAY, items: { type: Type.STRING } },
+          firstReply: { type: Type.STRING },
           threadParts: { type: Type.ARRAY, items: { type: Type.STRING } },
           cta: { type: Type.STRING },
           ctaDecision: { type: Type.STRING },
@@ -7165,12 +7195,10 @@ async function executeDurableGenerationStep(params: {
       const buildAssignment = (slots: number[], priorDrafts: any[]) => ({
         contentRequest,
         facts: gated.factsPayload,
+        ...(durableVoiceAndStyleExemplars ? { voiceAndStyleExemplars: durableVoiceAndStyleExemplars } : {}),
         slotPlan: slots.map(slotNum => slotPlan[slotNum - 1]).filter(Boolean),
-        creativeGuidance: {
-          prioritize: "original reasoning, concrete insight, creator voice, meaningful variation",
-          avoid: "generic advice, formulaic hooks, forced controversy, invented stories, invented customers or metrics",
-          variation: "follow each slot's assigned rhetorical lens and editorial structure without repeating earlier mechanisms"
-        },
+        hiddenContentPlans: slots.map(slotNum => durableHiddenDiversityPlan[slotNum - 1]).filter(Boolean),
+        creativeGuidance: { prioritize: "Solution-Led Happiness-First Threads (Recognition -> Revelation -> Result -> Invitation): lively wording, concrete Specificity Lock detail, clear solution path, authentic creator voice, and natural reply hooks", avoid: "boring robotic advice, generic motivational filler, vague mindset/brand cliches without concrete application, repetitive 'Here are five tips' listicles, forced 'share this' bait, lazy 'Thoughts?'/'Agree?' endings, sales pitch before value, invented stories or metrics", variation: "follow each slot's assigned hiddenContentPlan (primary_intent, reply_type, offer_fit) and conversation archetype without repeating earlier hook structures or emotional angles", formatVariety: BATCH_FORMAT_VARIETY },
         settings: {
           ...staticSettings,
           postNumbers: [slots[0], slots[slots.length - 1]],
@@ -7289,6 +7317,7 @@ async function executeDurableGenerationStep(params: {
             }),
             config: {
               systemInstruction,
+              temperature: 0.9,
               responseMimeType: "application/json",
               maxOutputTokens: Math.min(12000, Math.max(5500, plannedParts * 550 + 2200)),
               httpOptions: { timeout: Math.max(1000, Math.min(perCallTimeoutMs, chunkDeadline - Date.now())) },
@@ -7661,12 +7690,30 @@ Return ONLY a single JSON draft object matching the schema.`;
       allowedUrls,
       sourceTexts: gated.verbatimSourceTexts,
       ctaOff
-    }).map((post, idx) => ({
-      ...post,
-      id: `post_v3_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-      category: category !== "auto" ? category : post.category || "trust",
-      generationMethod: "GeneratorV3"
-    }));
+    }).map((post, idx) => {
+      const cleanHookVariants = Array.isArray(post.hookVariants)
+        ? Array.from(
+            new Set(
+              [post.hook, ...post.hookVariants]
+                .map((h: any) => String(h || "").trim())
+                .filter((h: string) => h.length >= 10 && h.length <= 220)
+            )
+          ).slice(0, 3)
+        : undefined;
+      const cleanFirstReply = typeof post.firstReply === "string" && post.firstReply.trim().length >= 8
+        ? post.firstReply.trim().slice(0, 260)
+        : undefined;
+      return {
+        ...post,
+        id: `post_v3_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        category: category !== "auto" ? category : post.category || "trust",
+        viralMode: normalizeViralMode(body.viralMode),
+        ...(cleanHookVariants && cleanHookVariants.length > 0 ? { hookVariants: cleanHookVariants } : {}),
+        ...(cleanFirstReply ? { firstReply: cleanFirstReply } : {}),
+        replyMagnet: scoreReplyMagnet(post),
+        generationMethod: "GeneratorV3"
+      };
+    });
 
     validateUniversalBatch(finalPosts, {
       expectedCount: isPartial ? finalPosts.length : postCount,
@@ -9025,11 +9072,14 @@ Return ONLY valid JSON matching the schema.`;
       required: ["requests"]
     };
 
+    const requestDeadline = Date.now() + 22000;
     const response = await callGenerateContentWithRetry(ai, {
-      model: THREADSWORKS_MODELS.FLASH_36,
+      model: THREADSWORKS_MODELS.FLASH_LITE_35,
       optimizationTaskId: "CONTENT_REQUEST_GENERATOR",
       optimizationComplexity: "LEVEL_1_LIGHT",
       strictContentGeneration: true,
+      timeoutMs: 15000,
+      deadlineAtMs: requestDeadline,
       contents: JSON.stringify({
         roughIdea: rawIdea || "(No rough idea typed — invent 3 sharp angles based on the creator's audience, niche, and voice)",
         viralMode,
@@ -9038,9 +9088,11 @@ Return ONLY valid JSON matching the schema.`;
       }),
       config: {
         systemInstruction,
-        temperature: 0.95,
+        temperature: 0.9,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        httpOptions: { timeout: 15000 },
         responseMimeType: "application/json",
-        maxOutputTokens: 1600,
+        maxOutputTokens: 1200,
         responseSchema
       }
     });

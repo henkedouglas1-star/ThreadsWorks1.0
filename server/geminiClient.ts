@@ -154,11 +154,15 @@ export async function callGenerateContentWithRetry(
 
       // 7. Centralized Model Routing (Phase 2 & 3)
       const route = routeModel(complexity, params.model);
-      const modelsToTry = [route.primaryModel, route.fallbackModel];
+      const tertiaryFallback =
+        route.primaryModel !== "gemini-3.6-flash" && route.fallbackModel !== "gemini-3.6-flash"
+          ? "gemini-3.6-flash"
+          : "gemini-2.5-flash";
+      const modelsToTry = Array.from(new Set([route.primaryModel, route.fallbackModel, tertiaryFallback]));
 
       let lastError: any = null;
       let attemptsCount = 0;
-      const MAX_TOTAL_BUDGET = AI_QUOTA_CONFIG.MAX_TOTAL_RETRY_BUDGET; // Strict 2 attempts max
+      const MAX_TOTAL_BUDGET = Math.max(3, AI_QUOTA_CONFIG.MAX_TOTAL_RETRY_BUDGET); // Primary + 2 resilient fallbacks
 
       for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
         const currentModel = modelsToTry[mIdx];
@@ -171,7 +175,7 @@ export async function callGenerateContentWithRetry(
 
         const callStartTime = Date.now();
         try {
-          const supportsThinkingLevel = /^gemini-(?:3|4)/i.test(currentModel);
+          const supportsThinkingLevel = /^gemini-(?:3|4|helium)/i.test(currentModel);
           let effectiveConfig = params.config ? { ...params.config } : {};
           if (supportsThinkingLevel) {
             if (complexity !== "LEVEL_3_ADVANCED" && !effectiveConfig.thinkingConfig) {

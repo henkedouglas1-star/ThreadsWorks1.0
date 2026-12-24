@@ -187,7 +187,7 @@ export function buildBatchDiversityPlan(
     viralMode?: ViralMode | string;
   }
 ): Array<HiddenContentPlan & { slotNumber: number; format: string }> {
-  const safeCount = Math.max(1, Math.min(20, Math.floor(count || 1)));
+  const safeCount = Math.max(1, Math.min(50, Math.floor(count || 1)));
   return Array.from({ length: safeCount }, (_, idx) => ({
     slotNumber: idx + 1,
     format: BATCH_FORMAT_VARIETY[idx % BATCH_FORMAT_VARIETY.length],
