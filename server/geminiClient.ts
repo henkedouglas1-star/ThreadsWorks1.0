@@ -212,7 +212,7 @@ export async function callGenerateContentWithRetry(
             remainingDeadlineMs = deadlineAtMs - Date.now();
             if (remainingDeadlineMs < MIN_GEMINI_HTTP_TIMEOUT_MS) {
               const deadlineErr = new Error(
-                `Gemini request for ${taskId} on ${currentModel} skipped: insufficient batch deadline (${Math.max(0, remainingDeadlineMs)}ms remaining; provider minimum is ${MIN_GEMINI_HTTP_TIMEOUT_MS}ms).`
+                `Gemini request for ${taskId} on ${currentModel} skipped: batch deadline exceeded (insufficient time: ${Math.max(0, remainingDeadlineMs)}ms remaining; provider minimum is ${MIN_GEMINI_HTTP_TIMEOUT_MS}ms).`
               );
               (deadlineErr as any).code = "DEADLINE_EXCEEDED";
               (deadlineErr as any).status = 504;
