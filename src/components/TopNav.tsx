@@ -80,8 +80,8 @@ export default function TopNav({
         data-testid="global-topnav-header"
         className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-border-primary dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/90 backdrop-blur-2xl transition-all shadow-xs dark:shadow-none"
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-6 xl:px-8">
-          <div className="flex flex-wrap sm:flex-nowrap min-h-14 sm:min-h-16 py-2 sm:py-0 items-center justify-between gap-x-2 gap-y-2 md:gap-2.5 lg:gap-3">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-3 lg:px-6 xl:px-8">
+          <div className="flex flex-wrap sm:flex-nowrap min-h-14 sm:min-h-16 py-2 sm:py-0 items-center justify-between gap-x-1.5 gap-y-2 md:gap-2 lg:gap-3">
             
             {/* Left Area: Logo */}
             <div data-testid="topnav-brand" className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
@@ -94,13 +94,13 @@ export default function TopNav({
             </div>
 
             {/* Right Area: Navigation items next to Settings, Account Controls & Logout */}
-            <div data-testid="topnav-controls" className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 min-w-0 ml-auto shrink-0">
+            <div data-testid="topnav-controls" className="flex items-center gap-1 lg:gap-2 min-w-0 ml-auto shrink-0">
               {/* Desktop Quick Navigation: Content, Growth, App Hub, Calendar, Analytics, Profile, Start */}
               <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 xl:gap-1.5 mr-0.5 lg:mr-1" aria-label="Desktop Top Navigation">
                 <button
                   id="topnav-content-btn"
                   onClick={() => setActiveTab("engine")}
-                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10.5px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
+                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isCreateActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
@@ -114,7 +114,7 @@ export default function TopNav({
                 <button
                   id="topnav-growth-btn"
                   onClick={() => setActiveTab("growth")}
-                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10.5px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
+                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isGrowthActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
@@ -133,7 +133,7 @@ export default function TopNav({
                     }
                     setActiveTab("apps");
                   }}
-                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10.5px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
+                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isAppsActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
@@ -141,14 +141,13 @@ export default function TopNav({
                   title="App Hub — ContentPaysUs Creator OS"
                 >
                   <LayoutGrid className={`hidden lg:inline-block h-3.5 w-3.5 shrink-0 ${isAppsActive ? "text-brand-text" : "text-text-muted"}`} />
-                  <span className="lg:hidden">Apps</span>
-                  <span className="hidden lg:inline">App Hub</span>
+                  <span>App Hub</span>
                 </button>
 
                 <button
                   id="topnav-calendar-btn"
                   onClick={() => setActiveTab("calendar")}
-                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10.5px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
+                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isCalendarActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
@@ -162,7 +161,7 @@ export default function TopNav({
                 <button
                   id="topnav-analytics-btn"
                   onClick={() => setActiveTab("analytics")}
-                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10.5px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
+                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isAnalyticsActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
@@ -176,7 +175,7 @@ export default function TopNav({
                 <button
                   id="topnav-profile-btn"
                   onClick={() => setActiveTab("profile")}
-                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10.5px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
+                  className={`flex items-center gap-1 xl:gap-1.5 px-1 lg:px-2 xl:px-3 py-1.5 rounded-lg text-[10px] lg:text-[11px] xl:text-xs font-semibold transition cursor-pointer border whitespace-nowrap ${
                     isProfileActive
                       ? "bg-brand-surface text-brand-text-strong border-brand-border shadow-sm shadow-purple-500/10 font-bold"
                       : "text-text-secondary hover:text-text-primary bg-bg-card dark:bg-zinc-900 border-border-primary dark:border-zinc-800 hover:border-purple-400/60 dark:hover:border-zinc-700 hover:bg-bg-card-hover dark:hover:bg-zinc-800/80"
