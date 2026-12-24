@@ -7,6 +7,7 @@ import {
   SITE_NAME
 } from "../marketing/marketingRoutes";
 import PageShareButton from "./PageShareButton";
+import PublicFreeToolWidget from "./PublicFreeToolWidget";
 
 export interface PublicMarketingPageProps {
   route: PublicMarketingRoute;
@@ -39,7 +40,7 @@ export default function PublicMarketingPage({
   };
 
   const authHref = (mode: "signin" | "signup") =>
-    mode === "signup" ? "/create?auth=signup" : "/create";
+    mode === "signup" ? "/create?auth=signup" : "/create?auth=signin";
 
   const isHome = route.kind === "home";
 
@@ -69,7 +70,7 @@ export default function PublicMarketingPage({
             </span>
           </a>
 
-          <nav aria-label="Primary" className="hidden md:flex items-center gap-6">
+          <nav aria-label="Primary" className="hidden md:flex items-center gap-5">
             {HEADER_NAV_ROUTES.map((item) => {
               const isActive = item.path === route.path;
               return (
@@ -86,6 +87,13 @@ export default function PublicMarketingPage({
                 </a>
               );
             })}
+            <a
+              href="/guides"
+              onClick={(e) => handleLinkClick(e, "/guides")}
+              className="text-sm font-medium text-zinc-400 hover:text-zinc-100 transition-colors"
+            >
+              Guides
+            </a>
           </nav>
 
           <div className="flex items-center gap-3">
@@ -131,6 +139,13 @@ export default function PublicMarketingPage({
                 </a>
               );
             })}
+            <a
+              href="/guides"
+              onClick={(e) => handleLinkClick(e, "/guides")}
+              className="whitespace-nowrap font-medium text-zinc-400 hover:text-zinc-200"
+            >
+              Guides
+            </a>
           </nav>
           <div className="ml-3 shrink-0 border-l border-zinc-800 pl-3">
             <PageShareButton />
@@ -182,17 +197,37 @@ export default function PublicMarketingPage({
               )}
 
               <div className={isHome ? "mt-7 flex justify-center" : "mt-7"}>
-                <a
-                  href={authHref(route.kind === "legal" ? "signin" : "signup")}
-                  onClick={(e) =>
-                    handleAuthAction(e, route.kind === "legal" ? "signin" : "signup")
-                  }
-                  id="hero-primary-cta"
-                  className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
-                >
-                  {route.primaryCtaLabel}
-                </a>
+                {route.interactiveToolId ? (
+                  <a
+                    href="#free-generator-workspace"
+                    id="hero-primary-cta"
+                    className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
+                  >
+                    {route.primaryCtaLabel}
+                  </a>
+                ) : (
+                  <a
+                    href={authHref(route.kind === "legal" ? "signin" : "signup")}
+                    onClick={(e) =>
+                      handleAuthAction(e, route.kind === "legal" ? "signin" : "signup")
+                    }
+                    id="hero-primary-cta"
+                    className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
+                  >
+                    {route.primaryCtaLabel}
+                  </a>
+                )}
               </div>
+
+              {route.interactiveToolId && (
+                <div className="mt-8">
+                  <PublicFreeToolWidget
+                    toolId={route.interactiveToolId}
+                    onOpenAuth={onOpenAuth}
+                    onNavigate={onNavigate}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -668,6 +703,15 @@ export default function PublicMarketingPage({
                     </a>
                   </li>
                 ))}
+                <li>
+                  <a
+                    href="/guides"
+                    onClick={(e) => handleLinkClick(e, "/guides")}
+                    className="hover:text-white transition-colors"
+                  >
+                    Threads Guides
+                  </a>
+                </li>
               </ul>
             </div>
 

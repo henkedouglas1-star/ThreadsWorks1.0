@@ -88,6 +88,7 @@ import PartnerHubView from "./components/PartnerHub/PartnerHubView";
 import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntelligenceView";
 import PreviewEditionView from "./components/PreviewEditionView";
 import PublicMarketingPage from "./components/PublicMarketingPage";
+import PublicGuidePage from "./components/PublicGuidePage";
 import { ContentPaysUsLayout } from "./components/contentpaysus/ContentPaysUsLayout";
 import { ContentPaysUsHome } from "./components/contentpaysus/ContentPaysUsHome";
 import { ContentPaysUsLearn } from "./components/contentpaysus/ContentPaysUsLearn";
@@ -105,6 +106,16 @@ import {
   getPublicMarketingRoute,
   normalizeMarketingPath
 } from "./marketing/marketingRoutes";
+import {
+  getPublicGuideByPath,
+  isGuidesHubPath,
+  isPublicGuidePath
+} from "./marketing/guidesRegistry";
+import {
+  clearGuestPreservedDrafts,
+  loadGuestPreservedDrafts,
+  type GuestPreservedDraft
+} from "./utils/threadsToolUtils";
 import {
   buildAcademyStructuredData,
   getAcademyPublicRoute
@@ -1075,6 +1086,8 @@ function MainApp() {
     initGoogleAnalytics();
   }, []);
 
+  const [guestDrafts, setGuestDrafts] = useState<GuestPreservedDraft[]>(() => loadGuestPreservedDrafts());
+
   const lastTrackedPathRef = useRef<string | null>(null);
   useEffect(() => {
     if (currentPath && lastTrackedPathRef.current !== currentPath) {
@@ -1083,17 +1096,22 @@ function MainApp() {
         page_path: currentPath,
         page_title: document.title || "ThreadsWorks"
       });
+      if (currentPath === "/pricing") {
+        trackEvent("pricing_viewed", { page_path: "/pricing" });
+      }
     }
   }, [currentPath]);
 
   const publicMarketingRoute = getPublicMarketingRoute(currentPath);
+  const publicGuideArticle = getPublicGuideByPath(currentPath);
+  const isGuideRoute = isPublicGuidePath(currentPath);
   const isContentPaysUsPublicRoute = isContentPaysUsPublicPath(currentPath);
   const isContentPaysUsInfoRoute = isContentPaysUsInfoPath(currentPath);
   const activeScreen = resolveAppScreen({
     authStatus,
     user,
     handshakeStatus,
-    isPublicMarketingRoute: Boolean(publicMarketingRoute) || isContentPaysUsPublicRoute,
+    isPublicMarketingRoute: Boolean(publicMarketingRoute) || isGuideRoute || isContentPaysUsPublicRoute,
     authPortalMode,
   });
 
@@ -1231,6 +1249,17 @@ function MainApp() {
     );
   }
 
+  // Educational Resource Center (/guides and /guides/*) renders publicly for both visitors and signed-in readers
+  if (isGuideRoute && authPortalMode === null) {
+    return (
+      <PublicGuidePage
+        article={publicGuideArticle}
+        onNavigate={handlePublicNavigate}
+        onOpenAuth={(mode) => openAuthPortal(mode)}
+      />
+    );
+  }
+
   // Public marketing routes render immediately for unauthenticated visitors (matching static pre-rendered HTML)
   if (activeScreen === "marketing" && publicMarketingRoute) {
     return (
@@ -1256,7 +1285,7 @@ function MainApp() {
 
   // Not authenticated? Show the existing Sign In / Sign Up portal
   if (activeScreen === "auth" || !user) {
-    const canReturnToPublic = Boolean(publicMarketingRoute) || isContentPaysUsPublicRoute;
+    const canReturnToPublic = Boolean(publicMarketingRoute) || isGuideRoute || isContentPaysUsPublicRoute;
     return (
       <Suspense fallback={
         <div className={`flex min-h-screen flex-col items-center justify-center bg-bg-app text-text-primary ${theme}`}>
@@ -1284,6 +1313,7 @@ function MainApp() {
           }
           onSuccess={(authenticatedUser) => {
             notifyLoginSuccess(authenticatedUser);
+            setGuestDrafts(loadGuestPreservedDrafts());
             setAuthPortalMode(null);
           }}
         />
@@ -1305,6 +1335,60 @@ function MainApp() {
         onOpenPrivacy={() => setPrivacyOpen(true)}
         onOpenTerms={() => setTermsOpen(true)}
       />
+
+      {/* Preserved Guest Drafts Handoff Banner (shown when a visitor generated posts before signing up) */}
+      {guestDrafts.length > 0 && (
+        <div
+          id="guest-preserved-drafts-banner"
+          className="mx-auto mt-3 w-full max-w-7xl px-4 md:px-8 lg:px-10"
+        >
+          <div className="rounded-2xl border border-purple-500/35 bg-purple-500/10 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="font-bold text-text-primary">
+                Welcome! Your {guestDrafts.length} draft{guestDrafts.length === 1 ? "" : "s"} from the Free Generator {guestDrafts.length === 1 ? "is" : "are"} preserved below:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  clearGuestPreservedDrafts();
+                  setGuestDrafts([]);
+                }}
+                className="rounded-lg border border-border-primary bg-bg-card px-2.5 py-1 text-[11px] font-semibold text-text-secondary hover:text-text-primary cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {guestDrafts.slice(0, 3).map((draft) => (
+                <div key={draft.id} className="rounded-xl border border-border-primary bg-bg-card p-3 flex flex-col justify-between gap-2">
+                  <p className="whitespace-pre-wrap text-xs text-text-primary line-clamp-4">{draft.content}</p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof navigator !== "undefined" && navigator.clipboard) {
+                          navigator.clipboard.writeText(draft.content).catch(() => {});
+                        }
+                        trackEvent("content_copied", { tool_id: "guest_handoff_banner" });
+                      }}
+                      className="rounded-lg border border-border-primary px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:bg-bg-card-hover cursor-pointer"
+                    >
+                      Copy Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("calendar")}
+                      className="rounded-lg bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-purple-500 cursor-pointer"
+                    >
+                      Open Scheduler
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Non-destructive authorization error banner (preserves Firebase session without redirecting to login) */}
       {backendAuthError && (

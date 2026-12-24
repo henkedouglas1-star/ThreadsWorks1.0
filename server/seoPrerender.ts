@@ -9,13 +9,21 @@
 import React from "react";
 import { renderToString } from "react-dom/server";
 import PublicMarketingPage from "../src/components/PublicMarketingPage";
+import PublicGuidePage from "../src/components/PublicGuidePage";
 import {
   DEFAULT_OG_IMAGE,
   PublicMarketingRoute,
   SITE_NAME,
+  SITE_ORIGIN,
   buildStructuredDataForRoute,
   getCanonicalUrl
 } from "../src/marketing/marketingRoutes";
+import {
+  GUIDES_HUB_META,
+  PublicGuideArticle,
+  buildGuideStructuredData,
+  buildGuidesHubStructuredData
+} from "../src/marketing/guidesRegistry";
 import {
   AcademyPublicRouteMeta,
   buildAcademyStructuredData
@@ -181,6 +189,53 @@ ${jsonLdTags}`;
 
   const withHead = injectHeadTags(templateHtml, seoHeadBlock);
   return injectRootContent(withHead, bodyHtml);
+}
+
+/**
+ * Renders crawlable static HTML for the Educational Resource Center (/guides)
+ * and individual guide articles (/guides/*) with Article + BreadcrumbList JSON-LD.
+ */
+export function renderGuideRouteHtml(
+  templateHtml: string,
+  article: PublicGuideArticle | null
+): string {
+  const title = article ? article.title : GUIDES_HUB_META.title;
+  const description = article ? article.description : GUIDES_HUB_META.description;
+  const canonicalUrl = getCanonicalUrl(article ? article.path : GUIDES_HUB_META.path);
+  const ogType = article ? "article" : "website";
+  const structuredDataList = article
+    ? buildGuideStructuredData(article, SITE_ORIGIN)
+    : buildGuidesHubStructuredData(SITE_ORIGIN);
+
+  const jsonLdTags = structuredDataList
+    .map(
+      (obj, idx) =>
+        `    <script type="application/ld+json" id="threadsworks-ld-${idx}">${serializeJsonLd(obj)}</script>`
+    )
+    .join("\n");
+
+  const seoHeadBlock = `    <title>${escapeHtmlText(title)}</title>
+    <meta name="description" content="${escapeHtmlAttr(description)}" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta property="og:type" content="${ogType}" />
+    <meta property="og:site_name" content="${escapeHtmlAttr(SITE_NAME)}" />
+    <meta property="og:title" content="${escapeHtmlAttr(title)}" />
+    <meta property="og:description" content="${escapeHtmlAttr(description)}" />
+    <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta property="og:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtmlAttr(title)}" />
+    <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
+    <meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta name="twitter:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
+${jsonLdTags}`;
+
+  const renderedMarkup = renderToString(React.createElement(PublicGuidePage, { article }));
+  const withHead = injectHeadTags(templateHtml, seoHeadBlock);
+  return injectRootContent(withHead, renderedMarkup);
 }
 
 /**

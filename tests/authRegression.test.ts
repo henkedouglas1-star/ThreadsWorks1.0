@@ -113,7 +113,7 @@ async function mountTestApp(options: {
   onSignOut: () => Promise<void>;
   blockBrowserStorage?: boolean;
 }): Promise<MountedHarness> {
-  const domWindow = new Window({ url: options.initialUrl || "https://preview.local/create" });
+  const domWindow = new Window({ url: options.initialUrl || "https://preview.local/workspace" });
   const historyCalls: Array<{ method: "pushState" | "replaceState"; url: string }> = [];
 
   const origPushState = domWindow.history.pushState.bind(domWindow.history);
@@ -340,7 +340,7 @@ async function flushMicrotasks() {
 test("1. Authentication state during loading cleanly distinguishes loading, unauthenticated, and authenticated screens", async () => {
   const firebase = createMockFirebaseAuthHarness(null);
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {},
     onSignOut: firebase.signOut,
@@ -370,7 +370,7 @@ test("2. Successful Google popup authentication transitions from AuthScreen to d
   const googleUser: AuthUserLike = { uid: "google-uid-1", email: "creator@threadsworks.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter({
       fetchProfile: async (uid, email) => ({
         uid,
@@ -419,7 +419,7 @@ test("3. Successful Email/Password authentication transitions from AuthScreen to
   const emailUser: AuthUserLike = { uid: "email-uid-2", email: "founder@example.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {
       waitForPersistence: async () => ({ mode: "local" }),
@@ -468,7 +468,7 @@ test("4. Initial Firebase session restoration opens dashboard directly without f
   const restoredUser: AuthUserLike = { uid: "restored-uid-3", email: "returning@threadsworks.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {},
     onSignOut: firebase.signOut,
@@ -497,7 +497,7 @@ test("5. Profile fetch and Firestore ensure failures NEVER force logout or block
   const user: AuthUserLike = { uid: "firestore-fail-uid-4", email: "resilient@threadsworks.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter({
       ensureProfile: async () => {
         throw new Error("PERMISSION_DENIED: Firestore unavailable");
@@ -563,7 +563,7 @@ test("6. Browser persistence & storage unavailable in embedded preview still all
   const previewUser: AuthUserLike = { uid: "preview-iframe-uid-5", email: "iframe@threadsworks.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     blockBrowserStorage: true,
     adapter: firebase.createAdapter(),
     authActions: {
@@ -605,7 +605,7 @@ test("7. Delayed stale null callbacks and duplicate auth callbacks do NOT bounce
   let profileFetchCount = 0;
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter({
       fetchProfile: async (uid, email) => {
         profileFetchCount += 1;
@@ -666,7 +666,7 @@ test("8. Correct sign-out behavior returns to login screen and supports subseque
   const user: AuthUserLike = { uid: "logout-uid-7", email: "cycle@threadsworks.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {
       waitForPersistence: async () => ({ mode: "local" }),
@@ -757,14 +757,15 @@ test("9. No infinite login/dashboard redirects when starting on '/' marketing pa
     assert.equal(app.window.location.pathname, "/create");
     assert.equal(app.historyCalls.length, 1, "Authenticated '/' -> '/create' must trigger exactly one replaceState");
 
-    // Sign out lands on '/create' AuthScreen (not looping back to '/')
+    // Sign out on '/create' returns cleanly to public Free Threads Post Generator (no redirect loops)
     const logoutBtn = app.container.querySelector("#topnav-logout-button") as HTMLButtonElement;
     await act(async () => {
       logoutBtn.click();
     });
     await flushMicrotasks();
 
-    assert.ok(app.container.querySelector("#auth-card"));
+    assert.equal(app.container.querySelector("#workspace-dashboard"), null, "Workspace must unmount on sign-out");
+    assert.ok(app.container.querySelector("#marketing-screen"), "Unauthenticated /create renders public Free Threads Post Generator");
     assert.equal(app.historyCalls.length, 1, "Sign-out must not cause extra redirect loops");
   } finally {
     await app.unmount();
@@ -776,7 +777,7 @@ test("10. Authenticated user remains authenticated across tab navigation and bro
   const user: AuthUserLike = { uid: "nav-uid-9", email: "navigator@threadsworks.com" };
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {},
     onSignOut: firebase.signOut,
@@ -824,7 +825,7 @@ test("11. Genuine Firebase authentication failures render observable errors and 
   const firebase = createMockFirebaseAuthHarness(null);
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {
       waitForPersistence: async () => ({ mode: "local" }),
@@ -966,7 +967,7 @@ test("14. Popup cancellation and popup blocking produce recoverable errors and a
   let attempt = 0;
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter(),
     authActions: {
       signInWithGooglePopup: async () => {
@@ -1092,7 +1093,7 @@ test("16. Stale asynchronous profile fetches from a prior session epoch cannot o
   });
 
   const app = await mountTestApp({
-    initialUrl: "https://preview.local/create",
+    initialUrl: "https://preview.local/workspace",
     adapter: firebase.createAdapter({
       fetchProfile: async (uid, email) => {
         if (uid === "user-A") {

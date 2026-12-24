@@ -49,10 +49,9 @@ test("all public marketing routes have unique SEO titles, descriptions, and cano
   const descriptions = new Set<string>();
   const paths = new Set<string>();
 
-  // 14 intended public indexable routes:
-  // /, /how-to-start, /applications, /learn, /about, /productworks, /ai-threads-post-generator,
-  // /threads-hook-generator, /threads-scheduler, /content-ideas, /pricing, /privacy, /terms
-  assert.equal(PUBLIC_MARKETING_ROUTES.length, 14);
+  // 23 intended public indexable marketing, free-tool, comparison & legal routes
+  // (14 existing + /create, /tools, 5 /tools/* utilities, /threads-content-planner, /compare/threadsworks-vs-buffer)
+  assert.equal(PUBLIC_MARKETING_ROUTES.length, 23);
 
   for (const route of PUBLIC_MARKETING_ROUTES) {
     assert.ok(!paths.has(route.path), `Duplicate route path: ${route.path}`);
@@ -243,7 +242,7 @@ test("sitemap.xml and robots.txt include only public indexable routes and disall
     "/creator-profile",
     "/todays-plan",
     "/apps",
-    "/create",
+    "/growth",
     "/calendar",
     "/analytics",
     "/profile",
@@ -262,11 +261,16 @@ test("sitemap.xml and robots.txt include only public indexable routes and disall
   assert.match(robots, /Sitemap: https:\/\/threadsworks\.com\/sitemap\.xml/);
 });
 
-test("all internal navigation and related links resolve to valid public marketing routes", () => {
-  const validPaths = new Set(PUBLIC_MARKETING_ROUTES.map((r) => r.path));
+test("all internal navigation and related links resolve to valid public marketing routes", async () => {
+  const { GUIDES_HUB_META, PUBLIC_GUIDE_ARTICLES } = await import("../src/marketing/guidesRegistry");
+  const validPaths = new Set([
+    ...PUBLIC_MARKETING_ROUTES.map((r) => r.path),
+    GUIDES_HUB_META.path,
+    ...PUBLIC_GUIDE_ARTICLES.map((g) => g.path)
+  ]);
   assert.deepEqual(
     HEADER_NAV_ROUTES.map((r) => r.path),
-    ["/productworks", "/ai-threads-post-generator", "/threads-scheduler", "/content-ideas", "/pricing"]
+    ["/create", "/tools", "/threads-scheduler", "/content-ideas", "/pricing"]
   );
   for (const navItem of HEADER_NAV_ROUTES) {
     assert.ok(validPaths.has(navItem.path));

@@ -40,9 +40,11 @@ import {
   type CancelMode
 } from "./server/scheduledDispatchGuard";
 import { CONTENT_GENERATOR_RULEBOOK, MULTI_POST_HOOK_OPTIMIZATION_SYSTEM, CONTENT_PILLARS_DEFINITIONS, calculateRecommendedPillar } from "./rulebook";
-import { buildRobotsTxt, buildSitemapXml, getPublicMarketingRoute } from "./src/marketing/marketingRoutes";
+import { buildRobotsTxt, buildSitemapXml, getLegacyPublicRedirect, getPublicMarketingRoute } from "./src/marketing/marketingRoutes";
+import { GUIDES_HUB_META, getPublicGuideByPath, isGuidesHubPath } from "./src/marketing/guidesRegistry";
 import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
-import { renderAcademyRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
+import { renderAcademyRouteHtml, renderGuideRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
+import { createPublicGuestGeneratorRouter } from "./server/publicGuestGeneratorRoutes";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
 import { hasOwnerEntitlement } from "./server/ownerEntitlement";
 import { createProductWorksRouter, createProductWorksWorkerRouter, createGoogleOidcVerifier } from "./server/productworksRoutes";
@@ -430,6 +432,7 @@ app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfi
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
+app.use("/api/public", createPublicGuestGeneratorRouter());
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }
@@ -14786,15 +14789,26 @@ async function main() {
       ) {
         return next();
       }
+      const legacyTarget = getLegacyPublicRedirect(requestPath);
+      if (legacyTarget) {
+        const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+        return res.redirect(301, `${legacyTarget}${qs}`);
+      }
       try {
         const indexPath = path.resolve(process.cwd(), "index.html");
         if (fs.existsSync(indexPath)) {
           let template = fs.readFileSync(indexPath, "utf-8");
           template = await vite.transformIndexHtml(req.originalUrl, template);
           const publicRoute = getPublicMarketingRoute(requestPath);
-          const academyRoute = publicRoute ? null : getAcademyPublicRoute(requestPath);
+          const guideArticle = publicRoute ? null : getPublicGuideByPath(requestPath);
+          const isGuidesHub = !publicRoute && !guideArticle && isGuidesHubPath(requestPath);
+          const academyRoute = publicRoute || guideArticle || isGuidesHub ? null : getAcademyPublicRoute(requestPath);
           const html = publicRoute
             ? renderPublicRouteHtml(template, publicRoute)
+            : guideArticle
+            ? renderGuideRouteHtml(template, guideArticle)
+            : isGuidesHub
+            ? renderGuideRouteHtml(template, null)
             : academyRoute
             ? renderAcademyRouteHtml(template, academyRoute)
             : renderNoIndexAppShellHtml(template);
@@ -14849,6 +14863,12 @@ async function main() {
         return res.status(404).type("text/plain").send("Resource not found");
       }
 
+      const legacyTarget = getLegacyPublicRedirect(req.path);
+      if (legacyTarget) {
+        const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+        return res.redirect(301, `${legacyTarget}${qs}`);
+      }
+
       const publicRoute = getPublicMarketingRoute(req.path);
       if (publicRoute) {
         const prerenderedPath = path.join(distPath, publicRoute.outputFile);
@@ -14857,6 +14877,18 @@ async function main() {
           res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
           res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
           return res.sendFile(prerenderedPath);
+        }
+      }
+
+      const guideArticle = getPublicGuideByPath(req.path);
+      if (guideArticle || isGuidesHubPath(req.path)) {
+        const outputFile = guideArticle ? guideArticle.outputFile : GUIDES_HUB_META.outputFile;
+        const prerenderedGuidePath = path.join(distPath, outputFile);
+        if (fs.existsSync(prerenderedGuidePath)) {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+          res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+          return res.sendFile(prerenderedGuidePath);
         }
       }
 

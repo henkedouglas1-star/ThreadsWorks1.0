@@ -1,50 +1,275 @@
 /**
- * Centralized Google Analytics 4 (GA4) Utility & Event Tracker
- * Default Production Measurement ID: G-YCBF49G2KY
+ * Centralized Acquisition Analytics — GA4 (G-BJBBTCN5G8) + GTM (GTM-M4X2XPBS)
+ *
+ * Safeguards:
+ * - Single-initialization guard prevents duplicate GTM or GA4 gtag.js loading.
+ * - GA4 config sets send_page_view: false so SPA route changes never double-fire.
+ * - Strict parameter allowlist ensures zero PII, private drafts, prompts, or OAuth tokens are ever transmitted.
+ * - Event deduplication prevents duplicate interactive events within a short window and
+ *   permanently deduplicates verified purchase events by authoritative transaction_id.
+ * - Respects browser Do Not Track (DNT) and opt-out flags.
  */
 
-const PRODUCTION_MEASUREMENT_ID = "G-YCBF49G2KY";
+export const PRODUCTION_MEASUREMENT_ID = "G-BJBBTCN5G8";
+export const GTM_CONTAINER_ID = "GTM-M4X2XPBS";
+
+const ATTRIBUTION_STORAGE_KEY = "tw_acquisition_attribution_v1";
+const PURCHASE_DEDUPE_STORAGE_KEY = "tw_verified_purchases_v1";
+const RECENT_EVENT_WINDOW_MS = 4000;
+
 let isInitialized = false;
+const recentEvents = new Map<string, number>();
+
+export type AnalyticsEventName =
+  | "page_view"
+  | "tool_opened"
+  | "generation_started"
+  | "generate_content"
+  | "generation_failed"
+  | "content_copied"
+  | "sign_up_started"
+  | "sign_up"
+  | "login"
+  | "first_draft_saved"
+  | "threads_connected"
+  | "schedule_post"
+  | "publish_post"
+  | "pricing_viewed"
+  | "view_item_list"
+  | "begin_checkout"
+  | "purchase"
+  | "generate_product"
+  | "download_product";
+
+export interface AnalyticsEventParams {
+  page_path?: string;
+  page_title?: string;
+  tool_id?: string;
+  mode?: string;
+  method?: string;
+  plan_id?: string;
+  transaction_id?: string;
+  value?: number;
+  currency?: string;
+  item_count?: number;
+  error_category?: string;
+  landing_page?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  utm_term?: string;
+  verified_by_server?: boolean;
+  [key: string]: any;
+}
+
+export interface AcquisitionAttribution {
+  landing_page?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  utm_term?: string;
+}
 
 export function getMeasurementId(): string {
   const envId = (import.meta as any).env?.VITE_GA_TRACKING_ID;
-  if (typeof envId === "string" && /^G-[A-Z0-9]{10}$/.test(envId.trim()) && envId.trim() !== "G-XXXXXXXXXX") return envId.trim();
+  if (
+    typeof envId === "string" &&
+    /^G-[A-Z0-9]{8,12}$/.test(envId.trim()) &&
+    envId.trim() !== "G-XXXXXXXXXX"
+  ) {
+    return envId.trim();
+  }
   return PRODUCTION_MEASUREMENT_ID;
+}
+
+export function getGtmContainerId(): string {
+  const envId = (import.meta as any).env?.VITE_GTM_CONTAINER_ID;
+  if (typeof envId === "string" && /^GTM-[A-Z0-9]{6,12}$/.test(envId.trim())) {
+    return envId.trim();
+  }
+  return GTM_CONTAINER_ID;
+}
+
+export function hasAnalyticsConsent(): boolean {
+  if (typeof window === "undefined") return false;
+  if ((window as any).__TW_ANALYTICS_OPT_OUT__ === true) return false;
+  const dnt =
+    (navigator as any)?.doNotTrack ||
+    (window as any)?.doNotTrack ||
+    (navigator as any)?.msDoNotTrack;
+  if (dnt === "1" || dnt === "yes") return false;
+  return true;
 }
 
 export function shouldInitializeAnalytics(): boolean {
   if (typeof window === "undefined") return false;
+  if (!hasAnalyticsConsent()) return false;
   const hostname = window.location.hostname;
-  return Boolean((import.meta as any).env?.PROD && (hostname === "threadsworks.com" || hostname === "www.threadsworks.com"));
+  return Boolean(
+    (import.meta as any).env?.PROD &&
+      (hostname === "threadsworks.com" || hostname === "www.threadsworks.com")
+  );
+}
+
+function sanitizeToken(value: unknown, maxLen = 64): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.trim().replace(/[^a-zA-Z0-9._:/ -]/g, "").slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+export function captureAttributionFromUrl(): AcquisitionAttribution {
+  if (typeof window === "undefined") return {};
+  try {
+    const existingRaw = sessionStorage.getItem(ATTRIBUTION_STORAGE_KEY);
+    const existing: AcquisitionAttribution = existingRaw ? JSON.parse(existingRaw) : {};
+    const search = new URLSearchParams(window.location.search);
+    const next: AcquisitionAttribution = {
+      landing_page:
+        existing.landing_page ||
+        (window.location.pathname && /^\/[a-z0-9/_-]*$/i.test(window.location.pathname)
+          ? window.location.pathname
+          : "/"),
+      utm_source: sanitizeToken(search.get("utm_source")) || existing.utm_source,
+      utm_medium: sanitizeToken(search.get("utm_medium")) || existing.utm_medium,
+      utm_campaign: sanitizeToken(search.get("utm_campaign")) || existing.utm_campaign,
+      utm_content: sanitizeToken(search.get("utm_content")) || existing.utm_content,
+      utm_term: sanitizeToken(search.get("utm_term")) || existing.utm_term
+    };
+    sessionStorage.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Strictly allowlists safe, non-PII, non-content parameters.
+ * Never transmits user emails, names, generated text, prompts, or OAuth tokens.
+ */
+export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Record<string, any> {
+  const safe: Record<string, any> = {};
+
+  if (typeof params.page_path === "string" && /^\/[a-z0-9/_-]*$/i.test(params.page_path)) {
+    safe.page_path = params.page_path.slice(0, 120);
+  }
+  if (typeof params.page_title === "string") {
+    const title = sanitizeToken(params.page_title, 100);
+    if (title) safe.page_title = title;
+  }
+  if (typeof params.tool_id === "string" && /^[a-z0-9_-]{2,64}$/i.test(params.tool_id)) {
+    safe.tool_id = params.tool_id;
+  }
+  if (typeof params.mode === "string" && /^[a-z0-9_-]{2,40}$/i.test(params.mode)) {
+    safe.mode = params.mode;
+  }
+  if (typeof params.plan_id === "string" && /^[a-z0-9_-]{2,48}$/i.test(params.plan_id)) {
+    safe.plan_id = params.plan_id;
+  }
+  if (["google", "password", "email", "guest_handoff"].includes(params.method)) {
+    safe.method = params.method;
+  }
+  if (typeof params.error_category === "string" && /^[a-z0-9_-]{2,48}$/i.test(params.error_category)) {
+    safe.error_category = params.error_category;
+  }
+  if (typeof params.item_count === "number" && Number.isFinite(params.item_count) && params.item_count >= 0 && params.item_count <= 100) {
+    safe.item_count = Math.round(params.item_count);
+  }
+  if (typeof params.value === "number" && Number.isFinite(params.value) && params.value > 0 && params.value <= 100000) {
+    safe.value = Number(params.value.toFixed(2));
+  }
+  if (typeof params.currency === "string" && /^[A-Z]{3}$/.test(params.currency)) {
+    safe.currency = params.currency;
+  }
+  if (typeof params.transaction_id === "string" && /^(cs_|pi_|in_|sub_)[a-zA-Z0-9_]{8,}$/.test(params.transaction_id)) {
+    safe.transaction_id = params.transaction_id;
+  }
+
+  for (const attrKey of ["landing_page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const) {
+    const val = sanitizeToken(params[attrKey], 80);
+    if (val) safe[attrKey] = val;
+  }
+
+  return safe;
+}
+
+export function isDuplicateEvent(
+  eventName: AnalyticsEventName,
+  cleanParams: Record<string, any>,
+  nowMs: number = Date.now()
+): boolean {
+  const key = [
+    eventName,
+    cleanParams.page_path || "",
+    cleanParams.tool_id || "",
+    cleanParams.mode || "",
+    cleanParams.plan_id || "",
+    cleanParams.transaction_id || ""
+  ].join("|");
+  const prev = recentEvents.get(key);
+  if (prev !== undefined && nowMs - prev < RECENT_EVENT_WINDOW_MS) {
+    return true;
+  }
+  recentEvents.set(key, nowMs);
+  if (recentEvents.size > 200) {
+    for (const [k, ts] of recentEvents.entries()) {
+      if (nowMs - ts > RECENT_EVENT_WINDOW_MS * 3) recentEvents.delete(k);
+    }
+  }
+  return false;
+}
+
+export function resetAnalyticsDedupeForTests(): void {
+  recentEvents.clear();
+  isInitialized = false;
 }
 
 export function initGoogleAnalytics(): void {
   if (isInitialized || typeof window === "undefined") return;
+  captureAttributionFromUrl();
   if (!shouldInitializeAnalytics()) return;
 
   const measurementId = getMeasurementId();
+  const gtmId = getGtmContainerId();
   if (!measurementId) return;
 
-  if (document.querySelector(`script[src*="gtag/js?id=${measurementId}"]`)) {
-    isInitialized = true;
-    return;
-  }
-
   try {
-    const script = document.createElement("script");
-    script.async = true;
-    script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
-    script.onerror = () => {
-      console.warn("Analytics script failed to load (blocked by privacy settings or ad blocker).");
-    };
-    document.head.appendChild(script);
-
     (window as any).dataLayer = (window as any).dataLayer || [];
-    function gtag(...args: any[]) {
-      (window as any).dataLayer.push(args);
-    }
-    (window as any).gtag = gtag;
 
+    // 1. Load GTM once if not already present (GTM-M4X2XPBS)
+    if (gtmId && !document.querySelector(`script[src*="gtm.js?id=${gtmId}"]`)) {
+      (window as any).dataLayer.push({
+        "gtm.start": Date.now(),
+        event: "gtm.js"
+      });
+      const gtmScript = document.createElement("script");
+      gtmScript.async = true;
+      gtmScript.src = `https://www.googletagmanager.com/gtm.js?id=${gtmId}`;
+      gtmScript.onerror = () => {
+        console.warn("GTM script failed to load (blocked by privacy settings or ad blocker).");
+      };
+      document.head.appendChild(gtmScript);
+    }
+
+    // 2. Load GA4 gtag.js once if not already present (G-BJBBTCN5G8) with send_page_view: false to prevent duplicates
+    if (!document.querySelector(`script[src*="gtag/js?id=${measurementId}"]`)) {
+      const gaScript = document.createElement("script");
+      gaScript.async = true;
+      gaScript.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
+      gaScript.onerror = () => {
+        console.warn("GA4 script failed to load (blocked by privacy settings or ad blocker).");
+      };
+      document.head.appendChild(gaScript);
+    }
+
+    if (typeof (window as any).gtag !== "function") {
+      (window as any).gtag = function gtag(...args: any[]) {
+        (window as any).dataLayer.push(args);
+      };
+    }
+
+    const gtag = (window as any).gtag;
     gtag("js", new Date());
     gtag("config", measurementId, {
       page_path: window.location.pathname,
@@ -53,66 +278,84 @@ export function initGoogleAnalytics(): void {
     });
 
     isInitialized = true;
-    console.log(`Google Analytics initialized with ID: ${measurementId}`);
   } catch (err) {
-    console.warn("Failed to initialize Google Analytics:", err);
+    console.warn("Failed to initialize Google Analytics / GTM:", err);
   }
 }
 
-/**
- * Sanitizes event parameters to strictly prevent PII (emails, tokens, passwords, private content).
- */
-function sanitizeParams(params: Record<string, any>): Record<string, any> {
-  const safe: Record<string, any> = {};
-  if (typeof params.page_path === "string" && /^\/[a-z0-9/-]*$/i.test(params.page_path)) safe.page_path = params.page_path;
-  if (["google", "password", "email"].includes(params.method)) safe.method = params.method;
-  if (typeof params.value === "number" && Number.isFinite(params.value) && params.value > 0) safe.value = params.value;
-  if (typeof params.currency === "string" && /^[A-Z]{3}$/.test(params.currency)) safe.currency = params.currency;
-  if (typeof params.transaction_id === "string" && /^(cs_|pi_|in_)[a-zA-Z0-9_]{8,}$/.test(params.transaction_id)) safe.transaction_id = params.transaction_id;
-  return safe;
-}
-
-export type AnalyticsEventName =
-  | "page_view"
-  | "sign_up"
-  | "login"
-  | "generate_content"
-  | "schedule_post"
-  | "publish_post"
-  | "generate_product"
-  | "download_product"
-  | "begin_checkout"
-  | "purchase";
-
-export interface AnalyticsEventParams {
-  page_path?: string;
-  page_title?: string;
-  method?: string;
-  transaction_id?: string;
-  value?: number;
-  currency?: string;
-  items?: any[];
-  [key: string]: any;
-}
-
-export function trackEvent(eventName: AnalyticsEventName, params: AnalyticsEventParams = {}): void {
+export function trackEvent(eventName: AnalyticsEventName, params: AnalyticsEventParams = {}): boolean {
   try {
-    if (!shouldInitializeAnalytics()) return;
+    // Purchase events MUST go through trackVerifiedPurchase with authoritative server verification.
+    if (eventName === "purchase" && params.verified_by_server !== true) {
+      return false;
+    }
+
+    const attribution = captureAttributionFromUrl();
+    const cleanParams = sanitizeAnalyticsParams({ ...attribution, ...params });
+
+    if (eventName === "purchase" && !cleanParams.transaction_id) {
+      return false;
+    }
+
+    if (isDuplicateEvent(eventName, cleanParams)) {
+      return false;
+    }
+
+    if (!shouldInitializeAnalytics()) return false;
+
     let gtag = (window as any).gtag;
     if (typeof gtag !== "function") {
       initGoogleAnalytics();
       gtag = (window as any).gtag;
-      if (typeof gtag !== "function") return;
+      if (typeof gtag !== "function") return false;
     }
 
-    const cleanParams = sanitizeParams(params);
-    // Purchase tracking requires a server-verified payment integration; do not emit from unverified client calls.
-    if (eventName === "purchase") return;
     if (eventName === "page_view") {
-      cleanParams.page_location = window.location.origin + window.location.pathname;
+      cleanParams.page_location = window.location.origin + (cleanParams.page_path || window.location.pathname);
     }
+
     gtag("event", eventName, cleanParams);
+    return true;
   } catch (err) {
     console.warn(`Analytics event tracking failed (${eventName}):`, err);
+    return false;
+  }
+}
+
+/**
+ * Emits a verified GA4 `purchase` event ONLY after authoritative server-side confirmation
+ * (e.g. verified Stripe checkout session / active subscription status), permanently deduplicated
+ * by transaction_id so page refreshes can never double-count revenue.
+ */
+export function trackVerifiedPurchase(input: {
+  transactionId: string;
+  value: number;
+  currency?: string;
+  planId?: string;
+}): boolean {
+  if (typeof window === "undefined") return false;
+  const txId = String(input.transactionId || "").trim();
+  if (!/^(cs_|pi_|in_|sub_)[a-zA-Z0-9_]{8,}$/.test(txId)) return false;
+
+  try {
+    const raw = localStorage.getItem(PURCHASE_DEDUPE_STORAGE_KEY);
+    const seen: string[] = raw ? JSON.parse(raw) : [];
+    if (seen.includes(txId)) return false;
+
+    const sent = trackEvent("purchase", {
+      transaction_id: txId,
+      value: input.value,
+      currency: input.currency || "USD",
+      plan_id: input.planId || "threadsworks-pro",
+      verified_by_server: true
+    });
+
+    if (sent) {
+      seen.push(txId);
+      localStorage.setItem(PURCHASE_DEDUPE_STORAGE_KEY, JSON.stringify(seen.slice(-50)));
+    }
+    return sent;
+  } catch {
+    return false;
   }
 }
