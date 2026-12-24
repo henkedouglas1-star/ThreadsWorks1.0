@@ -200,35 +200,49 @@ export async function callGenerateContentWithRetry(
             }
           }
 
+          // Gemini rejects manually configured HTTP deadlines below 10 seconds.
+          // Keep this invariant centralized so batch call sites cannot accidentally send
+          // a provider-invalid timeout when their local deadline is nearly exhausted.
+          const MIN_GEMINI_HTTP_TIMEOUT_MS = 10_000;
           let effectiveTimeoutMs: number | undefined =
             typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : undefined;
+          let remainingDeadlineMs: number | undefined;
+
           if (typeof deadlineAtMs === "number" && deadlineAtMs > 0) {
-            const remainingMs = deadlineAtMs - Date.now();
-            if (remainingMs <= 1000) {
+            remainingDeadlineMs = deadlineAtMs - Date.now();
+            if (remainingDeadlineMs < MIN_GEMINI_HTTP_TIMEOUT_MS) {
               const deadlineErr = new Error(
-                `Gemini request for ${taskId} on ${currentModel} skipped: batch deadline exceeded (${Math.max(0, remainingMs)}ms remaining).`
+                `Gemini request for ${taskId} on ${currentModel} skipped: insufficient batch deadline (${Math.max(0, remainingDeadlineMs)}ms remaining; provider minimum is ${MIN_GEMINI_HTTP_TIMEOUT_MS}ms).`
               );
               (deadlineErr as any).code = "DEADLINE_EXCEEDED";
               (deadlineErr as any).status = 504;
               throw deadlineErr;
             }
+          }
+
+          const configuredHttpTimeoutMs = Number(effectiveConfig.httpOptions?.timeout);
+          const hasConfiguredHttpTimeout =
+            Number.isFinite(configuredHttpTimeoutMs) && configuredHttpTimeoutMs > 0;
+          const requestedTimeoutMs =
+            effectiveTimeoutMs !== undefined && hasConfiguredHttpTimeout
+              ? Math.min(effectiveTimeoutMs, configuredHttpTimeoutMs)
+              : effectiveTimeoutMs !== undefined
+                ? effectiveTimeoutMs
+                : hasConfiguredHttpTimeout
+                  ? configuredHttpTimeoutMs
+                  : remainingDeadlineMs;
+
+          if (requestedTimeoutMs !== undefined) {
+            const normalizedTimeoutMs = Math.max(MIN_GEMINI_HTTP_TIMEOUT_MS, requestedTimeoutMs);
             effectiveTimeoutMs =
-              effectiveTimeoutMs !== undefined
-                ? Math.max(1000, Math.min(effectiveTimeoutMs, remainingMs))
-                : remainingMs;
+              remainingDeadlineMs !== undefined
+                ? Math.min(normalizedTimeoutMs, remainingDeadlineMs)
+                : normalizedTimeoutMs;
             effectiveConfig = {
               ...effectiveConfig,
               httpOptions: {
                 ...(effectiveConfig.httpOptions || {}),
                 timeout: effectiveTimeoutMs
-              }
-            };
-          } else if (effectiveTimeoutMs !== undefined && effectiveConfig.httpOptions?.timeout) {
-            effectiveConfig = {
-              ...effectiveConfig,
-              httpOptions: {
-                ...effectiveConfig.httpOptions,
-                timeout: Math.min(Number(effectiveConfig.httpOptions.timeout) || effectiveTimeoutMs, effectiveTimeoutMs)
               }
             };
           }
