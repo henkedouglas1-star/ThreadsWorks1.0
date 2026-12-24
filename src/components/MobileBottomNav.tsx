@@ -1,5 +1,5 @@
 import React from "react";
-import { Sparkles, LayoutGrid, Calendar, BarChart3, User } from "lucide-react";
+import { Sparkles, Target, LayoutGrid, Calendar, BarChart3, User } from "lucide-react";
 
 interface MobileBottomNavProps {
   activeTab: string;
@@ -8,6 +8,7 @@ interface MobileBottomNavProps {
 
 export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBottomNavProps) {
   const isCreate = activeTab === "create" || activeTab === "engine" || activeTab === "responder" || activeTab === "messenger";
+  const isGrowth = activeTab === "growth";
   const isWorkspace = activeTab === "apps" || activeTab === "dashboard";
   const isCalendar = activeTab === "calendar";
   const isAnalytics = activeTab === "analytics";
@@ -15,7 +16,7 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
 
   return (
     <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-bg-sidebar/95 backdrop-blur-md border-t border-border-primary pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 px-1 md:hidden select-none shadow-[0_-2px_10px_rgba(15,23,42,0.06)] dark:shadow-none">
-      <div className="grid grid-cols-5 items-center max-w-lg mx-auto">
+      <div className="grid grid-cols-6 items-center max-w-lg mx-auto">
         {/* Content */}
         <button
           id="mobile-nav-create"
@@ -26,6 +27,18 @@ export default function MobileBottomNav({ activeTab, setActiveTab }: MobileBotto
         >
           <Sparkles className={`w-4 h-4 ${isCreate ? "text-brand-text dark:text-purple-400" : ""}`} />
           <span className="text-[10px] tracking-tight whitespace-nowrap">Content</span>
+        </button>
+
+        {/* Growth */}
+        <button
+          id="mobile-nav-growth"
+          onClick={() => setActiveTab("growth")}
+          className={`flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl transition cursor-pointer ${
+            isGrowth ? "text-brand-text-strong dark:text-purple-400 font-bold" : "text-text-secondary hover:text-text-primary"
+          }`}
+        >
+          <Target className={`w-4 h-4 ${isGrowth ? "text-brand-text dark:text-purple-400" : ""}`} />
+          <span className="text-[10px] tracking-tight whitespace-nowrap">Growth</span>
         </button>
 
         {/* App Hub */}
