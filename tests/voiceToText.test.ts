@@ -662,8 +662,8 @@ test("11. Content Engine integration transcribes spoken idea into existing input
     assert.ok(postsSelect, "Existing How Many Posts selector must remain intact");
     assert.deepEqual(
       Array.from(postsSelect.options).map((opt) => opt.value),
-      ["1", "4", "7"],
-      "Only 1, 4 and 7 post generation choices must be available"
+      ["1", "4", "7", "30"],
+      "Only 1, 4, 7, and 30 post generation choices must be available"
     );
 
     // Tap microphone and speak the example idea
