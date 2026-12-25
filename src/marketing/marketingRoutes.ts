@@ -123,7 +123,20 @@ export interface PublicMarketingRoute {
   faqs?: MarketingFaqItem[];
   /** Internal links to related marketing pages */
   relatedLinks: MarketingRelatedLink[];
+  /** Optional interactive public free tool rendered above the fold */
+  interactiveToolId?:
+    | "post-generator"
+    | "hook-generator"
+    | "bio-generator"
+    | "reply-generator"
+    | "ideas-generator"
+    | "character-counter"
+    | "post-formatter"
+    | "thread-splitter"
+    | "content-planner";
 }
+
+import { GUIDES_HUB_META, PUBLIC_GUIDE_ARTICLES } from "./guidesRegistry";
 
 export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
   {
@@ -733,6 +746,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     outputFile: "threads-hook-generator.html",
     navLabel: "Hook Generator",
     kind: "feature",
+    interactiveToolId: "hook-generator",
     title: "Threads Hook Generator — Stronger Opening Lines | ThreadsWorks",
     description:
       "Develop stronger Meta Threads hooks paired with focused writing angles, lock your opening line at Part 1, and refine hooks on existing drafts.",
@@ -911,6 +925,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     outputFile: "content-ideas.html",
     navLabel: "Content Planning",
     kind: "feature",
+    interactiveToolId: "ideas-generator",
     title: "Threads Content Ideas & Planning Workflow | ThreadsWorks",
     description:
       "Turn everyday observations into structured Meta Threads posts, organize content pillars, and manage drafts in your Content Library.",
@@ -1249,26 +1264,410 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
         description: "Return to the ThreadsWorks product overview."
       }
     ]
+  },
+  {
+    path: "/create",
+    outputFile: "create.html",
+    navLabel: "Post Generator",
+    kind: "feature",
+    interactiveToolId: "post-generator",
+    title: "Free Threads Post Generator | AI Threads Writer – ThreadsWorks",
+    description:
+      "Turn one idea into personalized Meta Threads posts free. Generate posts, refine hooks, organize ideas, and schedule your Threads content with AI.",
+    priority: "1.0",
+    changefreq: "weekly",
+    platformNote: "Free Meta Threads Post Generator · No signup required to try.",
+    h1: "Free Threads Post Generator",
+    lead: "Turn one idea into a week of personalized Threads content. Create posts, organize your ideas and schedule your content with AI.",
+    primaryCtaLabel: "Generate My Posts Free",
+    workflowHeading: "From One Rough Idea to Scheduled Threads Posts",
+    workflowSteps: [
+      {
+        step: "01",
+        title: "Enter One Topic or Lesson",
+        description: "Type a question, observation, or click an example prompt above—no account needed to generate your first batch."
+      },
+      {
+        step: "02",
+        title: "Edit and Copy Instantly",
+        description: "Review three distinct, mobile-formatted Threads drafts under 500 characters, tweak wording inline, and copy with one click."
+      },
+      {
+        step: "03",
+        title: "Save and Schedule Free",
+        description: "Create a free account to keep your drafts, unlock 150 monthly AI generations, and schedule up to 5 Threads posts per day."
+      }
+    ],
+    sectionsHeading: "Built Specifically for Meta Threads Creators",
+    sectionsIntro: "Every draft is structured for mobile reading, natural replies, and consistent publishing—with Pro available at $7/month when you need unlimited generation.",
+    features: [
+      {
+        heading: "Varied Post Structures, Not Repetitive Templates",
+        body: "Generate practical insights, myth-vs-reality takes, and conversation starters tailored to your audience instead of generic motivational filler."
+      },
+      {
+        heading: "Preserved Across Registration",
+        body: "Your guest drafts stay saved when you create a free account so you can move straight into your Content Library and Calendar."
+      },
+      {
+        heading: "Direct Official Meta Threads Scheduling",
+        body: "Connect your account via official Meta OAuth to schedule single posts and multi-part threads automatically without keeping your browser open."
+      }
+    ],
+    faqs: [
+      {
+        question: "Is the Threads Post Generator really free to use?",
+        answer: "Yes. You can try the Free Threads Post Generator above without signing up, and creating a free ThreadsWorks account gives you 150 free AI generations every month plus up to 5 scheduled Threads posts per day."
+      },
+      {
+        question: "What does ThreadsWorks Pro include?",
+        answer: "ThreadsWorks Pro is $7 per month ($59 per year) and includes unlimited AI post generation, expanded scheduling, and full analytics workflows."
+      },
+      {
+        question: "Does ThreadsWorks post to my account automatically without my approval?",
+        answer: "No. You always review, edit, and explicitly schedule or publish every post yourself."
+      }
+    ],
+    relatedLinks: [
+      { path: "/tools", label: "All Free Threads Tools", description: "Explore character counters, splitters, hook, bio, and reply generators." },
+      { path: "/threads-scheduler", label: "Threads Scheduler", description: "Schedule your generated posts automatically via official Meta OAuth." },
+      { path: "/threads-content-planner", label: "Threads Content Planner", description: "Map a full week or month of Threads posts in minutes." },
+      { path: "/guides/how-to-create-a-week-of-threads-content", label: "Weekly Batching Guide", description: "Step-by-step workflow to turn one topic into 7 posts." }
+    ]
+  },
+  {
+    path: "/tools",
+    outputFile: "tools/index.html",
+    navLabel: "Free Tools",
+    kind: "feature",
+    title: "Free Threads Tools Directory | Generators & Utilities",
+    description:
+      "Use free Meta Threads tools without signing up: AI post generator, hook generator, bio writer, reply helper, character counter, formatter, and planner.",
+    priority: "0.9",
+    changefreq: "weekly",
+    platformNote: "ThreadsWorks Free Tools · Instant browser utilities & AI generators.",
+    h1: "Free Meta Threads Tools Directory",
+    lead: "Every free tool below works right in your browser with no signup wall—built to help Meta Threads creators write clearer posts, format faster, and plan consistently.",
+    primaryCtaLabel: "OPEN FREE POST GENERATOR",
+    sectionsHeading: "10 Working Free Tools for Meta Threads",
+    sectionsIntro: "Deterministic utilities run instantly in your browser; AI tools use ThreadsWorks' rate-limited guest writer so you can test before creating a free account.",
+    features: [
+      {
+        heading: "AI Writing & Idea Generators",
+        body: "Draft complete posts, opening hooks under 140 characters, crisp profile bios under 150 characters, natural replies, and fresh topic angles.",
+        highlights: [
+          "Free Threads Post Generator (/create)",
+          "Free Threads Hook Generator (/threads-hook-generator)",
+          "Free Threads Bio Generator (/tools/threads-bio-generator)",
+          "Free Threads Reply Generator (/tools/threads-reply-generator)",
+          "Free Threads Content Ideas Generator (/content-ideas)"
+        ]
+      },
+      {
+        heading: "Instant Formatting & Planning Utilities",
+        body: "Check Meta Threads' 500-character limit live, add clean mobile line breaks, split long drafts into numbered threads, and build a weekly or monthly calendar.",
+        highlights: [
+          "Free Threads Character Counter (/tools/threads-character-counter)",
+          "Free Threads Post Formatter (/tools/threads-post-formatter)",
+          "Free Threads Thread Splitter (/tools/threads-thread-splitter)",
+          "Free Threads Content Planner (/threads-content-planner)"
+        ]
+      }
+    ],
+    relatedLinks: [
+      { path: "/create", label: "Free Threads Post Generator", description: "Turn one idea into 3 ready-to-edit Threads posts." },
+      { path: "/threads-hook-generator", label: "Free Hook Generator", description: "Generate 5 opening lines under 140 characters." },
+      { path: "/tools/threads-bio-generator", label: "Free Bio Generator", description: "Write a clear Threads bio under 150 characters." },
+      { path: "/tools/threads-reply-generator", label: "Free Reply Generator", description: "Draft natural, thoughtful replies to any post." },
+      { path: "/content-ideas", label: "Free Content Ideas Generator", description: "Get 6 specific post angles for your niche." },
+      { path: "/threads-content-planner", label: "Free Content Planner", description: "Build a 1-week to 4-week Threads calendar." },
+      { path: "/tools/threads-character-counter", label: "Character Counter", description: "Live 500-character limit and word counter." },
+      { path: "/tools/threads-post-formatter", label: "Post Formatter", description: "Format dense paragraphs for mobile reading." },
+      { path: "/tools/threads-thread-splitter", label: "Thread Splitter", description: "Split long text into numbered 500-char parts." },
+      { path: "/guides", label: "Meta Threads Guides", description: "Read 10 step-by-step growth and scheduling playbooks." }
+    ]
+  },
+  {
+    path: "/tools/threads-character-counter",
+    outputFile: "tools/threads-character-counter.html",
+    navLabel: "Character Counter",
+    kind: "feature",
+    interactiveToolId: "character-counter",
+    title: "Free Threads Character Counter (500-Char Limit) | ThreadsWorks",
+    description:
+      "Check Meta Threads' 500-character post limit in real time. Count characters, words, lines, and estimated thread parts free in your browser.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "Free Utility · Instant local processing, zero signup.",
+    h1: "Free Meta Threads Character Counter",
+    lead: "Verify every post fits cleanly inside Meta Threads' 500-character limit before you publish or schedule.",
+    primaryCtaLabel: "TRY FREE POST GENERATOR",
+    sectionsHeading: "Why Character Length Matters on Meta Threads",
+    features: [
+      {
+        heading: "500-Character Post Limit",
+        body: "Each individual Meta Threads post allows up to 500 characters. Posts that exceed 500 characters should be split into a clean multi-part thread."
+      },
+      {
+        heading: "Instant Local Privacy",
+        body: "Counting happens entirely in your browser with zero latency and zero data sent to external servers."
+      }
+    ],
+    relatedLinks: [
+      { path: "/tools/threads-thread-splitter", label: "Threads Thread Splitter", description: "Automatically split text over 500 chars into numbered parts." },
+      { path: "/tools/threads-post-formatter", label: "Threads Post Formatter", description: "Add clean mobile line breaks to your draft." },
+      { path: "/create", label: "Free Threads Post Generator", description: "Generate fresh posts calibrated to 500 characters." },
+      { path: "/tools", label: "All Free Threads Tools", description: "Return to the complete Free Tools Directory." }
+    ]
+  },
+  {
+    path: "/tools/threads-post-formatter",
+    outputFile: "tools/threads-post-formatter.html",
+    navLabel: "Post Formatter",
+    kind: "feature",
+    interactiveToolId: "post-formatter",
+    title: "Free Threads Post Formatter | Clean Mobile Spacing",
+    description:
+      "Format dense drafts into clean, scannable Meta Threads posts with mobile-friendly line breaks and hook spacing. Free browser tool.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "Free Utility · Instant mobile formatting in your browser.",
+    h1: "Free Meta Threads Post Formatter",
+    lead: "Turn walls of text into scannable, mobile-friendly Meta Threads posts while preserving your exact words.",
+    primaryCtaLabel: "TRY FREE POST GENERATOR",
+    sectionsHeading: "Make Every Post Easier to Read on Mobile",
+    features: [
+      {
+        heading: "Standalone Opening Hook",
+        body: "Isolates your first sentence with clean whitespace so readers immediately catch the main point while scrolling."
+      },
+      {
+        heading: "One-Click Copy and Schedule",
+        body: "Copy your formatted draft immediately or save it directly into your free ThreadsWorks scheduler."
+      }
+    ],
+    relatedLinks: [
+      { path: "/tools/threads-character-counter", label: "Threads Character Counter", description: "Check the 500-character limit live." },
+      { path: "/tools/threads-thread-splitter", label: "Threads Thread Splitter", description: "Break long drafts into multi-part threads." },
+      { path: "/create", label: "Free Threads Post Generator", description: "Generate mobile-formatted posts from any topic." },
+      { path: "/tools", label: "All Free Threads Tools", description: "Explore all 10 free Meta Threads tools." }
+    ]
+  },
+  {
+    path: "/tools/threads-thread-splitter",
+    outputFile: "tools/threads-thread-splitter.html",
+    navLabel: "Thread Splitter",
+    kind: "feature",
+    interactiveToolId: "thread-splitter",
+    title: "Free Threads Thread Splitter | Auto-Split 500-Char Parts",
+    description:
+      "Split long-form drafts, notes, or newsletters into numbered Meta Threads posts under 500 characters at clean sentence boundaries. Free tool.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "Free Utility · Instant sentence-aware thread splitting.",
+    h1: "Free Meta Threads Thread Splitter",
+    lead: "Paste any long thought or article excerpt and split it cleanly into numbered Meta Threads parts under 500 characters.",
+    primaryCtaLabel: "SCHEDULE MULTI-PART THREADS FREE",
+    sectionsHeading: "Built for Clean Multi-Part Threads",
+    features: [
+      {
+        heading: "Sentence-Boundary Splitting",
+        body: "Avoids cutting sentences awkwardly in half and automatically numbers each part (1/N) while staying strictly under 500 characters."
+      },
+      {
+        heading: "Copy Individual Parts or Schedule Together",
+        body: "Copy each part with one click, or save the full sequence into ThreadsWorks to publish automatically."
+      }
+    ],
+    relatedLinks: [
+      { path: "/tools/threads-character-counter", label: "Threads Character Counter", description: "Track exact character and word counts." },
+      { path: "/threads-scheduler", label: "Threads Scheduler", description: "Schedule multi-part threads via official Meta OAuth." },
+      { path: "/create", label: "Free Threads Post Generator", description: "Generate fresh posts with AI." },
+      { path: "/tools", label: "All Free Threads Tools", description: "Browse all free tools." }
+    ]
+  },
+  {
+    path: "/tools/threads-bio-generator",
+    outputFile: "tools/threads-bio-generator.html",
+    navLabel: "Bio Generator",
+    kind: "feature",
+    interactiveToolId: "bio-generator",
+    title: "Free Threads Bio Generator | AI Profile Bio Writer",
+    description:
+      "Write a clear, memorable Meta Threads bio under 150 characters. Generate 3 tailored bio options free with AI—no signup required.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "Free AI Tool · Under 150 characters for Meta Threads profiles.",
+    h1: "Free Meta Threads Bio Generator",
+    lead: "Generate three clear, human Meta Threads bios that tell visitors who you help and why they should follow—strictly under 150 characters.",
+    primaryCtaLabel: "GENERATE MY POSTS FREE",
+    sectionsHeading: "What Makes a High-Converting Threads Bio",
+    features: [
+      {
+        heading: "Clear Value in One Glance",
+        body: "State who you help and what you share in plain language so profile visitors immediately know why to follow."
+      },
+      {
+        heading: "Natural Next Step",
+        body: "Pair your bio with helpful posts and a clear link to your free resource, newsletter, or digital product."
+      }
+    ],
+    relatedLinks: [
+      { path: "/create", label: "Free Threads Post Generator", description: "Write posts that match your new bio." },
+      { path: "/guides/how-to-use-threads-for-a-small-business", label: "Small Business Playbook", description: "Turn profile visits into local and online leads." },
+      { path: "/tools", label: "All Free Threads Tools", description: "Explore the full directory of free tools." }
+    ]
+  },
+  {
+    path: "/tools/threads-reply-generator",
+    outputFile: "tools/threads-reply-generator.html",
+    navLabel: "Reply Generator",
+    kind: "feature",
+    interactiveToolId: "reply-generator",
+    title: "Free Threads Reply Generator | Start Real Conversations",
+    description:
+      "Generate 3 thoughtful, human replies to any Meta Threads post. Build relationships and visibility without robotic comments. Free to use.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "Free AI Tool · Specific, human replies without sales spam.",
+    h1: "Free Meta Threads Reply Generator",
+    lead: "Paste any Threads post and get three specific, conversational reply options that add real value instead of generic praise.",
+    primaryCtaLabel: "TRY FREE POST GENERATOR",
+    sectionsHeading: "Why Thoughtful Replies Grow Threads Faster",
+    features: [
+      {
+        heading: "Specific, Not Generic",
+        body: "Avoids empty comments like 'Great post!' and focuses on adding a useful perspective, experience, or follow-up question."
+      },
+      {
+        heading: "Human Approval Always Required",
+        body: "Edit any suggested reply before copying or publishing so every conversation stays authentically yours."
+      }
+    ],
+    relatedLinks: [
+      { path: "/create", label: "Free Threads Post Generator", description: "Turn great reply conversations into full posts." },
+      { path: "/guides/how-to-promote-digital-products-on-threads", label: "Promote Digital Products Guide", description: "Turn helpful replies into honest product conversations." },
+      { path: "/tools", label: "All Free Threads Tools", description: "Browse all free Threads utilities." }
+    ]
+  },
+  {
+    path: "/threads-content-planner",
+    outputFile: "threads-content-planner.html",
+    navLabel: "Content Planner",
+    kind: "feature",
+    interactiveToolId: "content-planner",
+    title: "Free Threads Content Planner & Calendar Builder | ThreadsWorks",
+    description:
+      "Build a balanced 1-week to 4-week Meta Threads content calendar free. Rotate insights, stories, questions, and offers without repeating yourself.",
+    priority: "0.9",
+    changefreq: "weekly",
+    platformNote: "Free Interactive Tool · Build a weekly or 30-day Threads plan.",
+    h1: "Free Threads Content Planner & Calendar Builder",
+    lead: "Map out 1 to 4 weeks of varied Meta Threads posts in seconds—balancing Attention, Trust, and Sales goals—then turn your plan into scheduled posts.",
+    primaryCtaLabel: "START SCHEDULING FREE",
+    sectionsHeading: "Plan Once, Stay Consistent All Month",
+    features: [
+      {
+        heading: "Built-In Format Rotation",
+        body: "Alternates practical tips, myth-vs-reality takes, either/or questions, mistake-and-fix lessons, and soft invitations automatically."
+      },
+      {
+        heading: "Seamless Handoff to AI Writer & Scheduler",
+        body: "Copy your calendar outline immediately or move directly into ThreadsWorks to generate drafts and schedule up to 5 posts/day free."
+      }
+    ],
+    relatedLinks: [
+      { path: "/guides/how-to-plan-a-month-of-threads-content", label: "30-Day Planning Guide", description: "Full 4-week Meta Threads content planning playbook." },
+      { path: "/threads-scheduler", label: "Threads Scheduler", description: "Automate publishing for your planned calendar." },
+      { path: "/create", label: "Free Threads Post Generator", description: "Turn any planned slot into finished drafts." },
+      { path: "/tools", label: "All Free Threads Tools", description: "See all 10 free Threads tools." }
+    ]
+  },
+  {
+    path: "/compare/threadsworks-vs-buffer",
+    outputFile: "compare/threadsworks-vs-buffer.html",
+    navLabel: "Compare",
+    kind: "feature",
+    title: "ThreadsWorks vs Buffer & Threads Schedulers | Comparison",
+    description:
+      "An honest comparison of ThreadsWorks ($7/mo Pro, free tier included) vs Buffer, Hootsuite, Typefully, and BlackTwist for Meta Threads creators.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "Honest Software Comparison · Verified ThreadsWorks pricing & scope.",
+    h1: "ThreadsWorks vs. Buffer and Multi-Network Threads Schedulers",
+    lead: "Choosing the right Threads tool depends on whether you want a dedicated AI writer + scheduler built exclusively for Meta Threads, or a general multi-network dashboard.",
+    primaryCtaLabel: "TRY THREADSWORKS FREE",
+    sectionsHeading: "Where Each Tool Fits Best",
+    sectionsIntro: "We verify our own pricing directly from production billing ($0 Free plan; $7/month or $59/year ThreadsWorks Pro) and note clearly when another tool is a better fit.",
+    features: [
+      {
+        heading: "ThreadsWorks — Dedicated Meta Threads AI Writer + Scheduler",
+        body: "Built exclusively around Meta Threads: includes 150 free AI generations/month and up to 5 scheduled Threads posts/day on the Free plan, with Pro at $7/month ($59/year) for unlimited AI writing, hook locking, Content Library, Growth Operator, and official Meta OAuth scheduling."
+      },
+      {
+        heading: "Buffer & Hootsuite — General Multi-Network Social Suites",
+        body: "General social suites like Buffer and Hootsuite are strong choices when a team needs to publish across many different social networks from one dashboard, with pricing that typically scales per channel or per seat."
+      },
+      {
+        heading: "Typefully & BlackTwist — Creator Writing & Scheduling Tools",
+        body: "Creator-focused tools like Typefully and BlackTwist emphasize clean writing editors and creator analytics. Choose ThreadsWorks if you want Threads-specific AI drafting, free browser utilities, and an affordable $7/month Pro tier connected to the ContentPaysUs creator business ecosystem."
+      },
+      {
+        heading: "Honest Tradeoff to Know Before Choosing",
+        body: "ThreadsWorks is intentionally focused on Meta Threads and creator business workflows. If your primary requirement today is cross-posting to multiple other social networks simultaneously, a general multi-network suite like Buffer or Hootsuite will fit that workflow better."
+      }
+    ],
+    relatedLinks: [
+      { path: "/pricing", label: "ThreadsWorks Pricing", description: "Review verified Free and $7/month Pro plan details." },
+      { path: "/create", label: "Free Threads Post Generator", description: "Test the ThreadsWorks AI writer free right now." },
+      { path: "/threads-scheduler", label: "Threads Scheduler", description: "See how official Meta Threads scheduling works." },
+      { path: "/guides/how-to-schedule-posts-on-threads", label: "Scheduling Guide", description: "Step-by-step guide to scheduling Threads posts." }
+    ]
   }
 ];
 
-export const HEADER_NAV_ROUTES: PublicMarketingRoute[] = PUBLIC_MARKETING_ROUTES.filter((r) =>
-  ["/productworks", "/ai-threads-post-generator", "/threads-scheduler", "/content-ideas", "/pricing"].includes(
-    r.path
-  )
-);
+export const HEADER_NAV_ROUTES: PublicMarketingRoute[] = [
+  "/create",
+  "/tools",
+  "/threads-scheduler",
+  "/content-ideas",
+  "/pricing"
+]
+  .map((p) => PUBLIC_MARKETING_ROUTES.find((r) => r.path === p))
+  .filter((r): r is PublicMarketingRoute => Boolean(r));
+
+/**
+ * Permanent 301 redirects for genuinely equivalent legacy URLs with Search Console
+ * impressions so authority consolidates cleanly with zero redirect chains or loops.
+ */
+export const LEGACY_PUBLIC_REDIRECTS: Record<string, string> = {
+  "/home": "/",
+  "/content-engine": "/create",
+  "/ai-threads-writer": "/create",
+  "/idea-creation": "/content-ideas"
+};
+
+export function getLegacyPublicRedirect(rawPath: string): string | null {
+  const normalized = normalizeMarketingPath(rawPath);
+  return LEGACY_PUBLIC_REDIRECTS[normalized] || null;
+}
 
 /**
  * Private/authenticated application paths disallowed in robots.txt and marked noindex.
  * Authorization is enforced by Firebase Auth and server checks; robots directives prevent
  * search engines from indexing login-gated application shells.
+ * Note: /create is intentionally excluded because unauthenticated visitors receive the
+ * public Free Threads Post Generator while authenticated users enter their private writer.
  */
 export const DISALLOWED_APP_PATHS: string[] = [
   "/api/",
   "/workspace",
   "/apps",
   "/dashboard",
-  "/create",
+  "/growth",
+  "/growth-operator",
+  "/post-responder",
+  "/messenger",
   "/calendar",
   "/content-calendar",
   "/schedule",
@@ -1439,7 +1838,23 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
   }
 
   if (route.kind === "feature" || route.kind === "pricing") {
-    return [webPage, softwareApplication, organization];
+    const schemas: Record<string, any>[] = [webPage, softwareApplication, organization];
+    if (route.faqs && route.faqs.length > 0) {
+      schemas.push({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "@id": `${canonicalUrl}#faq`,
+        mainEntity: route.faqs.map((faq) => ({
+          "@type": "Question",
+          name: faq.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: faq.answer
+          }
+        }))
+      });
+    }
+    return schemas;
   }
 
   return [webPage, organization];
@@ -1455,6 +1870,21 @@ export function buildSitemapXml(lastModDate?: string): string {
     <priority>${route.priority}</priority>
   </url>`
   );
+  const guideEntries = [
+    { path: GUIDES_HUB_META.path, priority: "0.9", lastmod: dateStr },
+    ...PUBLIC_GUIDE_ARTICLES.map((article) => ({
+      path: article.path,
+      priority: "0.8",
+      lastmod: article.dateModified || dateStr
+    }))
+  ].map(
+    (entry) => `  <url>
+    <loc>${getCanonicalUrl(entry.path)}</loc>
+    <lastmod>${entry.lastmod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`
+  );
   const academyEntries = [
     { path: "/academy", priority: "0.9" },
     { path: "/academy/first-1000-followers", priority: "0.9" },
@@ -1467,7 +1897,7 @@ export function buildSitemapXml(lastModDate?: string): string {
     <priority>${entry.priority}</priority>
   </url>`
   );
-  const entries = [...marketingEntries, ...academyEntries].join("\n");
+  const entries = [...marketingEntries, ...guideEntries, ...academyEntries].join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
