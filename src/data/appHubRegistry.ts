@@ -646,6 +646,29 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "campaign-generator",
+    name: "Campaign Generator",
+    shortName: "Campaigns",
+    section: "core-tools",
+    icon: "layers",
+    accent: "purple",
+    tagline: "Turn one idea into a complete coordinated campaign",
+    description:
+      "Turn one idea into a complete campaign of posts, articles, images, conversations, and scheduled content from a single editable strategy brief.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/campaign-generator",
+    legacyRoutes: ["/campaigns", "/campaign-studio"],
+    action: { type: "tab", tab: "campaign-generator" },
+    keywords: [
+      "campaign generator",
+      "content campaign",
+      "launch campaign",
+      "multi-asset",
+      "schedule campaign"
+    ]
+  },
+  {
     id: "content-request-generator",
     name: "Content Request Generator",
     shortName: "Requests",
