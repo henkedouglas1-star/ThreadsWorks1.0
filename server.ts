@@ -72,6 +72,7 @@ import { createSocialVideoRouter } from "./server/socialVideoRoutes";
 import { createCreatorPhotoStudioRouter } from "./server/creatorPhotoStudioRoutes";
 import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
 import { createContentRequestRouter } from "./server/contentRequestRoutes";
+import { createThumbnailStudioRouter } from "./server/thumbnailStudioRoutes";
 import {
   createFirestoreArticleStudioStore,
   createInMemoryArticleStudioStore,

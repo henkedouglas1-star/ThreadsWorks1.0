@@ -45,8 +45,8 @@ function makeEntitlements(
   };
 }
 
-test("1. All 40 registered App Hub apps and tools have unique, clean path-based canonical URLs", () => {
-  assert.equal(APP_HUB_REGISTRY.length, 40, "Expected 40 registered App Hub applications and tools");
+test("1. All 41 registered App Hub apps and tools have unique, clean path-based canonical URLs", () => {
+  assert.equal(APP_HUB_REGISTRY.length, 41, "Expected 41 registered App Hub applications and tools");
 
   const canonicalRoutes = new Set<string>();
   for (const entry of APP_HUB_REGISTRY) {
@@ -67,10 +67,10 @@ test("1. All 40 registered App Hub apps and tools have unique, clean path-based 
     const shareUrl = getShareableUrlForEntry(entry, APP_HUB_CANONICAL_ORIGIN);
     assert.equal(shareUrl, `${APP_HUB_CANONICAL_ORIGIN}${entry.canonicalRoute}`);
   }
-  assert.equal(canonicalRoutes.size, 40);
+  assert.equal(canonicalRoutes.size, 41);
 });
 
-test("2. All 40 apps and tools generate unique page titles, unique meta descriptions, and valid canonical metadata", () => {
+test("2. All 41 apps and tools generate unique page titles, unique meta descriptions, and valid canonical metadata", () => {
   const titles = new Set<string>();
   const descriptions = new Set<string>();
 
@@ -90,8 +90,8 @@ test("2. All 40 apps and tools generate unique page titles, unique meta descript
     descriptions.add(meta.description);
   }
 
-  assert.equal(titles.size, 40);
-  assert.equal(descriptions.size, 40);
+  assert.equal(titles.size, 41);
+  assert.equal(descriptions.size, 41);
 
   // Public discoverable routes allow indexing; authenticated private workspace routes are noindex
   assert.equal(getMetadataForAppHubEntry(getAppHubEntryById("start")!).robots, "index, follow");

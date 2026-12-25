@@ -89,6 +89,7 @@ import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntell
 import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
+const ThumbnailStudioView = lazyWithRetry(() => import("./components/ThumbnailStudioView"));
 const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
 const CreatorPhotoStudioView = lazyWithRetry(() => import("./components/CreatorPhotoStudioView"));
 const CampaignGeneratorView = lazyWithRetry(() => import("./components/CampaignGeneratorView"));
@@ -140,6 +141,9 @@ const urlToTab: Record<string, string> = {
   "/article-generator": "article-generator",
   "/dashboard/content": "article-generator",
   "/seo-content-studio": "article-generator",
+  "/thumbnail-studio": "thumbnail-studio",
+  "/youtube-thumbnails": "thumbnail-studio",
+  "/thumbnails": "thumbnail-studio",
   "/social-video-maker": "social-video-maker",
   "/video-maker": "social-video-maker",
   "/short-video": "social-video-maker",
@@ -221,6 +225,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
+    if (resolved.entry?.id === "thumbnail-studio") return "thumbnail-studio";
     if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
     if (resolved.entry?.id === "creator-photo-studio") return "creator-photo-studio";
     if (resolved.entry?.id === "campaign-generator") return "campaign-generator";
@@ -235,6 +240,7 @@ const tabToUrl: Record<string, string> = {
   create: "/create",
   growth: "/growth",
   "article-generator": "/article-generator",
+  "thumbnail-studio": "/thumbnail-studio",
   "social-video-maker": "/social-video-maker",
   "creator-photo-studio": "/creator-photo-studio",
   "campaign-generator": "/campaign-generator",
@@ -273,6 +279,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "article-generator": {
     title: "Article Generator & SEO Content Studio | ThreadsWorks",
     description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
+  },
+  "thumbnail-studio": {
+    title: "YouTube Thumbnail Studio | ThreadsWorks",
+    description: "Turn any photo and video title into high-curiosity, truthful 16:9 YouTube thumbnails with deterministic text and alignment checks."
   },
   "social-video-maker": {
     title: "Free Browser-Based Social Video Maker | ThreadsWorks",
@@ -1586,6 +1596,15 @@ function MainApp() {
             {activeTab === "article-generator" && (
               <div className="animate-fade-in">
                 <ArticleGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "thumbnail-studio" && (
+              <div className="animate-fade-in">
+                <ThumbnailStudioView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />
