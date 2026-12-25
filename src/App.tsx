@@ -88,8 +88,10 @@ import PartnerHubView from "./components/PartnerHub/PartnerHubView";
 import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntelligenceView";
 import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
+const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
 import PublicMarketingPage from "./components/PublicMarketingPage";
 import PublicGuidePage from "./components/PublicGuidePage";
+import PublicBlogArticlePage from "./components/PublicBlogArticlePage";
 import { ContentPaysUsLayout } from "./components/contentpaysus/ContentPaysUsLayout";
 import { ContentPaysUsHome } from "./components/contentpaysus/ContentPaysUsHome";
 import { ContentPaysUsLearn } from "./components/contentpaysus/ContentPaysUsLearn";
@@ -131,6 +133,9 @@ const urlToTab: Record<string, string> = {
   "/create": "engine",
   "/growth": "growth",
   "/growth-operator": "growth",
+  "/article-generator": "article-generator",
+  "/dashboard/content": "article-generator",
+  "/seo-content-studio": "article-generator",
   "/workspace": "apps",
   "/apps": "apps",
   "/dashboard": "apps",
@@ -199,6 +204,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "partner-hub") return "partner";
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
+    if (resolved.entry?.id === "article-generator") return "article-generator";
     return resolved.appTab;
   }
   return urlToTab[normalized] || "dashboard";
@@ -208,6 +214,7 @@ const tabToUrl: Record<string, string> = {
   engine: "/create",
   create: "/create",
   growth: "/growth",
+  "article-generator": "/article-generator",
   responder: "/post-responder",
   messenger: "/messenger",
   apps: "/app-hub",
@@ -238,6 +245,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   growth: {
     title: "Growth Operator | ThreadsWorks",
     description: "Daily guided growth mission: recommended content action, real conversation opportunities, AI reply drafts, follow-ups, and results."
+  },
+  "article-generator": {
+    title: "Article Generator & SEO Content Studio | ThreadsWorks",
+    description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
   },
   responder: {
     title: "Post Responder | ThreadsWorks",
@@ -1268,6 +1279,19 @@ function MainApp() {
     );
   }
 
+  // Dynamic database-backed public blog (/blog and /blog/:slug) renders without authentication
+  if ((currentPath === "/blog" || currentPath.startsWith("/blog/")) && authPortalMode === null) {
+    const blogSlug = currentPath.startsWith("/blog/") ? currentPath.slice("/blog/".length) : undefined;
+    return (
+      <PublicBlogArticlePage
+        mode={blogSlug ? "article" : "index"}
+        slug={blogSlug}
+        onNavigate={handlePublicNavigate}
+        onOpenAuth={(mode) => openAuthPortal(mode)}
+      />
+    );
+  }
+
   // Public marketing routes render immediately for unauthenticated visitors (matching static pre-rendered HTML)
   if (activeScreen === "marketing" && publicMarketingRoute) {
     return (
@@ -1513,6 +1537,15 @@ function MainApp() {
             {activeTab === "growth" && (
               <div className="animate-fade-in">
                 <GrowthOperatorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "article-generator" && (
+              <div className="animate-fade-in">
+                <ArticleGeneratorView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />

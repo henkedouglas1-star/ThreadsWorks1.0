@@ -44,8 +44,27 @@ import { CONTENT_GENERATOR_RULEBOOK, MULTI_POST_HOOK_OPTIMIZATION_SYSTEM, CONTEN
 import { buildRobotsTxt, buildSitemapXml, getLegacyPublicRedirect, getPublicMarketingRoute } from "./src/marketing/marketingRoutes";
 import { GUIDES_HUB_META, getPublicGuideByPath, isGuidesHubPath } from "./src/marketing/guidesRegistry";
 import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
-import { renderAcademyRouteHtml, renderGuideRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
+import {
+  renderAcademyRouteHtml,
+  renderBlogArticleHtml,
+  renderBlogIndexHtml,
+  renderBlogNotFoundHtml,
+  renderGuideRouteHtml,
+  renderNoIndexAppShellHtml,
+  renderPublicRouteHtml
+} from "./server/seoPrerender";
 import { createPublicGuestGeneratorRouter } from "./server/publicGuestGeneratorRoutes";
+import {
+  createArticleStudioRouter,
+  createPublicBlogApiRouter
+} from "./server/articleStudioRoutes";
+import {
+  createFirestoreArticleStudioStore,
+  createInMemoryArticleStudioStore,
+  runDueArticlePublishingSweep,
+  sanitizeArticleSlug,
+  toPublicSeoArticle
+} from "./server/articleStudioService";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
 import { hasOwnerEntitlement } from "./server/ownerEntitlement";
 import { createProductWorksRouter, createProductWorksWorkerRouter, createGoogleOidcVerifier } from "./server/productworksRoutes";
@@ -435,6 +454,11 @@ app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serve
 app.use("/api/growth-operator", createGrowthOperatorRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
 app.use("/api/public", createPublicGuestGeneratorRouter());
+const articleStudioStore = serverDb
+  ? createFirestoreArticleStudioStore(serverDb)
+  : createInMemoryArticleStudioStore();
+app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }
@@ -14487,15 +14511,28 @@ async function main() {
       runProductWorksWorkerSweep(serverDb).catch((err) => {
         console.error("[PRODUCTWORKS_WORKER_SWEEP] Periodic recovery sweep failed:", err?.message || err);
       });
+      runDueArticlePublishingSweep(articleStudioStore).catch((err) => {
+        console.error("[ARTICLE_STUDIO_SWEEP] Scheduled article sweep failed:", err?.message || err);
+      });
     }, 30000);
   } else {
     console.log("[STARTUP] Background workers disabled for release smoke testing.");
   }
 
-  // Dynamic XML sitemap route with correct application/xml content-type (public indexable routes only)
-  app.get("/sitemap.xml", (req, res) => {
+  // Dynamic XML sitemap route with correct application/xml content-type (public indexable routes + live published blog articles)
+  app.get("/sitemap.xml", async (req, res) => {
     try {
-      const xml = buildSitemapXml();
+      let publishedBlogArticles: Array<{ slug: string; updatedAt?: string; publishedAt?: string }> = [];
+      try {
+        await runDueArticlePublishingSweep(articleStudioStore);
+        const allArticles = await articleStudioStore.listArticles();
+        publishedBlogArticles = allArticles
+          .filter((a) => a.status === "published")
+          .map((a) => ({ slug: a.slug, updatedAt: a.updatedAt, publishedAt: a.publishedAt || undefined }));
+      } catch (blogErr: any) {
+        console.warn("[SITEMAP_BLOG_WARN] Could not query published articles for sitemap:", blogErr?.message || blogErr);
+      }
+      const xml = buildSitemapXml(undefined, publishedBlogArticles);
       res.setHeader("Content-Type", "application/xml; charset=utf-8");
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("Pragma", "no-cache");
@@ -14903,7 +14940,7 @@ async function main() {
       }
     }));
 
-    app.get("*", (req, res) => {
+    app.get("*", async (req, res) => {
       // Never return HTML for static assets or API paths that were not found
       if (
         req.path.startsWith("/assets/") ||
@@ -14917,6 +14954,57 @@ async function main() {
       if (legacyTarget) {
         const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
         return res.redirect(301, `${legacyTarget}${qs}`);
+      }
+
+      // Dynamic database-backed public blog (/blog and /blog/:slug) — zero redeploy needed!
+      const cleanPath = req.path.replace(/\/+$/, "") || "/";
+      if (cleanPath === "/blog" || cleanPath.startsWith("/blog/")) {
+        const baseTemplatePath = fs.existsSync(path.join(distPath, "app.html"))
+          ? path.join(distPath, "app.html")
+          : path.join(distPath, "index.html");
+        const baseTemplate = fs.existsSync(baseTemplatePath)
+          ? fs.readFileSync(baseTemplatePath, "utf8")
+          : "<!doctype html><html><head></head><body><div id=\"root\"></div></body></html>";
+
+        try {
+          await runDueArticlePublishingSweep(articleStudioStore);
+          const allArticles = await articleStudioStore.listArticles();
+          const published = allArticles
+            .filter((a) => a.status === "published")
+            .sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
+
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+
+          if (cleanPath === "/blog") {
+            res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
+            return res.status(200).send(renderBlogIndexHtml(baseTemplate, published.map(toPublicSeoArticle)));
+          }
+
+          const rawSlug = cleanPath.slice("/blog/".length);
+          const slug = sanitizeArticleSlug(rawSlug);
+          const found = slug ? published.find((a) => a.slug === slug) : undefined;
+          if (!found) {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
+          }
+
+          const related = (
+            found.relatedArticleIds?.length
+              ? published.filter((a) => a.id !== found.id && found.relatedArticleIds.includes(a.id))
+              : published.filter((a) => a.id !== found.id && a.category === found.category)
+          )
+            .slice(0, 3)
+            .map(toPublicSeoArticle);
+
+          res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
+          return res.status(200).send(renderBlogArticleHtml(baseTemplate, toPublicSeoArticle(found), related));
+        } catch (blogErr: any) {
+          console.error("[BLOG_SSR_ERROR]", blogErr?.message || blogErr);
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
+        }
       }
 
       const publicRoute = getPublicMarketingRoute(req.path);

@@ -10,6 +10,8 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import PublicMarketingPage from "../src/components/PublicMarketingPage";
 import PublicGuidePage from "../src/components/PublicGuidePage";
+import PublicBlogArticlePage from "../src/components/PublicBlogArticlePage";
+import type { PublicSeoArticle } from "../src/types/articleStudio";
 import {
   DEFAULT_OG_IMAGE,
   PublicMarketingRoute,
@@ -234,6 +236,182 @@ export function renderGuideRouteHtml(
 ${jsonLdTags}`;
 
   const renderedMarkup = renderToString(React.createElement(PublicGuidePage, { article }));
+  const withHead = injectHeadTags(templateHtml, seoHeadBlock);
+  return injectRootContent(withHead, renderedMarkup);
+}
+
+/**
+ * Renders crawlable dynamic HTML for /blog index from published database articles.
+ */
+export function renderBlogIndexHtml(
+  templateHtml: string,
+  articles: PublicSeoArticle[]
+): string {
+  const title = "Meta Threads Articles & Playbooks | ThreadsWorks Blog";
+  const description =
+    "Practical, creator-first articles on writing better Meta Threads posts, scheduling consistently, and growing your audience with ThreadsWorks.";
+  const canonicalUrl = getCanonicalUrl("/blog");
+  const jsonLd = [
+    {
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      "@id": `${canonicalUrl}#collection`,
+      name: title,
+      description,
+      url: canonicalUrl,
+      hasPart: articles.map((a) => ({
+        "@type": "Article",
+        headline: a.title,
+        url: getCanonicalUrl(`/blog/${a.slug}`)
+      }))
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: `${SITE_ORIGIN}/` },
+        { "@type": "ListItem", position: 2, name: "Blog", item: canonicalUrl }
+      ]
+    }
+  ];
+  const jsonLdTags = jsonLd
+    .map((obj, idx) => `    <script type="application/ld+json" id="threadsworks-ld-${idx}">${serializeJsonLd(obj)}</script>`)
+    .join("\n");
+
+  const seoHeadBlock = `    <title>${escapeHtmlText(title)}</title>
+    <meta name="description" content="${escapeHtmlAttr(description)}" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="${escapeHtmlAttr(SITE_NAME)}" />
+    <meta property="og:title" content="${escapeHtmlAttr(title)}" />
+    <meta property="og:description" content="${escapeHtmlAttr(description)}" />
+    <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta property="og:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtmlAttr(title)}" />
+    <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
+    <meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta name="twitter:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
+${jsonLdTags}`;
+
+  const renderedMarkup = renderToString(
+    React.createElement(PublicBlogArticlePage, { mode: "index", indexArticles: articles })
+  );
+  const withHead = injectHeadTags(templateHtml, seoHeadBlock);
+  return injectRootContent(withHead, renderedMarkup);
+}
+
+/**
+ * Renders crawlable dynamic HTML for a published /blog/:slug article with unique metadata,
+ * Open Graph, Twitter cards, Article + BreadcrumbList (+ optional FAQPage) JSON-LD.
+ */
+export function renderBlogArticleHtml(
+  templateHtml: string,
+  article: PublicSeoArticle,
+  relatedArticles: PublicSeoArticle[] = []
+): string {
+  const title = article.seoTitle || article.title;
+  const description = article.metaDescription || article.excerpt;
+  const canonicalUrl = article.canonicalUrl || getCanonicalUrl(`/blog/${article.slug}`);
+  const ogImage = article.featuredImage || DEFAULT_OG_IMAGE;
+
+  const schemas: Record<string, any>[] = [
+    {
+      "@context": "https://schema.org",
+      "@type": "Article",
+      "@id": `${canonicalUrl}#article`,
+      headline: article.title,
+      name: title,
+      description,
+      url: canonicalUrl,
+      datePublished: article.publishedAt,
+      dateModified: article.updatedAt,
+      author: {
+        "@type": "Person",
+        name: article.author || "ThreadsWorks"
+      },
+      publisher: {
+        "@type": "Organization",
+        "@id": `${SITE_ORIGIN}/#organization`,
+        name: "ContentPaysUs & ThreadsWorks",
+        url: `${SITE_ORIGIN}/`
+      },
+      mainEntityOfPage: {
+        "@type": "WebPage",
+        "@id": canonicalUrl
+      }
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: `${SITE_ORIGIN}/` },
+        { "@type": "ListItem", position: 2, name: "Blog", item: `${SITE_ORIGIN}/blog` },
+        { "@type": "ListItem", position: 3, name: article.title, item: canonicalUrl }
+      ]
+    }
+  ];
+
+  if (article.faqs && article.faqs.length > 0) {
+    schemas.push({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "@id": `${canonicalUrl}#faq`,
+      mainEntity: article.faqs.map((faq) => ({
+        "@type": "Question",
+        name: faq.question,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: faq.answer
+        }
+      }))
+    });
+  }
+
+  const jsonLdTags = schemas
+    .map((obj, idx) => `    <script type="application/ld+json" id="threadsworks-ld-${idx}">${serializeJsonLd(obj)}</script>`)
+    .join("\n");
+
+  const seoHeadBlock = `    <title>${escapeHtmlText(title)}</title>
+    <meta name="description" content="${escapeHtmlAttr(description)}" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="${escapeHtmlAttr(SITE_NAME)}" />
+    <meta property="og:title" content="${escapeHtmlAttr(title)}" />
+    <meta property="og:description" content="${escapeHtmlAttr(description)}" />
+    <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtmlAttr(title)}" />
+    <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
+    <meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}" />
+    <meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />
+${jsonLdTags}`;
+
+  const renderedMarkup = renderToString(
+    React.createElement(PublicBlogArticlePage, {
+      mode: "article",
+      article,
+      relatedArticles
+    })
+  );
+  const withHead = injectHeadTags(templateHtml, seoHeadBlock);
+  return injectRootContent(withHead, renderedMarkup);
+}
+
+/**
+ * Renders a proper non-indexable 404 HTML page for missing, draft, unpublished, or archived /blog/:slug URLs.
+ */
+export function renderBlogNotFoundHtml(templateHtml: string): string {
+  const seoHeadBlock = `    <title>Article Not Found | ThreadsWorks</title>
+    <meta name="description" content="This article could not be found." />
+    <meta name="robots" content="noindex, nofollow" />`;
+
+  const renderedMarkup = renderToString(
+    React.createElement(PublicBlogArticlePage, { mode: "not_found" })
+  );
   const withHead = injectHeadTags(templateHtml, seoHeadBlock);
   return injectRootContent(withHead, renderedMarkup);
 }
