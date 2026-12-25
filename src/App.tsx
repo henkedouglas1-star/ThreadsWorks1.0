@@ -90,6 +90,7 @@ import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
 const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
+const CreatorPhotoStudioView = lazyWithRetry(() => import("./components/CreatorPhotoStudioView"));
 const CampaignGeneratorView = lazyWithRetry(() => import("./components/CampaignGeneratorView"));
 const ContentRequestGeneratorView = lazyWithRetry(() => import("./components/ContentRequestGeneratorView"));
 import PublicMarketingPage from "./components/PublicMarketingPage";
@@ -142,6 +143,9 @@ const urlToTab: Record<string, string> = {
   "/social-video-maker": "social-video-maker",
   "/video-maker": "social-video-maker",
   "/short-video": "social-video-maker",
+  "/creator-photo-studio": "creator-photo-studio",
+  "/photo-studio": "creator-photo-studio",
+  "/selfie-studio": "creator-photo-studio",
   "/campaign-generator": "campaign-generator",
   "/campaigns": "campaign-generator",
   "/campaign-studio": "campaign-generator",
@@ -218,6 +222,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
     if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
+    if (resolved.entry?.id === "creator-photo-studio") return "creator-photo-studio";
     if (resolved.entry?.id === "campaign-generator") return "campaign-generator";
     if (resolved.entry?.id === "content-request-generator") return "content-request-generator";
     return resolved.appTab;
@@ -231,6 +236,7 @@ const tabToUrl: Record<string, string> = {
   growth: "/growth",
   "article-generator": "/article-generator",
   "social-video-maker": "/social-video-maker",
+  "creator-photo-studio": "/creator-photo-studio",
   "campaign-generator": "/campaign-generator",
   "content-request-generator": "/content-request-generator",
   responder: "/post-responder",
@@ -271,6 +277,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "social-video-maker": {
     title: "Free Browser-Based Social Video Maker | ThreadsWorks",
     description: "Turn one content idea into a short social video with scenes, captions, free browser motion effects, and a call to action."
+  },
+  "creator-photo-studio": {
+    title: "Creator Photo Studio — Selfie to Social Content | ThreadsWorks",
+    description: "Upload one photo and turn it into a branded visual and meaningful social content while preserving your identity."
   },
   "campaign-generator": {
     title: "Campaign Generator | ThreadsWorks",
@@ -1603,6 +1613,15 @@ function MainApp() {
             {activeTab === "social-video-maker" && (
               <div className="animate-fade-in">
                 <SocialVideoMakerView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "creator-photo-studio" && (
+              <div className="animate-fade-in">
+                <CreatorPhotoStudioView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />

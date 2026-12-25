@@ -69,6 +69,7 @@ import {
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
 import { createSocialVideoRouter } from "./server/socialVideoRoutes";
+import { createCreatorPhotoStudioRouter } from "./server/creatorPhotoStudioRoutes";
 import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
 import { createContentRequestRouter } from "./server/contentRequestRoutes";
 import {
@@ -472,6 +473,7 @@ const articleStudioStore = serverDb
   : createInMemoryArticleStudioStore();
 app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
 app.use("/api/social-video", createSocialVideoRouter(serverDb, serverAuth));
+app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, serverAuth));
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
