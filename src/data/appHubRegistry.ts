@@ -646,6 +646,31 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "creator-photo-studio",
+    name: "Creator Photo Studio",
+    shortName: "Photo Studio",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "purple",
+    tagline: "Upload one photo. Turn it into something worth posting.",
+    description:
+      "Turn one selfie or creator photo into a branded visual, deterministic editable text overlay, and platform-ready social content while preserving your identity.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/creator-photo-studio",
+    legacyRoutes: ["/photo-studio", "/selfie-studio"],
+    action: { type: "tab", tab: "creator-photo-studio" },
+    keywords: [
+      "creator photo studio",
+      "selfie",
+      "photo",
+      "branded visual",
+      "quote card",
+      "instagram",
+      "threads"
+    ]
+  },
+  {
     id: "create-best-post",
     name: "Create Best Post",
     shortName: "Best Post",
