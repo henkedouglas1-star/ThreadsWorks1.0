@@ -4,6 +4,30 @@ Permanent chronological log maintained across all AI and human development sessi
 
 ---
 
+## Session 18 — 2026-12-25 (Threads OAuth Credential Hardening — Live Validation Pending)
+
+### Production OAuth failure repair
+
+- Located the server-side short-lived and long-lived Threads token exchange in `server.ts` and extracted it into `server/threadsOAuth.ts`.
+- Removed the hardcoded/fallback Meta App Secret and legacy parent App ID behavior. The server now requires the production `THREADS_APP_SECRET` environment variable and accepts only T-Works App ID `2270750866796278`.
+- Preserved the approved scopes (`threads_basic`, `threads_content_publish`, `threads_manage_insights`) and the existing callback URL (`https://ThreadsWorks.com/auth/threads/callback`).
+- Added safe configuration, provider-error, and diagnostic handling that never returns or logs secret/token values.
+- Added OAuth exchange tests for success, missing secret, stale App ID, invalid credentials, and sensitive-value redaction. Production and preview promotion checks now refuse revisions missing the required OAuth variable names.
+
+### Validation
+
+- Focused OAuth tests: **5/5 PASS**
+- `npm run lint`: **PASS**
+- Full offline suite: **602/602 PASS** (`THREADSWORKS_TEST_OFFLINE=1 node --import tsx --test ...`)
+- Production build: **PASS** (Vite, prerender, esbuild, and `node --check dist/server.cjs`; the package wrapper's `tsx` IPC step is blocked by this sandbox's `EPERM` policy, so the same prerender step was run with Node's loader)
+- Live production OAuth exchange: **pending Cloud Run credential rotation/update and authenticated validation**
+
+### Required production action
+
+Update the Cloud Run production variable/secret named `THREADS_APP_SECRET` with the current Meta App Secret matching T-Works App ID `2270750866796278`. Rotate the Meta App Secret first because the old fallback was present in the prior source. Do not place the secret in GitHub source, browser-visible configuration, logs, or chat.
+
+---
+
 ## Session 1 — 2026-12-01 (Google Antigravity — Master Handoff, Phase 1 Audit & Phase 2 Persistent Memory)
 
 ### Running Report

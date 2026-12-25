@@ -90,6 +90,8 @@ import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
 const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
+const CampaignGeneratorView = lazyWithRetry(() => import("./components/CampaignGeneratorView"));
+const ContentRequestGeneratorView = lazyWithRetry(() => import("./components/ContentRequestGeneratorView"));
 import PublicMarketingPage from "./components/PublicMarketingPage";
 import PublicGuidePage from "./components/PublicGuidePage";
 import PublicBlogArticlePage from "./components/PublicBlogArticlePage";
@@ -140,6 +142,12 @@ const urlToTab: Record<string, string> = {
   "/social-video-maker": "social-video-maker",
   "/video-maker": "social-video-maker",
   "/short-video": "social-video-maker",
+  "/campaign-generator": "campaign-generator",
+  "/campaigns": "campaign-generator",
+  "/campaign-studio": "campaign-generator",
+  "/content-request-generator": "content-request-generator",
+  "/request-generator": "content-request-generator",
+  "/one-word-30-days": "content-request-generator",
   "/workspace": "apps",
   "/apps": "apps",
   "/dashboard": "apps",
@@ -210,6 +218,8 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
     if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
+    if (resolved.entry?.id === "campaign-generator") return "campaign-generator";
+    if (resolved.entry?.id === "content-request-generator") return "content-request-generator";
     return resolved.appTab;
   }
   return urlToTab[normalized] || "dashboard";
@@ -221,6 +231,8 @@ const tabToUrl: Record<string, string> = {
   growth: "/growth",
   "article-generator": "/article-generator",
   "social-video-maker": "/social-video-maker",
+  "campaign-generator": "/campaign-generator",
+  "content-request-generator": "/content-request-generator",
   responder: "/post-responder",
   messenger: "/messenger",
   apps: "/app-hub",
@@ -259,6 +271,14 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "social-video-maker": {
     title: "Free Browser-Based Social Video Maker | ThreadsWorks",
     description: "Turn one content idea into a short social video with scenes, captions, free browser motion effects, and a call to action."
+  },
+  "campaign-generator": {
+    title: "Campaign Generator | ThreadsWorks",
+    description: "Turn one idea into a complete campaign of posts, articles, images, conversations, and scheduled content."
+  },
+  "content-request-generator": {
+    title: "Content Request Generator — One Word to 30 Days | ThreadsWorks",
+    description: "Start with one word or rough idea and generate a 30-day content request calendar or structured ready-to-run request for any ThreadsWorks generator."
   },
   responder: {
     title: "Post Responder | ThreadsWorks",
@@ -1556,6 +1576,24 @@ function MainApp() {
             {activeTab === "article-generator" && (
               <div className="animate-fade-in">
                 <ArticleGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "campaign-generator" && (
+              <div className="animate-fade-in">
+                <CampaignGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "content-request-generator" && (
+              <div className="animate-fade-in">
+                <ContentRequestGeneratorView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />

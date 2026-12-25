@@ -646,6 +646,53 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "campaign-generator",
+    name: "Campaign Generator",
+    shortName: "Campaigns",
+    section: "core-tools",
+    icon: "layers",
+    accent: "purple",
+    tagline: "Turn one idea into a complete coordinated campaign",
+    description:
+      "Turn one idea into a complete campaign of posts, articles, images, conversations, and scheduled content from a single editable strategy brief.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/campaign-generator",
+    legacyRoutes: ["/campaigns", "/campaign-studio"],
+    action: { type: "tab", tab: "campaign-generator" },
+    keywords: [
+      "campaign generator",
+      "content campaign",
+      "launch campaign",
+      "multi-asset",
+      "schedule campaign"
+    ]
+  },
+  {
+    id: "content-request-generator",
+    name: "Content Request Generator",
+    shortName: "Requests",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Start with one word. Create 30 days of content.",
+    description:
+      "Turn one word or a rough idea into a 30-day content request calendar or a structured ready-to-run request connected directly to every ThreadsWorks generator.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/content-request-generator",
+    legacyRoutes: ["/request-generator", "/one-word-30-days"],
+    action: { type: "tab", tab: "content-request-generator" },
+    keywords: [
+      "content request",
+      "idea generator",
+      "one word",
+      "30 days",
+      "content calendar",
+      "prompt builder"
+    ]
+  },
+  {
     id: "social-video-maker",
     name: "Social Video Maker",
     shortName: "Video Maker",

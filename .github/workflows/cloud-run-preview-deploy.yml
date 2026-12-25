@@ -528,6 +528,9 @@ jobs:
               sys.exit("THREADSWORKS_DISABLE_BACKGROUND_WORKERS missing on preview revision!")
           if "THREADSWORKS_COMMIT_SHA" not in env_set:
               sys.exit("THREADSWORKS_COMMIT_SHA missing on preview revision!")
+          missing_threads_oauth = sorted({"THREADS_APP_ID", "THREADS_APP_SECRET"} - env_set)
+          if missing_threads_oauth:
+              sys.exit(f"Threads OAuth env var names missing on preview revision: {missing_threads_oauth}")
 
           pw_vars = [
               "PRODUCTWORKS_TASKS_PROJECT",

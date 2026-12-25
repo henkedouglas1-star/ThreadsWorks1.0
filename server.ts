@@ -1,4 +1,14 @@
 import { deleteThreadsConnection } from "./server/threadsDisconnect";
+import {
+  exchangeThreadsOAuthCode,
+  getThreadsOAuthConfig,
+  getThreadsOAuthConfigStatus,
+  sanitizeThreadsOAuthDiagnostics,
+  THREADS_OAUTH_REDIRECT_URI,
+  ThreadsOAuthConfigError,
+  ThreadsOAuthExchangeError,
+  toThreadsOAuthErrorResponse
+} from "./server/threadsOAuth";
 import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "./src/lib/threadsScopes";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
@@ -59,6 +69,8 @@ import {
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
 import { createSocialVideoRouter } from "./server/socialVideoRoutes";
+import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
+import { createContentRequestRouter } from "./server/contentRequestRoutes";
 import {
   createFirestoreArticleStudioStore,
   createInMemoryArticleStudioStore,
@@ -460,6 +472,8 @@ const articleStudioStore = serverDb
   : createInMemoryArticleStudioStore();
 app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
 app.use("/api/social-video", createSocialVideoRouter(serverDb, serverAuth));
+app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
+app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
@@ -10198,38 +10212,6 @@ app.post("/api/generate-threads", async (req, res) => {
 // OFFICIAL META THREADS API ROUTE INTEGRATIONS
 // ==========================================
 
-// Helper to securely fetch the Meta Threads App ID and Secret from environment variables
-async function getThreadsConfig() {
-  const DEDICATED_APP_ID = "2270750866796278";
-  const DEDICATED_APP_SECRET = "2ccd7a5764e6bb705ef52996dc60e62f";
-
-  const rawAppId = (process.env.THREADS_APP_ID || process.env.VITE_THREADS_APP_ID || "").trim();
-  const rawAppSecret = (process.env.THREADS_APP_SECRET || "").trim();
-
-  let appId = rawAppId;
-  let appSecret = rawAppSecret;
-
-  // Sanitize placeholder strings, undefined values, empty strings, and parent Meta App ID (1688886785689455)
-  if (
-    !appId || 
-    appId === "PLACEHOLDER" || 
-    appId === "undefined" || 
-    appId === "1688886785689455"
-  ) {
-    appId = DEDICATED_APP_ID;
-    appSecret = DEDICATED_APP_SECRET;
-  } else if (!appSecret || appSecret === "PLACEHOLDER" || appSecret === "undefined") {
-    appSecret = DEDICATED_APP_SECRET;
-  }
-
-  // Ensure appSecret matches the dedicated Threads App ID if appId resolves to DEDICATED_APP_ID
-  if (appId === DEDICATED_APP_ID && appSecret !== DEDICATED_APP_SECRET && rawAppId === "1688886785689455") {
-    appSecret = DEDICATED_APP_SECRET;
-  }
-
-  return { appId: appId.trim(), appSecret: appSecret.trim() };
-}
-
 // Telemetry & Efficiency endpoint to monitor token conservation and circuit health
 app.get("/api/ai-telemetry", (req, res) => {
   return res.json({
@@ -10279,15 +10261,13 @@ app.post("/api/check-content-integrity", async (req, res) => {
 // A. Get Meta Threads developer credentials configuration status from environment
 app.get("/api/threads/config", async (req, res) => {
   try {
-    const config = await getThreadsConfig();
-    const isConfigured = !!(config.appId && config.appSecret);
-    return res.json({
-      configured: isConfigured,
-      appId: config.appId ? `${config.appId.slice(0, 4)}****${config.appId.slice(-4)}` : null
-    });
+    return res.json(getThreadsOAuthConfigStatus());
   } catch (err: any) {
-    console.error("Error retrieving Threads configuration status:", err);
-    return res.status(500).json({ error: err.message });
+    return res.status(503).json({
+      configured: false,
+      error: "Threads OAuth server configuration is unavailable.",
+      code: "THREADS_OAUTH_CONFIGURATION_UNAVAILABLE"
+    });
   }
 });
 
@@ -10385,16 +10365,7 @@ function parseOAuthState(rawState: string | undefined | null): { userId: string;
 
 // 3. Diagnostic Safe Logging Helper (Never logs secrets, tokens, or codes)
 function logOAuthDiagnostic(event: string, meta: Record<string, any>) {
-  const safeMeta = { ...meta };
-  delete safeMeta.code;
-  delete safeMeta.access_token;
-  delete safeMeta.accessToken;
-  delete safeMeta.threadsAccessToken;
-  delete safeMeta.longLivedToken;
-  delete safeMeta.shortLivedToken;
-  delete safeMeta.client_secret;
-  delete safeMeta.appSecret;
-  
+  const safeMeta = sanitizeThreadsOAuthDiagnostics(meta);
   console.log(`[OAUTH_DIAGNOSTIC] [${new Date().toISOString()}] ${event}:`, JSON.stringify(safeMeta));
 }
 
@@ -10432,7 +10403,7 @@ async function determineLiveThreadsScopes(
   if (!token) return { ...threadsScopeCapabilities([]), grantsVerified: false };
   // Meta token inspection is authoritative; a profile or insights probe is not proof of other grants.
   try {
-    const config = await getThreadsConfig();
+    const config = getThreadsOAuthConfig();
     const params = new URLSearchParams({ input_token: token, access_token: `TH|${config.appId}|${config.appSecret}` });
     const response = await fetchWithTimeout(`https://graph.threads.net/v1.0/debug_token?${params.toString()}`, {}, 10000);
     if (response.ok) {
@@ -10622,7 +10593,7 @@ async function validateThreadsOAuthState(raw: unknown): Promise<{userId: string;
   if (pieces.length !== 2 || !pieces.every(p => /^[A-Za-z0-9_-]+$/.test(p))) return null;
   const [payload, signature] = pieces;
   try {
-    const config = await getThreadsConfig();
+    const config = getThreadsOAuthConfig();
     const signingSecret = String(config.appSecret || "").trim();
     if (!signingSecret) return null;
     const expected = createHmac("sha256", signingSecret).update(payload).digest("base64url");
@@ -10648,12 +10619,9 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
   const safeReturnTo = sanitizeReturnTo(rawReturnTo);
 
   try {
-    const config = await getThreadsConfig();
-    let clientId = config.appId || "2270750866796278";
-    if (!clientId || clientId === "PLACEHOLDER" || clientId === "1688886785689455" || clientId.trim() === "") {
-      clientId = "2270750866796278";
-    }
-    const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
+    const config = getThreadsOAuthConfig();
+    const clientId = config.appId;
+    const redirectUri = THREADS_OAUTH_REDIRECT_URI;
 
     const rawOrigin = req.body?.origin || req.headers.origin || req.headers.referer || "";
     const origin = sanitizeOAuthOrigin(rawOrigin);
@@ -10698,9 +10666,16 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
       success: true 
     });
   } catch (err: any) {
-    console.error("Error getting Threads auth url:", err);
-    logOAuthDiagnostic("oauth_error", { error: err.message });
-    return res.status(500).json({ error: err.message });
+    const safeResponse = toThreadsOAuthErrorResponse(err);
+    if (err instanceof ThreadsOAuthConfigError) {
+      logOAuthDiagnostic("oauth_configuration_error", {
+        configurationCode: err.code,
+        missingEnv: err.missingEnv
+      });
+    } else {
+      logOAuthDiagnostic("oauth_auth_url_failed", { failureKind: "internal_error" });
+    }
+    return res.status(safeResponse.status).json(safeResponse.body);
   }
 };
 
@@ -10874,49 +10849,20 @@ app.post("/api/threads/exchange-code", async (req, res) => {
     const verifiedState = await validateThreadsOAuthState(state);
     if (!verifiedState || verifiedState.userId !== targetUserId) return res.status(403).json({ error: "Invalid or expired OAuth session. Reconnect Threads." });
     const safeReturnTo = verifiedState.returnTo;
-    const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
-    const config = await getThreadsConfig();
-    const clientId = config.appId || "2270750866796278";
-    const clientSecret = config.appSecret || "2ccd7a5764e6bb705ef52996dc60e62f";
+    const redirectUri = THREADS_OAUTH_REDIRECT_URI;
+    const config = getThreadsOAuthConfig();
 
-    // A. Exchange authorization code for short-lived token
-    const shortLivedRes = await fetch("https://graph.threads.net/oauth/access_token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: String(clientId),
-        client_secret: String(clientSecret),
-        grant_type: "authorization_code",
-        redirect_uri: redirectUri,
-        code: String(code)
-      })
+    // A. Exchange authorization code for a short-lived token, then exchange
+    // it for a long-lived token. Both requests stay server-side.
+    const tokenExchange = await exchangeThreadsOAuthCode({
+      code: String(code),
+      config,
+      redirectUri
     });
-
-    if (!shortLivedRes.ok) {
-      const errorText = await shortLivedRes.text();
-      return res.status(shortLivedRes.status).json({ error: `Short-lived token exchange failed: ${errorText}` });
-    }
-
-    const shortLivedData: any = await shortLivedRes.json();
-    const shortLivedToken = shortLivedData.access_token;
-    let resolvedThreadsUserId = String(shortLivedData.user_id || "");
-
-    if (!shortLivedToken) {
-      return res.status(500).json({ error: "No access token returned in short-lived exchange." });
-    }
-
-    // B. Exchange short-lived token for long-lived token
-    const longLivedUrl = `https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=${encodeURIComponent(clientSecret)}&access_token=${encodeURIComponent(shortLivedToken)}`;
-    const longLivedRes = await fetch(longLivedUrl);
-
-    if (!longLivedRes.ok) {
-      const errorText = await longLivedRes.text();
-      return res.status(longLivedRes.status).json({ error: `Long-lived token exchange failed: ${errorText}` });
-    }
-
-    const longLivedData: any = await longLivedRes.json();
-    const longLivedToken = longLivedData.access_token;
-    const expiresIn = longLivedData.expires_in || (60 * 24 * 60 * 60);
+    const shortLivedToken = tokenExchange.shortLivedToken;
+    const longLivedToken = tokenExchange.longLivedToken;
+    const expiresIn = tokenExchange.expiresIn;
+    let resolvedThreadsUserId = tokenExchange.userId;
 
     // C. Fetch profile parameters
     let threadsUsername = "threads_user";
@@ -10985,8 +10931,24 @@ app.post("/api/threads/exchange-code", async (req, res) => {
       returnTo: safeReturnTo
     });
   } catch (err: any) {
-    console.error("Crash during exchange-code:", err);
-    return res.status(500).json({ error: err.message || "Internal Code exchange crash." });
+    const safeResponse = toThreadsOAuthErrorResponse(err);
+    if (err instanceof ThreadsOAuthConfigError) {
+      logOAuthDiagnostic("oauth_configuration_error", {
+        configurationCode: err.code,
+        missingEnv: err.missingEnv
+      });
+    } else if (err instanceof ThreadsOAuthExchangeError) {
+      logOAuthDiagnostic("oauth_exchange_failed", {
+        stage: err.stage,
+        status: err.status,
+        providerType: err.providerType,
+        providerCode: err.providerCode,
+        credentialsRejected: err.credentialsRejected
+      });
+    } else {
+      logOAuthDiagnostic("oauth_exchange_failed", { failureKind: "internal_error" });
+    }
+    return res.status(safeResponse.status).json(safeResponse.body);
   }
 });
 
