@@ -1619,7 +1619,7 @@ function MainApp() {
               </div>
             )}
 
-            {activeTab === "analytics" && (            {activeTab === "creator-photo-studio" && (
+            {activeTab === "creator-photo-studio" && (
               <div className="animate-fade-in">
                 <CreatorPhotoStudioView
                   profile={profile}
@@ -1628,7 +1628,7 @@ function MainApp() {
               </div>
             )}
 
-
+            {activeTab === "analytics" && (
               <div className="animate-fade-in">
                 <AnalyticsView
                   profile={profile}
