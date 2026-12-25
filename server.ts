@@ -58,6 +58,7 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
 import {
   createFirestoreArticleStudioStore,
   createInMemoryArticleStudioStore,
@@ -458,6 +459,7 @@ const articleStudioStore = serverDb
   ? createFirestoreArticleStudioStore(serverDb)
   : createInMemoryArticleStudioStore();
 app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));

@@ -89,6 +89,7 @@ import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntell
 import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
+const CampaignGeneratorView = lazyWithRetry(() => import("./components/CampaignGeneratorView"));
 import PublicMarketingPage from "./components/PublicMarketingPage";
 import PublicGuidePage from "./components/PublicGuidePage";
 import PublicBlogArticlePage from "./components/PublicBlogArticlePage";
@@ -136,6 +137,9 @@ const urlToTab: Record<string, string> = {
   "/article-generator": "article-generator",
   "/dashboard/content": "article-generator",
   "/seo-content-studio": "article-generator",
+  "/campaign-generator": "campaign-generator",
+  "/campaigns": "campaign-generator",
+  "/campaign-studio": "campaign-generator",
   "/workspace": "apps",
   "/apps": "apps",
   "/dashboard": "apps",
@@ -205,6 +209,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
+    if (resolved.entry?.id === "campaign-generator") return "campaign-generator";
     return resolved.appTab;
   }
   return urlToTab[normalized] || "dashboard";
@@ -215,6 +220,7 @@ const tabToUrl: Record<string, string> = {
   create: "/create",
   growth: "/growth",
   "article-generator": "/article-generator",
+  "campaign-generator": "/campaign-generator",
   responder: "/post-responder",
   messenger: "/messenger",
   apps: "/app-hub",
@@ -249,6 +255,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "article-generator": {
     title: "Article Generator & SEO Content Studio | ThreadsWorks",
     description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
+  },
+  "campaign-generator": {
+    title: "Campaign Generator | ThreadsWorks",
+    description: "Turn one idea into a complete campaign of posts, articles, images, conversations, and scheduled content."
   },
   responder: {
     title: "Post Responder | ThreadsWorks",
@@ -1546,6 +1556,15 @@ function MainApp() {
             {activeTab === "article-generator" && (
               <div className="animate-fade-in">
                 <ArticleGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "campaign-generator" && (
+              <div className="animate-fade-in">
+                <CampaignGeneratorView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />
