@@ -646,6 +646,30 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "content-request-generator",
+    name: "Content Request Generator",
+    shortName: "Requests",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Start with one word. Create 30 days of content.",
+    description:
+      "Turn one word or a rough idea into a 30-day content request calendar or a structured ready-to-run request connected directly to every ThreadsWorks generator.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/content-request-generator",
+    legacyRoutes: ["/request-generator", "/one-word-30-days"],
+    action: { type: "tab", tab: "content-request-generator" },
+    keywords: [
+      "content request",
+      "idea generator",
+      "one word",
+      "30 days",
+      "content calendar",
+      "prompt builder"
+    ]
+  },
+  {
     id: "create-best-post",
     name: "Create Best Post",
     shortName: "Best Post",
