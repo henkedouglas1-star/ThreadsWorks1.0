@@ -19,6 +19,7 @@ import { buildGatedWriteContext, resolveWritingLengthPlan, resolveEffectivePostC
 import { planSmallBatchAiDecideParts, buildRollingLedger, planBatchSlots, buildCompactExclusionSummary, detectFormulaicOpener, checkDraftNovelty } from "./server/writeDiversityEngine";
 import { composeBatchWriterSystemInstruction, composeReviewerSystemInstruction, composeSingleWriteSystemInstruction } from "./server/writePromptComposer";
 import { normalizeViralMode, normalizeQuickRewriteAction, getQuickRewriteInstruction, getViralModeDirective, sanitizeVoiceSamples, scoreReplyMagnet, BATCH_FORMAT_VARIETY, CONTENT_QUALITY_CORE_STANDARD, buildBatchDiversityPlan } from "./server/viralContentEngine";
+import { createGrowthOperatorRouter } from "./server/growthOperatorRoutes";
 import { THREADSWORKS_MODELS } from "./server/aiCostOptimizationEngine";
 import {
   contentGenerationJobStore,
@@ -429,6 +430,7 @@ app.use("/api/posts/bulk-schedule", createBulkScheduleRouter(serverDb, serverAut
 app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
+app.use("/api/growth-operator", createGrowthOperatorRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));

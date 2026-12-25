@@ -87,6 +87,7 @@ import PricingView from "./components/PricingView";
 import PartnerHubView from "./components/PartnerHub/PartnerHubView";
 import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntelligenceView";
 import PreviewEditionView from "./components/PreviewEditionView";
+const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 import PublicMarketingPage from "./components/PublicMarketingPage";
 import { ContentPaysUsLayout } from "./components/contentpaysus/ContentPaysUsLayout";
 import { ContentPaysUsHome } from "./components/contentpaysus/ContentPaysUsHome";
@@ -117,6 +118,8 @@ import {
 const urlToTab: Record<string, string> = {
   "/": "engine",
   "/create": "engine",
+  "/growth": "growth",
+  "/growth-operator": "growth",
   "/workspace": "apps",
   "/apps": "apps",
   "/dashboard": "apps",
@@ -193,6 +196,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
 const tabToUrl: Record<string, string> = {
   engine: "/create",
   create: "/create",
+  growth: "/growth",
   responder: "/post-responder",
   messenger: "/messenger",
   apps: "/app-hub",
@@ -219,6 +223,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   engine: {
     title: "AI Threads Writer Workspace | ThreadsWorks",
     description: "Draft Meta Threads posts, multi-part threads, and opening hooks calibrated to your Creator Profile."
+  },
+  growth: {
+    title: "Growth Operator | ThreadsWorks",
+    description: "Daily guided growth mission: recommended content action, real conversation opportunities, AI reply drafts, follow-ups, and results."
   },
   responder: {
     title: "Post Responder | ThreadsWorks",
@@ -1414,6 +1422,15 @@ function MainApp() {
                   subscriptionStatus={subscriptionStatus}
                   onNavigateToTab={setActiveTab}
                   initialSubView="library"
+                />
+              </div>
+            )}
+
+            {activeTab === "growth" && (
+              <div className="animate-fade-in">
+                <GrowthOperatorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
                 />
               </div>
             )}
