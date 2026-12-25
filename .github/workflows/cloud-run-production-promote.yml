@@ -192,6 +192,9 @@ jobs:
           image = container.get("image", "")
           timeout_s = int(spec.get("timeoutSeconds", 0))
           env_map = {e.get("name"): e.get("value") for e in container.get("env", []) if e.get("name")}
+          missing_threads_oauth = [name for name in ("THREADS_APP_ID", "THREADS_APP_SECRET") if name not in env_map]
+          if missing_threads_oauth:
+              sys.exit(f"Refusing promote: required Threads OAuth env var names are missing: {missing_threads_oauth}")
           workers_disabled = str(env_map.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") or "") == "1"
           commit_sha = str(env_map.get("THREADSWORKS_COMMIT_SHA") or "")
 

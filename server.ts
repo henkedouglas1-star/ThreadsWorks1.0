@@ -1,4 +1,14 @@
 import { deleteThreadsConnection } from "./server/threadsDisconnect";
+import {
+  exchangeThreadsOAuthCode,
+  getThreadsOAuthConfig,
+  getThreadsOAuthConfigStatus,
+  sanitizeThreadsOAuthDiagnostics,
+  THREADS_OAUTH_REDIRECT_URI,
+  ThreadsOAuthConfigError,
+  ThreadsOAuthExchangeError,
+  toThreadsOAuthErrorResponse
+} from "./server/threadsOAuth";
 import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "./src/lib/threadsScopes";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { reconcileDeletedHistoricalPosts, syncHistoricalPostFromCanonicalStore } from "./server/historicalContentBackfillService";
@@ -44,8 +54,27 @@ import { CONTENT_GENERATOR_RULEBOOK, MULTI_POST_HOOK_OPTIMIZATION_SYSTEM, CONTEN
 import { buildRobotsTxt, buildSitemapXml, getLegacyPublicRedirect, getPublicMarketingRoute } from "./src/marketing/marketingRoutes";
 import { GUIDES_HUB_META, getPublicGuideByPath, isGuidesHubPath } from "./src/marketing/guidesRegistry";
 import { getAcademyPublicRoute } from "./src/marketing/academyRoutes";
-import { renderAcademyRouteHtml, renderGuideRouteHtml, renderNoIndexAppShellHtml, renderPublicRouteHtml } from "./server/seoPrerender";
+import {
+  renderAcademyRouteHtml,
+  renderBlogArticleHtml,
+  renderBlogIndexHtml,
+  renderBlogNotFoundHtml,
+  renderGuideRouteHtml,
+  renderNoIndexAppShellHtml,
+  renderPublicRouteHtml
+} from "./server/seoPrerender";
 import { createPublicGuestGeneratorRouter } from "./server/publicGuestGeneratorRoutes";
+import {
+  createArticleStudioRouter,
+  createPublicBlogApiRouter
+} from "./server/articleStudioRoutes";
+import {
+  createFirestoreArticleStudioStore,
+  createInMemoryArticleStudioStore,
+  runDueArticlePublishingSweep,
+  sanitizeArticleSlug,
+  toPublicSeoArticle
+} from "./server/articleStudioService";
 import { createFunnelworksRouter } from "./server/funnelworksRoutes";
 import { hasOwnerEntitlement } from "./server/ownerEntitlement";
 import { createProductWorksRouter, createProductWorksWorkerRouter, createGoogleOidcVerifier } from "./server/productworksRoutes";
@@ -435,6 +464,11 @@ app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serve
 app.use("/api/growth-operator", createGrowthOperatorRouter(serverDb, serverAuth));
 app.use("/api/billing", createBillingRouter(serverDb));
 app.use("/api/public", createPublicGuestGeneratorRouter());
+const articleStudioStore = serverDb
+  ? createFirestoreArticleStudioStore(serverDb)
+  : createInMemoryArticleStudioStore();
+app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }
@@ -695,7 +729,7 @@ app.post("/api/topic-sniper", async (req, res) => {
   }
 });
 
-// The Messenger: independent authenticated commercial communication workflow.
+// The Messenger: manual paste-based DM / message responder (no social OAuth required).
 app.post("/api/messenger", async (req, res) => {
   res.set("Cache-Control", "no-store");
   let user: { uid: string; email?: string };
@@ -708,45 +742,93 @@ app.post("/api/messenger", async (req, res) => {
   }
   const started = Date.now();
   try {
+    // Respect existing generation allowance / rate limits for all authenticated users (Free, Pro, Bundle, Owner)
+    const usage = await checkAndReserveGeneration(serverDb, user.uid, user.email, true);
+    if (!usage.allowed) {
+      return res.status(403).json({
+        error: CANONICAL_LIMIT_REACHED_MESSAGE,
+        code: "GENERATION_LIMIT_REACHED"
+      });
+    }
+
     const result = await executeMessenger(user.uid, req.body, {
-      hasAccess: async (uid) => {
-        const membership = await readMembershipAccess(serverDb, uid);
-        return membership.planIds.includes("contentpaysbundle");
-      },
+      hasAccess: async (uid) => Boolean(uid && uid !== "anonymous"),
       getContext: async (uid) => {
-        const context = await retrieveSharedIntelligenceContext({
-          userId: uid, appId: "threadsworks", taskType: "messenger",
-          domains: ["identity", "business", "audience"], maxContextChars: 6000
-        }, serverDb);
-        return {
-          context: { identity: context.creatorIdentity, audience: context.audienceProfile, business: context.businessContext },
-          bannedWords: (context.creatorIdentity?.wordsToAvoid || "").split(/[\n,]+/).map(word => word.trim()).filter(Boolean)
-        };
+        try {
+          const context = await retrieveSharedIntelligenceContext({
+            userId: uid, appId: "threadsworks", taskType: "messenger",
+            domains: ["identity", "business", "audience"], maxContextChars: 6000
+          }, serverDb);
+          return {
+            context: { identity: context.creatorIdentity, audience: context.audienceProfile, business: context.businessContext },
+            bannedWords: (context.creatorIdentity?.wordsToAvoid || "").split(/[\n,]+/).map(word => word.trim()).filter(Boolean)
+          };
+        } catch {
+          return { context: {}, bannedWords: [] };
+        }
       },
       generate: async ({ systemInstruction, contents }) => {
-        // Use the canonical client and existing approved model, without the retry
-        // wrapper: one provider invocation, no automatic fallback or simulation.
-        const response = await getAI().models.generateContent({
-          model: THREADSWORKS_MODELS.FLASH_LITE_35,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            maxOutputTokens: 2500,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            httpOptions: { timeout: 20000 }
-          }
-        });
+        const response = await callGenerateContentWithRetry(
+          getAI(),
+          {
+            model: THREADSWORKS_MODELS.FLASH_LITE_35,
+            contents,
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              maxOutputTokens: 2048,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  inputType: { type: Type.STRING },
+                  primaryObjective: { type: Type.STRING },
+                  suggestedResponse: { type: Type.STRING },
+                  relationshipState: { type: Type.STRING },
+                  evidence: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  inferences: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  unknowns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  weaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  buyingReadiness: { type: Type.STRING },
+                  trustAssessment: { type: Type.STRING },
+                  primaryConstraint: { type: Type.STRING },
+                  primaryOpportunity: { type: Type.STRING },
+                  commercialRisk: { type: Type.STRING },
+                  recommendedNextAction: { type: Type.STRING },
+                  strategicRationale: { type: Type.STRING },
+                  futureDirection: { type: Type.STRING }
+                },
+                required: [
+                  "inputType",
+                  "primaryObjective",
+                  "suggestedResponse",
+                  "relationshipState",
+                  "evidence",
+                  "buyingReadiness",
+                  "recommendedNextAction",
+                  "strategicRationale"
+                ]
+              }
+            }
+          },
+          2
+        );
         if (!response.text) throw new Error("Empty Messenger response.");
         return response.text;
       }
     });
     console.info("[MESSENGER] Generation completed", { durationMs: Date.now() - started });
     return res.json({ success: true, result });
-  } catch (err) {
+  } catch (err: any) {
     if (err instanceof MessengerInputError) return res.status(400).json({ error: err.message });
     if (err instanceof MessengerAccessError) return res.status(403).json({ error: err.message, code: "MESSENGER_ACCESS_REQUIRED" });
-    return res.status(503).json({ error: "Unable to generate a message. Please try again." });
+    const msg = String(err?.message || "");
+    if (/timeout|timed out|abort/i.test(msg)) {
+      return res.status(504).json({ error: "Response timed out. Your message is preserved—please try again." });
+    }
+    console.warn("[MESSENGER] Generation failed:", msg);
+    return res.status(503).json({ error: "Unable to generate a response right now. Your message is preserved—please try again." });
   }
 });
 
@@ -10124,38 +10206,6 @@ app.post("/api/generate-threads", async (req, res) => {
 // OFFICIAL META THREADS API ROUTE INTEGRATIONS
 // ==========================================
 
-// Helper to securely fetch the Meta Threads App ID and Secret from environment variables
-async function getThreadsConfig() {
-  const DEDICATED_APP_ID = "2270750866796278";
-  const DEDICATED_APP_SECRET = "2ccd7a5764e6bb705ef52996dc60e62f";
-
-  const rawAppId = (process.env.THREADS_APP_ID || process.env.VITE_THREADS_APP_ID || "").trim();
-  const rawAppSecret = (process.env.THREADS_APP_SECRET || "").trim();
-
-  let appId = rawAppId;
-  let appSecret = rawAppSecret;
-
-  // Sanitize placeholder strings, undefined values, empty strings, and parent Meta App ID (1688886785689455)
-  if (
-    !appId || 
-    appId === "PLACEHOLDER" || 
-    appId === "undefined" || 
-    appId === "1688886785689455"
-  ) {
-    appId = DEDICATED_APP_ID;
-    appSecret = DEDICATED_APP_SECRET;
-  } else if (!appSecret || appSecret === "PLACEHOLDER" || appSecret === "undefined") {
-    appSecret = DEDICATED_APP_SECRET;
-  }
-
-  // Ensure appSecret matches the dedicated Threads App ID if appId resolves to DEDICATED_APP_ID
-  if (appId === DEDICATED_APP_ID && appSecret !== DEDICATED_APP_SECRET && rawAppId === "1688886785689455") {
-    appSecret = DEDICATED_APP_SECRET;
-  }
-
-  return { appId: appId.trim(), appSecret: appSecret.trim() };
-}
-
 // Telemetry & Efficiency endpoint to monitor token conservation and circuit health
 app.get("/api/ai-telemetry", (req, res) => {
   return res.json({
@@ -10205,15 +10255,13 @@ app.post("/api/check-content-integrity", async (req, res) => {
 // A. Get Meta Threads developer credentials configuration status from environment
 app.get("/api/threads/config", async (req, res) => {
   try {
-    const config = await getThreadsConfig();
-    const isConfigured = !!(config.appId && config.appSecret);
-    return res.json({
-      configured: isConfigured,
-      appId: config.appId ? `${config.appId.slice(0, 4)}****${config.appId.slice(-4)}` : null
-    });
+    return res.json(getThreadsOAuthConfigStatus());
   } catch (err: any) {
-    console.error("Error retrieving Threads configuration status:", err);
-    return res.status(500).json({ error: err.message });
+    return res.status(503).json({
+      configured: false,
+      error: "Threads OAuth server configuration is unavailable.",
+      code: "THREADS_OAUTH_CONFIGURATION_UNAVAILABLE"
+    });
   }
 });
 
@@ -10311,16 +10359,7 @@ function parseOAuthState(rawState: string | undefined | null): { userId: string;
 
 // 3. Diagnostic Safe Logging Helper (Never logs secrets, tokens, or codes)
 function logOAuthDiagnostic(event: string, meta: Record<string, any>) {
-  const safeMeta = { ...meta };
-  delete safeMeta.code;
-  delete safeMeta.access_token;
-  delete safeMeta.accessToken;
-  delete safeMeta.threadsAccessToken;
-  delete safeMeta.longLivedToken;
-  delete safeMeta.shortLivedToken;
-  delete safeMeta.client_secret;
-  delete safeMeta.appSecret;
-  
+  const safeMeta = sanitizeThreadsOAuthDiagnostics(meta);
   console.log(`[OAUTH_DIAGNOSTIC] [${new Date().toISOString()}] ${event}:`, JSON.stringify(safeMeta));
 }
 
@@ -10358,7 +10397,7 @@ async function determineLiveThreadsScopes(
   if (!token) return { ...threadsScopeCapabilities([]), grantsVerified: false };
   // Meta token inspection is authoritative; a profile or insights probe is not proof of other grants.
   try {
-    const config = await getThreadsConfig();
+    const config = getThreadsOAuthConfig();
     const params = new URLSearchParams({ input_token: token, access_token: `TH|${config.appId}|${config.appSecret}` });
     const response = await fetchWithTimeout(`https://graph.threads.net/v1.0/debug_token?${params.toString()}`, {}, 10000);
     if (response.ok) {
@@ -10548,7 +10587,7 @@ async function validateThreadsOAuthState(raw: unknown): Promise<{userId: string;
   if (pieces.length !== 2 || !pieces.every(p => /^[A-Za-z0-9_-]+$/.test(p))) return null;
   const [payload, signature] = pieces;
   try {
-    const config = await getThreadsConfig();
+    const config = getThreadsOAuthConfig();
     const signingSecret = String(config.appSecret || "").trim();
     if (!signingSecret) return null;
     const expected = createHmac("sha256", signingSecret).update(payload).digest("base64url");
@@ -10574,12 +10613,9 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
   const safeReturnTo = sanitizeReturnTo(rawReturnTo);
 
   try {
-    const config = await getThreadsConfig();
-    let clientId = config.appId || "2270750866796278";
-    if (!clientId || clientId === "PLACEHOLDER" || clientId === "1688886785689455" || clientId.trim() === "") {
-      clientId = "2270750866796278";
-    }
-    const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
+    const config = getThreadsOAuthConfig();
+    const clientId = config.appId;
+    const redirectUri = THREADS_OAUTH_REDIRECT_URI;
 
     const rawOrigin = req.body?.origin || req.headers.origin || req.headers.referer || "";
     const origin = sanitizeOAuthOrigin(rawOrigin);
@@ -10624,9 +10660,16 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
       success: true 
     });
   } catch (err: any) {
-    console.error("Error getting Threads auth url:", err);
-    logOAuthDiagnostic("oauth_error", { error: err.message });
-    return res.status(500).json({ error: err.message });
+    const safeResponse = toThreadsOAuthErrorResponse(err);
+    if (err instanceof ThreadsOAuthConfigError) {
+      logOAuthDiagnostic("oauth_configuration_error", {
+        configurationCode: err.code,
+        missingEnv: err.missingEnv
+      });
+    } else {
+      logOAuthDiagnostic("oauth_auth_url_failed", { failureKind: "internal_error" });
+    }
+    return res.status(safeResponse.status).json(safeResponse.body);
   }
 };
 
@@ -10800,49 +10843,20 @@ app.post("/api/threads/exchange-code", async (req, res) => {
     const verifiedState = await validateThreadsOAuthState(state);
     if (!verifiedState || verifiedState.userId !== targetUserId) return res.status(403).json({ error: "Invalid or expired OAuth session. Reconnect Threads." });
     const safeReturnTo = verifiedState.returnTo;
-    const redirectUri = "https://ThreadsWorks.com/auth/threads/callback";
-    const config = await getThreadsConfig();
-    const clientId = config.appId || "2270750866796278";
-    const clientSecret = config.appSecret || "2ccd7a5764e6bb705ef52996dc60e62f";
+    const redirectUri = THREADS_OAUTH_REDIRECT_URI;
+    const config = getThreadsOAuthConfig();
 
-    // A. Exchange authorization code for short-lived token
-    const shortLivedRes = await fetch("https://graph.threads.net/oauth/access_token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: String(clientId),
-        client_secret: String(clientSecret),
-        grant_type: "authorization_code",
-        redirect_uri: redirectUri,
-        code: String(code)
-      })
+    // A. Exchange authorization code for a short-lived token, then exchange
+    // it for a long-lived token. Both requests stay server-side.
+    const tokenExchange = await exchangeThreadsOAuthCode({
+      code: String(code),
+      config,
+      redirectUri
     });
-
-    if (!shortLivedRes.ok) {
-      const errorText = await shortLivedRes.text();
-      return res.status(shortLivedRes.status).json({ error: `Short-lived token exchange failed: ${errorText}` });
-    }
-
-    const shortLivedData: any = await shortLivedRes.json();
-    const shortLivedToken = shortLivedData.access_token;
-    let resolvedThreadsUserId = String(shortLivedData.user_id || "");
-
-    if (!shortLivedToken) {
-      return res.status(500).json({ error: "No access token returned in short-lived exchange." });
-    }
-
-    // B. Exchange short-lived token for long-lived token
-    const longLivedUrl = `https://graph.threads.net/access_token?grant_type=th_exchange_token&client_secret=${encodeURIComponent(clientSecret)}&access_token=${encodeURIComponent(shortLivedToken)}`;
-    const longLivedRes = await fetch(longLivedUrl);
-
-    if (!longLivedRes.ok) {
-      const errorText = await longLivedRes.text();
-      return res.status(longLivedRes.status).json({ error: `Long-lived token exchange failed: ${errorText}` });
-    }
-
-    const longLivedData: any = await longLivedRes.json();
-    const longLivedToken = longLivedData.access_token;
-    const expiresIn = longLivedData.expires_in || (60 * 24 * 60 * 60);
+    const shortLivedToken = tokenExchange.shortLivedToken;
+    const longLivedToken = tokenExchange.longLivedToken;
+    const expiresIn = tokenExchange.expiresIn;
+    let resolvedThreadsUserId = tokenExchange.userId;
 
     // C. Fetch profile parameters
     let threadsUsername = "threads_user";
@@ -10911,8 +10925,24 @@ app.post("/api/threads/exchange-code", async (req, res) => {
       returnTo: safeReturnTo
     });
   } catch (err: any) {
-    console.error("Crash during exchange-code:", err);
-    return res.status(500).json({ error: err.message || "Internal Code exchange crash." });
+    const safeResponse = toThreadsOAuthErrorResponse(err);
+    if (err instanceof ThreadsOAuthConfigError) {
+      logOAuthDiagnostic("oauth_configuration_error", {
+        configurationCode: err.code,
+        missingEnv: err.missingEnv
+      });
+    } else if (err instanceof ThreadsOAuthExchangeError) {
+      logOAuthDiagnostic("oauth_exchange_failed", {
+        stage: err.stage,
+        status: err.status,
+        providerType: err.providerType,
+        providerCode: err.providerCode,
+        credentialsRejected: err.credentialsRejected
+      });
+    } else {
+      logOAuthDiagnostic("oauth_exchange_failed", { failureKind: "internal_error" });
+    }
+    return res.status(safeResponse.status).json(safeResponse.body);
   }
 });
 
@@ -14439,15 +14469,28 @@ async function main() {
       runProductWorksWorkerSweep(serverDb).catch((err) => {
         console.error("[PRODUCTWORKS_WORKER_SWEEP] Periodic recovery sweep failed:", err?.message || err);
       });
+      runDueArticlePublishingSweep(articleStudioStore).catch((err) => {
+        console.error("[ARTICLE_STUDIO_SWEEP] Scheduled article sweep failed:", err?.message || err);
+      });
     }, 30000);
   } else {
     console.log("[STARTUP] Background workers disabled for release smoke testing.");
   }
 
-  // Dynamic XML sitemap route with correct application/xml content-type (public indexable routes only)
-  app.get("/sitemap.xml", (req, res) => {
+  // Dynamic XML sitemap route with correct application/xml content-type (public indexable routes + live published blog articles)
+  app.get("/sitemap.xml", async (req, res) => {
     try {
-      const xml = buildSitemapXml();
+      let publishedBlogArticles: Array<{ slug: string; updatedAt?: string; publishedAt?: string }> = [];
+      try {
+        await runDueArticlePublishingSweep(articleStudioStore);
+        const allArticles = await articleStudioStore.listArticles();
+        publishedBlogArticles = allArticles
+          .filter((a) => a.status === "published")
+          .map((a) => ({ slug: a.slug, updatedAt: a.updatedAt, publishedAt: a.publishedAt || undefined }));
+      } catch (blogErr: any) {
+        console.warn("[SITEMAP_BLOG_WARN] Could not query published articles for sitemap:", blogErr?.message || blogErr);
+      }
+      const xml = buildSitemapXml(undefined, publishedBlogArticles);
       res.setHeader("Content-Type", "application/xml; charset=utf-8");
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("Pragma", "no-cache");
@@ -14855,7 +14898,7 @@ async function main() {
       }
     }));
 
-    app.get("*", (req, res) => {
+    app.get("*", async (req, res) => {
       // Never return HTML for static assets or API paths that were not found
       if (
         req.path.startsWith("/assets/") ||
@@ -14869,6 +14912,57 @@ async function main() {
       if (legacyTarget) {
         const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
         return res.redirect(301, `${legacyTarget}${qs}`);
+      }
+
+      // Dynamic database-backed public blog (/blog and /blog/:slug) — zero redeploy needed!
+      const cleanPath = req.path.replace(/\/+$/, "") || "/";
+      if (cleanPath === "/blog" || cleanPath.startsWith("/blog/")) {
+        const baseTemplatePath = fs.existsSync(path.join(distPath, "app.html"))
+          ? path.join(distPath, "app.html")
+          : path.join(distPath, "index.html");
+        const baseTemplate = fs.existsSync(baseTemplatePath)
+          ? fs.readFileSync(baseTemplatePath, "utf8")
+          : "<!doctype html><html><head></head><body><div id=\"root\"></div></body></html>";
+
+        try {
+          await runDueArticlePublishingSweep(articleStudioStore);
+          const allArticles = await articleStudioStore.listArticles();
+          const published = allArticles
+            .filter((a) => a.status === "published")
+            .sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
+
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+
+          if (cleanPath === "/blog") {
+            res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
+            return res.status(200).send(renderBlogIndexHtml(baseTemplate, published.map(toPublicSeoArticle)));
+          }
+
+          const rawSlug = cleanPath.slice("/blog/".length);
+          const slug = sanitizeArticleSlug(rawSlug);
+          const found = slug ? published.find((a) => a.slug === slug) : undefined;
+          if (!found) {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
+          }
+
+          const related = (
+            found.relatedArticleIds?.length
+              ? published.filter((a) => a.id !== found.id && found.relatedArticleIds.includes(a.id))
+              : published.filter((a) => a.id !== found.id && a.category === found.category)
+          )
+            .slice(0, 3)
+            .map(toPublicSeoArticle);
+
+          res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
+          return res.status(200).send(renderBlogArticleHtml(baseTemplate, toPublicSeoArticle(found), related));
+        } catch (blogErr: any) {
+          console.error("[BLOG_SSR_ERROR]", blogErr?.message || blogErr);
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
+        }
       }
 
       const publicRoute = getPublicMarketingRoute(req.path);
