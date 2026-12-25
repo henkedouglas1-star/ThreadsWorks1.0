@@ -719,7 +719,7 @@ app.post("/api/topic-sniper", async (req, res) => {
   }
 });
 
-// The Messenger: independent authenticated commercial communication workflow.
+// The Messenger: manual paste-based DM / message responder (no social OAuth required).
 app.post("/api/messenger", async (req, res) => {
   res.set("Cache-Control", "no-store");
   let user: { uid: string; email?: string };
@@ -732,45 +732,93 @@ app.post("/api/messenger", async (req, res) => {
   }
   const started = Date.now();
   try {
+    // Respect existing generation allowance / rate limits for all authenticated users (Free, Pro, Bundle, Owner)
+    const usage = await checkAndReserveGeneration(serverDb, user.uid, user.email, true);
+    if (!usage.allowed) {
+      return res.status(403).json({
+        error: CANONICAL_LIMIT_REACHED_MESSAGE,
+        code: "GENERATION_LIMIT_REACHED"
+      });
+    }
+
     const result = await executeMessenger(user.uid, req.body, {
-      hasAccess: async (uid) => {
-        const membership = await readMembershipAccess(serverDb, uid);
-        return membership.planIds.includes("contentpaysbundle");
-      },
+      hasAccess: async (uid) => Boolean(uid && uid !== "anonymous"),
       getContext: async (uid) => {
-        const context = await retrieveSharedIntelligenceContext({
-          userId: uid, appId: "threadsworks", taskType: "messenger",
-          domains: ["identity", "business", "audience"], maxContextChars: 6000
-        }, serverDb);
-        return {
-          context: { identity: context.creatorIdentity, audience: context.audienceProfile, business: context.businessContext },
-          bannedWords: (context.creatorIdentity?.wordsToAvoid || "").split(/[\n,]+/).map(word => word.trim()).filter(Boolean)
-        };
+        try {
+          const context = await retrieveSharedIntelligenceContext({
+            userId: uid, appId: "threadsworks", taskType: "messenger",
+            domains: ["identity", "business", "audience"], maxContextChars: 6000
+          }, serverDb);
+          return {
+            context: { identity: context.creatorIdentity, audience: context.audienceProfile, business: context.businessContext },
+            bannedWords: (context.creatorIdentity?.wordsToAvoid || "").split(/[\n,]+/).map(word => word.trim()).filter(Boolean)
+          };
+        } catch {
+          return { context: {}, bannedWords: [] };
+        }
       },
       generate: async ({ systemInstruction, contents }) => {
-        // Use the canonical client and existing approved model, without the retry
-        // wrapper: one provider invocation, no automatic fallback or simulation.
-        const response = await getAI().models.generateContent({
-          model: THREADSWORKS_MODELS.FLASH_LITE_35,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            maxOutputTokens: 2500,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            httpOptions: { timeout: 20000 }
-          }
-        });
+        const response = await callGenerateContentWithRetry(
+          getAI(),
+          {
+            model: THREADSWORKS_MODELS.FLASH_LITE_35,
+            contents,
+            config: {
+              systemInstruction,
+              responseMimeType: "application/json",
+              maxOutputTokens: 2048,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  inputType: { type: Type.STRING },
+                  primaryObjective: { type: Type.STRING },
+                  suggestedResponse: { type: Type.STRING },
+                  relationshipState: { type: Type.STRING },
+                  evidence: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  inferences: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  unknowns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  weaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  buyingReadiness: { type: Type.STRING },
+                  trustAssessment: { type: Type.STRING },
+                  primaryConstraint: { type: Type.STRING },
+                  primaryOpportunity: { type: Type.STRING },
+                  commercialRisk: { type: Type.STRING },
+                  recommendedNextAction: { type: Type.STRING },
+                  strategicRationale: { type: Type.STRING },
+                  futureDirection: { type: Type.STRING }
+                },
+                required: [
+                  "inputType",
+                  "primaryObjective",
+                  "suggestedResponse",
+                  "relationshipState",
+                  "evidence",
+                  "buyingReadiness",
+                  "recommendedNextAction",
+                  "strategicRationale"
+                ]
+              }
+            }
+          },
+          2
+        );
         if (!response.text) throw new Error("Empty Messenger response.");
         return response.text;
       }
     });
     console.info("[MESSENGER] Generation completed", { durationMs: Date.now() - started });
     return res.json({ success: true, result });
-  } catch (err) {
+  } catch (err: any) {
     if (err instanceof MessengerInputError) return res.status(400).json({ error: err.message });
     if (err instanceof MessengerAccessError) return res.status(403).json({ error: err.message, code: "MESSENGER_ACCESS_REQUIRED" });
-    return res.status(503).json({ error: "Unable to generate a message. Please try again." });
+    const msg = String(err?.message || "");
+    if (/timeout|timed out|abort/i.test(msg)) {
+      return res.status(504).json({ error: "Response timed out. Your message is preserved—please try again." });
+    }
+    console.warn("[MESSENGER] Generation failed:", msg);
+    return res.status(503).json({ error: "Unable to generate a response right now. Your message is preserved—please try again." });
   }
 });
 
