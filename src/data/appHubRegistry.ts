@@ -742,6 +742,30 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "thumbnail-studio",
+    name: "Thumbnail Studio",
+    shortName: "Thumbnails",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Turn any photo and video idea into a high-click YouTube thumbnail",
+    description:
+      "Image-first YouTube Thumbnail Studio: transform your photo across 4 truthful curiosity concepts with deterministic 16:9 typography, mobile feed previews, and alignment checks.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/thumbnail-studio",
+    legacyRoutes: ["/youtube-thumbnails", "/thumbnails"],
+    action: { type: "tab", tab: "thumbnail-studio" },
+    keywords: [
+      "thumbnail studio",
+      "youtube thumbnail",
+      "16:9",
+      "ctr",
+      "video thumbnail",
+      "youtube"
+    ]
+  },
+  {
     id: "create-best-post",
     name: "Create Best Post",
     shortName: "Best Post",
