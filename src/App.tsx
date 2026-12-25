@@ -1589,11 +1589,6 @@ function MainApp() {
                 />
               </div>
             )}
-                  profile={profile}
-                  onNavigateToTab={setActiveTab}
-                />
-              </div>
-            )}
 
             {activeTab === "analytics" && (
               <div className="animate-fade-in">
