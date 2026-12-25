@@ -68,6 +68,7 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import { createSocialVideoRouter } from "./server/socialVideoRoutes";
 import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
 import { createContentRequestRouter } from "./server/contentRequestRoutes";
 import {
@@ -470,6 +471,7 @@ const articleStudioStore = serverDb
   ? createFirestoreArticleStudioStore(serverDb)
   : createInMemoryArticleStudioStore();
 app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+app.use("/api/social-video", createSocialVideoRouter(serverDb, serverAuth));
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));

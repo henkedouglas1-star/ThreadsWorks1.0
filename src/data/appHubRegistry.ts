@@ -693,6 +693,30 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "social-video-maker",
+    name: "Social Video Maker",
+    shortName: "Video Maker",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "teal",
+    tagline: "Free browser-based short social videos—zero paid video credits",
+    description:
+      "Turn one content idea into a short social video with scenes, captions, free browser motion effects, voice, and a call to action.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/social-video-maker",
+    legacyRoutes: ["/video-maker", "/short-video"],
+    action: { type: "tab", tab: "social-video-maker" },
+    keywords: [
+      "social video maker",
+      "free video",
+      "short video",
+      "reels",
+      "captions",
+      "storyboard"
+    ]
+  },
+  {
     id: "create-best-post",
     name: "Create Best Post",
     shortName: "Best Post",
