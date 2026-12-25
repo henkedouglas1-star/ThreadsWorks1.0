@@ -1664,6 +1664,8 @@ export const DISALLOWED_APP_PATHS: string[] = [
   "/workspace",
   "/apps",
   "/dashboard",
+  "/dashboard/content",
+  "/article-generator",
   "/growth",
   "/growth-operator",
   "/post-responder",
@@ -1860,7 +1862,10 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
   return [webPage, organization];
 }
 
-export function buildSitemapXml(lastModDate?: string): string {
+export function buildSitemapXml(
+  lastModDate?: string,
+  publishedBlogArticles?: ReadonlyArray<{ slug: string; updatedAt?: string; publishedAt?: string }>
+): string {
   const dateStr = lastModDate || new Date().toISOString().split("T")[0];
   const marketingEntries = PUBLIC_MARKETING_ROUTES.map(
     (route) => `  <url>
@@ -1885,6 +1890,26 @@ export function buildSitemapXml(lastModDate?: string): string {
     <priority>${entry.priority}</priority>
   </url>`
   );
+  const blogEntries =
+    publishedBlogArticles && publishedBlogArticles.length > 0
+      ? [
+          `  <url>
+    <loc>${getCanonicalUrl("/blog")}</loc>
+    <lastmod>${dateStr}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>`,
+          ...publishedBlogArticles.map((art) => {
+            const lm = (art.updatedAt || art.publishedAt || dateStr).slice(0, 10);
+            return `  <url>
+    <loc>${getCanonicalUrl(`/blog/${art.slug}`)}</loc>
+    <lastmod>${lm}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>`;
+          })
+        ]
+      : [];
   const academyEntries = [
     { path: "/academy", priority: "0.9" },
     { path: "/academy/first-1000-followers", priority: "0.9" },
@@ -1897,7 +1922,7 @@ export function buildSitemapXml(lastModDate?: string): string {
     <priority>${entry.priority}</priority>
   </url>`
   );
-  const entries = [...marketingEntries, ...guideEntries, ...academyEntries].join("\n");
+  const entries = [...marketingEntries, ...guideEntries, ...blogEntries, ...academyEntries].join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">

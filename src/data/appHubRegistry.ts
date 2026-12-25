@@ -621,6 +621,31 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "article-generator",
+    name: "Article Generator",
+    shortName: "Articles",
+    section: "core-tools",
+    icon: "file-text",
+    accent: "indigo",
+    tagline: "Generate, validate, and publish SEO articles without code",
+    description:
+      "Turn a keyword or idea into a structured SEO article, review quality warnings, preview, publish or schedule to threadsworks.com/blog, and repurpose to Threads.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/article-generator",
+    legacyRoutes: ["/dashboard/content", "/seo-content-studio"],
+    action: { type: "tab", tab: "article-generator" },
+    keywords: [
+      "article generator",
+      "seo content studio",
+      "blog",
+      "seo article",
+      "publish article",
+      "guides",
+      "repurpose to threads"
+    ]
+  },
+  {
     id: "create-best-post",
     name: "Create Best Post",
     shortName: "Best Post",

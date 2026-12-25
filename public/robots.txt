@@ -4,6 +4,8 @@ Disallow: /api/
 Disallow: /workspace
 Disallow: /apps
 Disallow: /dashboard
+Disallow: /dashboard/content
+Disallow: /article-generator
 Disallow: /growth
 Disallow: /growth-operator
 Disallow: /post-responder
