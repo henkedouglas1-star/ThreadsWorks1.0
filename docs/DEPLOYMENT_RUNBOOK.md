@@ -63,9 +63,13 @@ Google Antigravity (feature branch)
 ### Meta Threads & Analytics
 | Variable | Scope | Secret? | Purpose |
 | --- | --- | --- | --- |
-| `THREADS_APP_ID` / `VITE_THREADS_APP_ID` | Server / Build | No | Meta Threads OAuth App ID |
+| `THREADS_APP_ID` | Server | No | Meta Threads OAuth App ID; production must be T-Works App ID `2270750866796278` |
 | `THREADS_APP_SECRET` | Server | **Yes** | Meta Threads OAuth App Secret |
 | `VITE_GA_TRACKING_ID` | Build | No | Google Analytics Measurement ID |
+
+#### Threads OAuth credential invariant
+
+The server reads `THREADS_APP_ID` and `THREADS_APP_SECRET` only. `THREADS_APP_SECRET` must be the current Meta App Secret for T-Works App ID `2270750866796278`; it must never be placed in a `VITE_*` variable, source code, browser bundle, logs, or chat. The application fails closed when the secret is missing and rejects the legacy parent App ID. Update the Cloud Run production environment (or its Secret Manager reference) for `THREADS_APP_SECRET` directly; do not paste the value into the repository or a conversation. Because the previous implementation contained a fallback credential, rotate the Meta App Secret before updating production, then validate the live OAuth exchange.
 
 ### Owner Entitlement & Universal Commerce (Stripe)
 | Variable | Scope | Secret? | Purpose |
