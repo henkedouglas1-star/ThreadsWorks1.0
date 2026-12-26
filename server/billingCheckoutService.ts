@@ -301,7 +301,12 @@ export async function createBillingCheckoutSession(
   };
 
   if (isRecurring) {
+    const isThreadsWorksPro = plan.id === "threadsworks-pro";
+    if (isThreadsWorksPro) {
+      sessionParams.payment_method_collection = "always";
+    }
     sessionParams.subscription_data = {
+      ...(isThreadsWorksPro ? { trial_period_days: 7 } : {}),
       metadata: {
         userId,
         planId: plan.id,

@@ -126,10 +126,10 @@ test("homepage renders customer-outcome hero, connected journey, ThreadsWorks fr
   assert.ok(turnIdeasSection.length > 0, "Turn Ideas Into Posts section must exist");
   assert.ok(!/Attention,\s*Trust,\s*(?:or|and)\s*Sales/i.test(turnIdeasSection));
 
-  // Free plan matches verified live backend limit (150 monthly generations / 5 daily scheduled posts)
-  assert.equal(FREE_MONTHLY_GENERATION_LIMIT, 150);
+  // Free plan matches verified live backend limit (15 monthly generated posts / 5 daily scheduled posts)
+  assert.equal(FREE_MONTHLY_GENERATION_LIMIT, 15);
   assert.match(html, /60 FREE POSTS\. EVERY MONTH\./);
-  assert.match(html, /150 free AI generations every month/);
+  assert.match(html, /15 free generated posts every month/);
   assert.match(html, /Up to 5 scheduled Meta Threads posts per day/);
 });
 

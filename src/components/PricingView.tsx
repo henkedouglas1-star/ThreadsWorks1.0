@@ -212,7 +212,7 @@ const PricingView = memo(function PricingView({ subscriptionStatus }: PricingVie
   const hasPaidSubscriptions = subscriptions.some((s) => s.active) || activePlanIds.length > 0;
   const hasBillingPortal = Boolean(summary?.hasBillingPortal);
   const freeAllowances = summary?.freeAllowances ?? {
-    aiGenerationsPerMonth: 150,
+    aiGenerationsPerMonth: 15,
     scheduledPostsPerDay: 5,
     productWorksGenerationsPerMonth: 1,
   };
