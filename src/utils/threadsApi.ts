@@ -66,17 +66,37 @@ export function clearThreadsLocalConnection(userId?: string) {
     if (userId) {
       localStorage.removeItem(`threads_is_connected_${userId}`);
       localStorage.removeItem(`threads_connected_username_${userId}`);
+      sessionStorage.removeItem(`threads_oauth_pending_${userId}`);
     }
     // Clean legacy non-namespaced keys
     localStorage.removeItem("is_connected");
     localStorage.removeItem("threads_connected_username");
     localStorage.removeItem("threads_oauth_payload");
+    sessionStorage.removeItem("threads_oauth_pending");
+  } catch (_) {}
+}
+
+/**
+ * Clears only pending client-side OAuth session/cache state before starting a fresh
+ * authorization attempt. Never deletes persisted server connections or user content.
+ */
+export function clearPendingThreadsOAuthState(userId?: string) {
+  invalidateThreadsConnectionCache(userId);
+  try {
+    if (userId) {
+      sessionStorage.removeItem(`threads_oauth_pending_${userId}`);
+    }
+    sessionStorage.removeItem("threads_oauth_pending");
+    localStorage.removeItem("threads_oauth_payload");
+    localStorage.removeItem("is_connected");
+    localStorage.removeItem("threads_connected_username");
   } catch (_) {}
 }
 
 /**
  * Unified single source of truth for verifying Threads connection status.
  * Performs server-side verification and reads Firestore credentials.
+ * Never resurrects stale/unrelated accounts from localStorage.
  */
 export async function checkThreadsConnection(userId?: string, verifyWithServer = false): Promise<ThreadsConnectionInfo> {
   const effectiveUserId = userId || auth.currentUser?.uid || "";
@@ -102,18 +122,21 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
       headers["Authorization"] = `Bearer ${idToken}`;
     }
 
-    const serverRes = await fetch(`/api/threads/verify-connection?userId=${encodeURIComponent(effectiveUserId)}`, { headers });
+    const serverRes = await fetch(`/api/threads/verify-connection?userId=${encodeURIComponent(effectiveUserId)}`, {
+      headers,
+      cache: "no-store"
+    });
     if (serverRes.ok) {
       const sData = await serverRes.json();
-      if (sData.connected) {
+      if (sData.connected && sData.threadsUserId && sData.threadsUsername && sData.threadsUsername !== "threads_user") {
         safeSetLocalStorage(userKeyConnected, "true");
-        safeSetLocalStorage(userKeyUsername, sData.threadsUsername || "threads_user");
+        safeSetLocalStorage(userKeyUsername, sData.threadsUsername);
         safeRemoveLocalStorage("is_connected");
         safeRemoveLocalStorage("threads_connected_username");
         const info: ThreadsConnectionInfo = {
           connected: true,
           threadsUserId: String(sData.threadsUserId),
-          threadsUsername: sData.threadsUsername || "",
+          threadsUsername: sData.threadsUsername,
           grantedScopes: normalizeThreadsScopes(sData.grantedScopes),
           hasInsightsPermission: normalizeThreadsScopes(sData.grantedScopes).includes("threads_manage_insights"),
           hasPublishPermission: normalizeThreadsScopes(sData.grantedScopes).includes("threads_content_publish"),
@@ -135,7 +158,7 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
     console.warn("Server connection verification check failed, falling back to Firestore read:", serverErr);
   }
 
-  // 2. Direct Firestore connection check
+  // 2. Direct Firestore connection check (strictly scoped to effectiveUserId)
   try {
     const [connSnap, secureSnap] = await Promise.all([
       withTimeout(getDoc(doc(db, "connections", effectiveUserId)), 6000, true),
@@ -148,14 +171,18 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
       
       const token = secureData.threadsAccessToken || connData.threadsAccessToken || "";
       const threadsUserId = connData.threadsUserId || "";
+      const threadsUsername = connData.threadsUsername || "";
       const isConnected = (connData.connectionStatus === "connected" || Boolean(threadsUserId)) && 
-                          Boolean(token);
+                          Boolean(token) &&
+                          Boolean(threadsUserId) &&
+                          Boolean(threadsUsername) &&
+                          threadsUsername !== "threads_user";
 
       if (isConnected) {
-        localStorage.setItem(userKeyConnected, "true");
-        localStorage.setItem(userKeyUsername, connData.threadsUsername || "threads_user");
-        localStorage.removeItem("is_connected");
-        localStorage.removeItem("threads_connected_username");
+        safeSetLocalStorage(userKeyConnected, "true");
+        safeSetLocalStorage(userKeyUsername, threadsUsername);
+        safeRemoveLocalStorage("is_connected");
+        safeRemoveLocalStorage("threads_connected_username");
         const rawScopes = normalizeThreadsScopes(connData.tokenMetadata?.grantedScopes ?? connData.grantedScopes);
         const hasInsights = rawScopes.includes("threads_manage_insights");
         const hasPublish = rawScopes.includes("threads_content_publish");
@@ -163,7 +190,7 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
         const info: ThreadsConnectionInfo = {
           connected: true,
           threadsUserId: String(threadsUserId),
-          threadsUsername: connData.threadsUsername || "",
+          threadsUsername,
           threadsProfilePictureUrl: connData.threadsProfilePictureUrl || "",
           threadsBiography: connData.threadsBiography || "",
           isSandbox: connData.tokenMetadata?.sandbox || false,
@@ -178,38 +205,22 @@ export async function checkThreadsConnection(userId?: string, verifyWithServer =
       }
     }
 
-    const isConnLocal = localStorage.getItem(userKeyConnected) === "true";
-    const cachedUser = localStorage.getItem(userKeyUsername);
-
-    if (isConnLocal) {
-      const fallbackInfo: ThreadsConnectionInfo = {
-        connected: true,
-        threadsUsername: cachedUser || "threads_user"
-      };
-      connectionCache.set(effectiveUserId, { data: fallbackInfo, timestamp: now - 30000 });
-      return fallbackInfo;
-    }
-
+    // Never resurrect a stale connection from localStorage when Firestore/server has no active connection.
     clearThreadsLocalConnection(effectiveUserId);
     const disconnectedInfo: ThreadsConnectionInfo = { connected: false };
     connectionCache.set(effectiveUserId, { data: disconnectedInfo, timestamp: now });
     return disconnectedInfo;
   } catch (err: any) {
     if (isQuotaOrNetworkError(err)) {
-      console.warn("Firestore quota limit active; falling back to cached local connection state.");
+      console.warn("Firestore quota limit active while checking Threads connection.");
     } else {
       console.warn("Non-fatal note verifying Threads connection in Firestore:", err?.message || err);
     }
 
-    const isConn = localStorage.getItem(userKeyConnected) === "true";
-    const cachedUser = localStorage.getItem(userKeyUsername);
-    const fallbackInfo: ThreadsConnectionInfo = isConn ? {
-      connected: true,
-      threadsUsername: cachedUser || "threads_user"
-    } : { connected: false };
-
-    connectionCache.set(effectiveUserId, { data: fallbackInfo, timestamp: now - 30000 });
-    return fallbackInfo;
+    // Fail closed rather than fabricating a cached/stale Threads handle from localStorage.
+    const failedInfo: ThreadsConnectionInfo = { connected: false, verificationStatus: "unverified" };
+    connectionCache.set(effectiveUserId, { data: failedInfo, timestamp: now - 45000 });
+    return failedInfo;
   }
 }
 
@@ -239,7 +250,7 @@ export function getThreadsAppId(): string {
 }
 
 /**
- * Generates the clean Meta Threads OAuth authorization URL with structured state.
+ * Generates the canonical Meta Threads OAuth authorization URL with structured state.
  */
 export function generateThreadsAuthUrl(
   userId: string, 
@@ -273,19 +284,37 @@ export function generateThreadsAuthUrl(
     state: stateStr
   });
 
-  return `https://www.threads.net/oauth/authorize?${params.toString()}`;
+  return `https://threads.com/oauth/authorize?${params.toString()}`;
+}
+
+export interface InitiateThreadsOAuthResult {
+  success: boolean;
+  data?: ThreadsConnectionInfo;
+  error?: string;
+  code?: string;
+  cancelled?: boolean;
+  returnedUsername?: string;
+  existingUsername?: string;
 }
 
 /**
- * Initiates the Threads OAuth flow preserving the caller's return destination.
+ * Initiates a fresh Threads OAuth flow preserving the caller's return destination.
  */
 export async function initiateThreadsOAuthFlow(options: {
   userId: string;
   returnTo?: string;
   scope?: string;
   enableReplies?: boolean;
-}): Promise<{ success: boolean; data?: any; error?: string; cancelled?: boolean }> {
-  const { userId, returnTo = "/analytics", enableReplies = false } = options;
+  replaceConnection?: boolean;
+  expectedUsername?: string;
+}): Promise<InitiateThreadsOAuthResult> {
+  const {
+    userId,
+    returnTo = "/analytics",
+    enableReplies = false,
+    replaceConnection = false,
+    expectedUsername = ""
+  } = options;
   const scope = requestedThreadsScopes(enableReplies);
   if (!userId) {
     return { success: false, error: "User is not authenticated." };
@@ -293,37 +322,59 @@ export async function initiateThreadsOAuthFlow(options: {
 
   const idToken = await auth.currentUser?.getIdToken();
   if (!idToken || auth.currentUser?.uid !== userId) return { success: false, error: "Please sign in again." };
+
+  // Clear only pending client OAuth/cache state so no stale URL, state, or handle leaks into this attempt.
+  clearPendingThreadsOAuthState(userId);
+
   const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
+  const normalizedExpected = expectedUsername.trim().replace(/^@+/, "").toLowerCase();
   let authUrl = "";
   try {
     const res = await fetch("/api/threads/auth-url", {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
-      body: JSON.stringify({ userId, returnTo, scope, enableReplies, origin: currentOrigin })
+      body: JSON.stringify({
+        userId,
+        returnTo,
+        scope,
+        enableReplies,
+        origin: currentOrigin,
+        replaceConnection,
+        ...(normalizedExpected ? { expectedUsername: normalizedExpected } : {})
+      })
     });
     if (res.ok) {
       const data = await res.json();
       authUrl = data.authUrl || data.url || "";
     }
   } catch (err) {
-    console.warn("Failed to obtain dynamic auth URL from backend, using generator fallback:", err);
+    console.warn("Failed to obtain fresh auth URL from backend:", err);
   }
 
   if (!authUrl) {
     return { success: false, error: "Unable to start secure Threads authorization. Please try again." };
   }
 
+  try {
+    sessionStorage.setItem(
+      `threads_oauth_pending_${userId}`,
+      JSON.stringify({ startedAt: Date.now(), replaceConnection, expectedUsername: normalizedExpected || undefined })
+    );
+  } catch (_) {}
+
   return new Promise((resolve) => {
     const width = 600;
     const height = 750;
     const left = window.screenX + (window.outerWidth - width) / 2;
     const top = window.screenY + (window.outerHeight - height) / 2;
+    const uniquePopupName = `ThreadsAuthorization_${Date.now()}`;
 
     let popup: Window | null = null;
     try {
       popup = window.open(
         authUrl,
-        "ThreadsAuthorization",
+        uniquePopupName,
         `width=${width},height=${height},left=${left},top=${top},toolbar=no,menubar=no,location=no,status=no`
       );
     } catch (e) {
@@ -344,7 +395,7 @@ export async function initiateThreadsOAuthFlow(options: {
         event.data?.type === "THREADS_AUTH_SUCCESS"
       ) {
         cleanup();
-        invalidateThreadsConnectionCache(userId);
+        clearPendingThreadsOAuthState(userId);
         try {
           const info = await checkThreadsConnection(userId, true);
           if (!info.connected || !info.grantedScopes?.includes("threads_basic")) {
@@ -361,13 +412,21 @@ export async function initiateThreadsOAuthFlow(options: {
         event.data?.type === "THREADS_AUTH_CANCELLED"
       ) {
         cleanup();
+        clearPendingThreadsOAuthState(userId);
         resolve({ success: false, cancelled: true, error: event.data.error || "Authorization cancelled" });
       } else if (
         event.data?.type === "OAUTH_AUTH_ERROR" || 
         event.data?.type === "THREADS_AUTH_ERROR"
       ) {
         cleanup();
-        resolve({ success: false, error: event.data.error || "Connection failed" });
+        clearPendingThreadsOAuthState(userId);
+        resolve({
+          success: false,
+          error: event.data.error || "Connection failed",
+          code: event.data.code,
+          returnedUsername: event.data.returnedUsername,
+          existingUsername: event.data.existingUsername
+        });
       }
     };
 
@@ -380,19 +439,15 @@ export async function initiateThreadsOAuthFlow(options: {
 
     window.addEventListener("message", handleOAuthMessage);
 
-    // Watch for user closing the popup window manually
-    const pollTimer = setInterval(async () => {
+    // Watch for user closing the popup window manually without completing OAuth.
+    // Never treat a pre-existing connection in Firestore as a newly completed authorization.
+    const pollTimer = setInterval(() => {
       if (popup && popup.closed) {
         cleanup();
-        // Check if connection was verified in background
-        const verified = await checkThreadsConnection(userId, true);
-        if (verified.connected) {
-          resolve({ success: true, data: verified });
-        } else {
-          resolve({ success: false, cancelled: true, error: "Authorization popup was closed." });
-        }
+        clearPendingThreadsOAuthState(userId);
+        resolve({ success: false, cancelled: true, error: "Authorization was cancelled. Existing connections are unchanged." });
       }
-    }, 1000);
+    }, 800);
   });
 }
 

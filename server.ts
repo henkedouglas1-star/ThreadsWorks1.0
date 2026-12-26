@@ -1,13 +1,20 @@
 import { deleteThreadsConnection } from "./server/threadsDisconnect";
 import {
+  buildThreadsAuthorizeUrl,
+  buildThreadsConnectionKey,
+  consumeThreadsOAuthNonce,
   exchangeThreadsOAuthCode,
+  fetchVerifiedThreadsProfile,
   getThreadsOAuthConfig,
   getThreadsOAuthConfigStatus,
+  normalizeThreadsUsername,
   sanitizeThreadsOAuthDiagnostics,
+  stripThreadsOAuthCodeFragment,
   THREADS_OAUTH_REDIRECT_URI,
   ThreadsOAuthConfigError,
   ThreadsOAuthExchangeError,
-  toThreadsOAuthErrorResponse
+  toThreadsOAuthErrorResponse,
+  validateReturnedThreadsAccount
 } from "./server/threadsOAuth";
 import { requestedThreadsScopes, threadsScopeCapabilities, parseThreadsTokenGrants, sanitizeOAuthOrigin } from "./src/lib/threadsScopes";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -10438,25 +10445,31 @@ async function saveThreadsConnectionToFirestore(userId: string, data: {
   verificationStatus?: "verified" | "unverified" | "failed";
   connectionStatus?: "connected" | "error" | "reauth_required" | "disconnected";
 }) {
-  if (!userId || userId === "anonymous") {
-    console.warn("[BACKEND_OAUTH_SAVE] Skipped save for invalid/empty userId:", userId);
+  const cleanUserId = String(userId || "").trim();
+  const cleanThreadsUserId = String(data.threadsUserId || "").trim();
+  const cleanThreadsUsername = normalizeThreadsUsername(data.threadsUsername);
+  if (!cleanUserId || cleanUserId === "anonymous" || !cleanThreadsUserId || cleanThreadsUserId === "me" || !cleanThreadsUsername) {
+    console.warn("[BACKEND_OAUTH_SAVE] Skipped save for invalid/unverified identity.");
     return;
   }
   try {
     const { scopes: grantedScopes, hasInsights, hasPublish } = threadsScopeCapabilities(data.grantedScopes);
+    const connectionKey = buildThreadsConnectionKey(cleanUserId, cleanThreadsUserId);
+    const nowIso = new Date().toISOString();
 
     const payload = {
-      userId: String(userId),
-      threadsUserId: String(data.threadsUserId),
-      threadsUsername: data.threadsUsername,
+      userId: cleanUserId,
+      threadsUserId: cleanThreadsUserId,
+      threadsUsername: cleanThreadsUsername,
+      connectionKey,
       threadsProfilePictureUrl: data.threadsProfilePictureUrl || "",
       threadsBiography: data.threadsBiography || "",
       connectionStatus: data.connectionStatus || "connected",
       verificationStatus: data.verificationStatus || "verified",
-      lastConnectedAt: new Date().toISOString(),
-      lastVerifiedAt: new Date().toISOString(),
+      lastConnectedAt: nowIso,
+      lastVerifiedAt: nowIso,
       tokenMetadata: {
-        generatedAt: new Date().toISOString(),
+        generatedAt: nowIso,
         expiresAt: new Date(Date.now() + (data.expiresIn || 5184000) * 1000).toISOString(),
         sandbox: false,
         grantedScopes,
@@ -10466,38 +10479,55 @@ async function saveThreadsConnectionToFirestore(userId: string, data: {
     };
 
     const securePayload = {
-      threadsAccessToken: data.longLivedToken
+      userId: cleanUserId,
+      threadsUserId: cleanThreadsUserId,
+      connectionKey,
+      threadsAccessToken: data.longLivedToken,
+      updatedAt: nowIso
+    };
+
+    const compositeRecord = {
+      userId: cleanUserId,
+      threadsUserId: cleanThreadsUserId,
+      threadsUsername: cleanThreadsUsername,
+      connectionKey,
+      connectionStatus: payload.connectionStatus,
+      verificationStatus: payload.verificationStatus,
+      connectedAt: nowIso,
+      updatedAt: nowIso
     };
 
     if (serverDb) {
       try {
-        await serverDb.collection("connections").doc(userId).set(payload, { merge: true });
-        await serverDb.collection("connections_secure").doc(userId).set(securePayload, { merge: true });
+        // Full replacement prevents stale profile fields or tokens from a prior Threads account leaking into the new connection.
+        await serverDb.collection("connections").doc(cleanUserId).set(payload);
+        await serverDb.collection("connections_secure").doc(cleanUserId).set(securePayload);
+        await serverDb.collection("threads_account_connections").doc(connectionKey).set(compositeRecord);
       } catch (adminErr: any) {
         console.warn("[BACKEND_OAUTH_SAVE] serverDb write note:", adminErr?.message || adminErr);
       }
     }
     if (clientDb) {
       try {
-        await clientSetDoc(clientDoc(clientDb, "connections", userId), payload, { merge: true });
-        await clientSetDoc(clientDoc(clientDb, "connections_secure", userId), securePayload, { merge: true });
+        await clientSetDoc(clientDoc(clientDb, "connections", cleanUserId), payload);
+        await clientSetDoc(clientDoc(clientDb, "connections_secure", cleanUserId), securePayload);
       } catch (clientErr: any) {
         // Expected if unauthenticated on Node.js
       }
     }
 
-    if (data.longLivedToken && (data.threadsUserId || userId)) {
-      threadsCredentialsCache.set(String(userId), {
+    if (data.longLivedToken) {
+      threadsCredentialsCache.set(cleanUserId, {
         accessToken: data.longLivedToken,
-        threadsUserId: String(data.threadsUserId || "me"),
-        threadsUsername: data.threadsUsername
+        threadsUserId: cleanThreadsUserId,
+        threadsUsername: cleanThreadsUsername
       });
       saveCredentialsToDisk();
     }
 
-    logOAuthDiagnostic("connection_persisted", { userId, threadsUserId: data.threadsUserId, status: payload.connectionStatus, hasInsights });
+    logOAuthDiagnostic("connection_persisted", { userId: cleanUserId, status: payload.connectionStatus });
   } catch (err: any) {
-    console.error(`[BACKEND_OAUTH_SAVE_ERROR] Failed saving connection to Firestore for user: ${userId}:`, err);
+    console.error(`[BACKEND_OAUTH_SAVE_ERROR] Failed saving connection to Firestore for user: ${cleanUserId}:`, err);
   }
 }
 
@@ -10590,7 +10620,14 @@ app.get("/api/threads/status", async (req, res) => {
   }
 });
 
-async function validateThreadsOAuthState(raw: unknown): Promise<{userId: string; returnTo: string; origin: string; nonce: string} | null> {
+async function validateThreadsOAuthState(raw: unknown): Promise<{
+  userId: string;
+  returnTo: string;
+  origin: string;
+  nonce: string;
+  replaceConnection: boolean;
+  expectedUsername: string;
+} | null> {
   if (typeof raw !== "string" || raw.length > 4096) return null;
   const pieces = raw.split(".");
   if (pieces.length !== 2 || !pieces.every(p => /^[A-Za-z0-9_-]+$/.test(p))) return null;
@@ -10609,17 +10646,28 @@ async function validateThreadsOAuthState(raw: unknown): Promise<{userId: string;
     if (age < -60000 || age > 20 * 60000) return null;
     const origin = sanitizeOAuthOrigin(decoded.origin);
     if (!origin) return null;
-    return { userId: decoded.userId, returnTo: sanitizeReturnTo(decoded.returnTo), origin, nonce: decoded.nonce };
+    return {
+      userId: decoded.userId,
+      returnTo: sanitizeReturnTo(decoded.returnTo),
+      origin,
+      nonce: decoded.nonce,
+      replaceConnection: decoded.replaceConnection === true,
+      expectedUsername: normalizeThreadsUsername(decoded.expectedUsername)
+    };
   } catch { return null; }
 }
 
 // 6. Obtain Real Threads OAuth authorization URL (Supporting both GET and POST with returnTo preservation)
 const handleThreadsAuthUrl = async (req: express.Request, res: express.Response) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
   const rawUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId ?? req.query.userId);
   if (!rawUserId) return;
   const rawReturnTo = req.body?.returnTo || req.query.returnTo || "/analytics";
   const requestedScope = requestedThreadsScopes(req.body?.enableReplies === true || req.query?.enableReplies === "true");
   const safeReturnTo = sanitizeReturnTo(rawReturnTo);
+  const replaceConnection = req.body?.replaceConnection === true || req.query?.replaceConnection === "true";
+  const expectedUsername = normalizeThreadsUsername(req.body?.expectedUsername ?? req.query?.expectedUsername);
 
   try {
     const config = getThreadsOAuthConfig();
@@ -10635,7 +10683,9 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
       returnTo: safeReturnTo,
       origin,
       nonce: randomBytes(12).toString("hex"),
-      ts: Date.now()
+      ts: Date.now(),
+      replaceConnection,
+      ...(expectedUsername ? { expectedUsername } : {})
     };
     const payloadB64 = Buffer.from(JSON.stringify(statePayload)).toString("base64url");
     const signingSecret = String(config.appSecret || "").trim();
@@ -10649,15 +10699,12 @@ const handleThreadsAuthUrl = async (req: express.Request, res: express.Response)
       scope: String(requestedScope)
     });
 
-    const params = new URLSearchParams({
-      client_id: String(clientId),
-      redirect_uri: redirectUri,
-      response_type: "code",
+    const authUrl = buildThreadsAuthorizeUrl({
+      clientId: String(clientId),
+      redirectUri,
       scope: String(requestedScope),
       state: stateStr
     });
-
-    const authUrl = `https://www.threads.net/oauth/authorize?${params.toString()}`;
     return res.json({ 
       url: authUrl, 
       authUrl: authUrl, 
@@ -10841,6 +10888,7 @@ app.all("/api/threads/verify-connection", async (req, res) => {
 
 // 8. Exchange OAuth code for access token via direct JSON payload fetch
 app.post("/api/threads/exchange-code", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   try {
     const { code, state } = req.body;
     const targetUserId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
@@ -10851,6 +10899,15 @@ app.post("/api/threads/exchange-code", async (req, res) => {
 
     const verifiedState = await validateThreadsOAuthState(state);
     if (!verifiedState || verifiedState.userId !== targetUserId) return res.status(403).json({ error: "Invalid or expired OAuth session. Reconnect Threads." });
+
+    const nonceClaimed = await consumeThreadsOAuthNonce(verifiedState.nonce, serverDb);
+    if (!nonceClaimed) {
+      return res.status(409).json({
+        error: "This Threads authorization callback was already processed. Start a new connection attempt if needed.",
+        code: "OAUTH_STATE_ALREADY_USED"
+      });
+    }
+
     const safeReturnTo = verifiedState.returnTo;
     const redirectUri = THREADS_OAUTH_REDIRECT_URI;
     const config = getThreadsOAuthConfig();
@@ -10858,46 +10915,58 @@ app.post("/api/threads/exchange-code", async (req, res) => {
     // A. Exchange authorization code for a short-lived token, then exchange
     // it for a long-lived token. Both requests stay server-side.
     const tokenExchange = await exchangeThreadsOAuthCode({
-      code: String(code),
+      code: stripThreadsOAuthCodeFragment(String(code)),
       config,
       redirectUri
     });
-    const shortLivedToken = tokenExchange.shortLivedToken;
     const longLivedToken = tokenExchange.longLivedToken;
     const expiresIn = tokenExchange.expiresIn;
-    let resolvedThreadsUserId = tokenExchange.userId;
 
-    // C. Fetch profile parameters
-    let threadsUsername = "threads_user";
-    let threadsProfilePictureUrl = "";
-    let threadsBiography = "";
+    // B. Mandatory canonical Threads profile verification — never fabricate "me" or "threads_user"
+    const verifiedProfile = await fetchVerifiedThreadsProfile(longLivedToken);
 
-    try {
-      const meRes = await fetch(`https://graph.threads.net/v1.0/me?fields=id,username,threads_profile_picture_url,threads_biography&access_token=${encodeURIComponent(longLivedToken)}`);
-      if (meRes.ok) {
-        const meData: any = await meRes.json();
-        if (meData.id) {
-          resolvedThreadsUserId = String(meData.id);
+    // Read existing connection for this ThreadsWorks user to prevent silent overwrites
+    let existingThreadsUserId = "";
+    let existingThreadsUsername = "";
+    if (serverDb) {
+      try {
+        const existingSnap = await serverDb.collection("connections").doc(String(targetUserId)).get();
+        if (existingSnap.exists) {
+          const existingData = existingSnap.data() || {};
+          existingThreadsUserId = String(existingData.threadsUserId || "").trim();
+          existingThreadsUsername = String(existingData.threadsUsername || "").trim();
         }
-        threadsUsername = meData.username || threadsUsername;
-        threadsProfilePictureUrl = meData.threads_profile_picture_url || "";
-        threadsBiography = meData.threads_biography || "";
-      } else {
-        const meResFallback = await fetch(`https://graph.threads.net/v1.0/me?fields=id,username&access_token=${encodeURIComponent(longLivedToken)}`);
-        if (meResFallback.ok) {
-          const meData: any = await meResFallback.json();
-          if (meData.id) {
-            resolvedThreadsUserId = String(meData.id);
-          }
-          threadsUsername = meData.username || threadsUsername;
-        }
+      } catch {
+        // Non-fatal read note
       }
-    } catch (profileErr) {
-      console.warn("Could not query extended Threads profile parameters on REST endpoint:", profileErr);
     }
 
-    // D. Fetch granted permission scopes from Meta Graph API
-    const { scopes: grantedScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId || "me");
+    const accountValidation = validateReturnedThreadsAccount({
+      profile: verifiedProfile,
+      expectedUsername: verifiedState.expectedUsername,
+      existingThreadsUserId,
+      existingThreadsUsername,
+      replaceConnection: verifiedState.replaceConnection
+    });
+    if ("error" in accountValidation) {
+      return res.status(accountValidation.status).json({
+        error: accountValidation.error,
+        code: accountValidation.code,
+        existingUsername: accountValidation.existingUsername,
+        returnedUsername: accountValidation.returnedUsername,
+        expectedUsername: accountValidation.expectedUsername
+      });
+    }
+
+    const {
+      threadsUserId: resolvedThreadsUserId,
+      threadsUsername,
+      threadsProfilePictureUrl,
+      threadsBiography
+    } = accountValidation.profile;
+
+    // C. Fetch granted permission scopes from Meta Graph API
+    const { scopes: grantedScopes, hasInsights, hasPublish, grantsVerified } = await determineLiveThreadsScopes(longLivedToken, [], String(targetUserId || ""), resolvedThreadsUserId);
     if (!grantsVerified) {
       return res.status(503).json({ error: "Threads permissions could not be verified. Please retry authorization. Existing connections are unchanged." });
     }
@@ -10905,10 +10974,10 @@ app.post("/api/threads/exchange-code", async (req, res) => {
       return res.status(403).json({ error: "Threads account access was not granted. Existing connections are unchanged." });
     }
 
-    // Direct-to-Firestore connection save on the backend
+    // D. Direct-to-Firestore connection save ONLY after profile & scope verification succeed
     if (targetUserId && targetUserId !== "anonymous") {
       await saveThreadsConnectionToFirestore(String(targetUserId), {
-        threadsUserId: resolvedThreadsUserId || "me",
+        threadsUserId: resolvedThreadsUserId,
         threadsUsername,
         threadsProfilePictureUrl,
         threadsBiography,
@@ -10922,11 +10991,10 @@ app.post("/api/threads/exchange-code", async (req, res) => {
 
     return res.json({
       userId: targetUserId || "",
-      threadsUserId: resolvedThreadsUserId || "me",
+      threadsUserId: resolvedThreadsUserId,
       threadsUsername,
       threadsProfilePictureUrl,
       threadsBiography,
-      accessToken: longLivedToken,
       expiresIn,
       grantedScopes,
       hasInsightsPermission: hasInsights,
@@ -11056,6 +11124,7 @@ app.all("/api/threads/permissions", async (req, res) => {
 
 // 10. Official Meta Threads OAuth Callback Redirection URL
 app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/threads/callback/"], async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   const { code, state: rawState, error, error_reason, error_description } = req.query;
   const rawStateStr = typeof rawState === "string" ? rawState : "";
 
@@ -11103,8 +11172,8 @@ app.get(["/auth/callback", "/auth/callback/", "/auth/threads/callback", "/auth/t
 
   // Redirect directly to the active ThreadsWorks application with the authorization CODE
   const redirectTarget = appOrigin 
-    ? `${appOrigin}${safeReturnTo}?code=${encodeURIComponent(String(code))}&state=${encodeURIComponent(rawStateStr)}`
-    : `${safeReturnTo}?code=${encodeURIComponent(String(code))}&state=${encodeURIComponent(rawStateStr)}`;
+    ? `${appOrigin}${safeReturnTo}?code=${encodeURIComponent(stripThreadsOAuthCodeFragment(String(code)))}&state=${encodeURIComponent(rawStateStr)}`
+    : `${safeReturnTo}?code=${encodeURIComponent(stripThreadsOAuthCodeFragment(String(code)))}&state=${encodeURIComponent(rawStateStr)}`;
 
   return res.redirect(302, redirectTarget);
 });
@@ -11114,7 +11183,27 @@ app.post("/api/threads/disconnect", async (req, res) => {
   try {
     const userId = await requireThreadsOAuthIdentity(req, res, req.body?.userId);
     if (!userId) return;
+    let existingConnectionKey = "";
+    if (serverDb) {
+      try {
+        const snap = await serverDb.collection("connections").doc(userId).get();
+        if (snap.exists) {
+          const data = snap.data() || {};
+          existingConnectionKey =
+            typeof data.connectionKey === "string" && data.connectionKey
+              ? data.connectionKey
+              : data.threadsUserId
+                ? buildThreadsConnectionKey(userId, String(data.threadsUserId))
+                : "";
+        }
+      } catch {
+        // Non-fatal lookup
+      }
+    }
     await deleteThreadsConnection(serverDb, userId);
+    if (serverDb && existingConnectionKey) {
+      await serverDb.collection("threads_account_connections").doc(existingConnectionKey).delete().catch(() => {});
+    }
     threadsCredentialsCache.delete(userId);
     return res.json({ success: true, message: "Disconnected successfully" });
   } catch (err: any) {
