@@ -1,7 +1,12 @@
+import type { Firestore } from "firebase-admin/firestore";
+
 export const THREADS_OAUTH_APP_ID = "2270750866796278";
 export const THREADS_OAUTH_APP_ID_ENV = "THREADS_APP_ID";
 export const THREADS_OAUTH_APP_SECRET_ENV = "THREADS_APP_SECRET";
 export const THREADS_OAUTH_REDIRECT_URI = "https://ThreadsWorks.com/auth/threads/callback";
+export const THREADS_OAUTH_AUTHORIZE_URL = "https://threads.com/oauth/authorize";
+export const THREADS_ACCOUNT_MISMATCH_ERROR =
+  "Threads connected a different account than expected. Please switch to the intended Threads account and try again.";
 
 const PLACEHOLDER_VALUES = new Set(["", "placeholder", "undefined", "null"]);
 
@@ -203,7 +208,7 @@ export async function exchangeThreadsOAuthCode(params: {
         client_secret: params.config.appSecret,
         grant_type: "authorization_code",
         redirect_uri: redirectUri,
-        code: String(params.code),
+        code: stripThreadsOAuthCodeFragment(String(params.code)),
       }),
     });
   } catch {
@@ -350,4 +355,220 @@ export function sanitizeThreadsOAuthDiagnostics(value: unknown, depth = 0): unkn
     return output;
   }
   return undefined;
+}
+
+export function stripThreadsOAuthCodeFragment(rawCode: string): string {
+  return String(rawCode || "").trim().replace(/#_$/, "");
+}
+
+export function normalizeThreadsUsername(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const cleaned = value.trim().replace(/^@+/, "").toLowerCase();
+  if (!cleaned || cleaned === "threads_user" || !/^[a-z0-9._]{1,64}$/.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+
+export function buildThreadsConnectionKey(threadsWorksUserId: string, threadsProviderUserId: string): string {
+  const uid = String(threadsWorksUserId || "").trim().replace(/[^A-Za-z0-9_-]/g, "");
+  const tid = String(threadsProviderUserId || "").trim().replace(/[^A-Za-z0-9_-]/g, "");
+  if (!uid || !tid) {
+    throw new Error("Both ThreadsWorks user ID and Threads provider user ID are required.");
+  }
+  return `${uid}__${tid}`;
+}
+
+export function buildThreadsAuthorizeUrl(params: {
+  clientId: string;
+  redirectUri?: string;
+  scope: string;
+  state: string;
+}): string {
+  const query = new URLSearchParams({
+    client_id: String(params.clientId),
+    redirect_uri: params.redirectUri || THREADS_OAUTH_REDIRECT_URI,
+    response_type: "code",
+    scope: String(params.scope),
+    state: String(params.state),
+  });
+  return `${THREADS_OAUTH_AUTHORIZE_URL}?${query.toString()}`;
+}
+
+const consumedOAuthNonces = new Map<string, number>();
+const NONCE_TTL_MS = 25 * 60 * 1000;
+
+function pruneConsumedOAuthNonces(now: number): void {
+  if (consumedOAuthNonces.size < 100) return;
+  for (const [key, ts] of consumedOAuthNonces.entries()) {
+    if (now - ts > NONCE_TTL_MS) {
+      consumedOAuthNonces.delete(key);
+    }
+  }
+}
+
+export function resetConsumedThreadsOAuthNoncesForTests(): void {
+  consumedOAuthNonces.clear();
+}
+
+/**
+ * Atomically marks an OAuth state nonce as consumed so duplicate or replayed
+ * callback requests can never re-execute a connection change.
+ */
+export async function consumeThreadsOAuthNonce(
+  nonce: string,
+  db?: Firestore | null,
+  now: number = Date.now()
+): Promise<boolean> {
+  const cleanNonce = String(nonce || "").trim();
+  if (!cleanNonce || !/^[a-f0-9]{24}$/.test(cleanNonce)) return false;
+
+  pruneConsumedOAuthNonces(now);
+  const existingMemTs = consumedOAuthNonces.get(cleanNonce);
+  if (existingMemTs !== undefined && now - existingMemTs <= NONCE_TTL_MS) {
+    return false;
+  }
+
+  if (db) {
+    try {
+      const ref = db.collection("threads_oauth_nonces").doc(cleanNonce);
+      const claimed = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (snap.exists) {
+          return false;
+        }
+        tx.set(ref, {
+          consumedAt: new Date(now).toISOString(),
+          expiresAtMs: now + NONCE_TTL_MS,
+        });
+        return true;
+      });
+      if (!claimed) {
+        consumedOAuthNonces.set(cleanNonce, now);
+        return false;
+      }
+    } catch {
+      // Fall back to in-memory single-use protection if Firestore is temporarily unavailable.
+    }
+  }
+
+  consumedOAuthNonces.set(cleanNonce, now);
+  return true;
+}
+
+export interface VerifiedThreadsProfile {
+  threadsUserId: string;
+  threadsUsername: string;
+  threadsProfilePictureUrl: string;
+  threadsBiography: string;
+}
+
+/**
+ * Fetches and strictly verifies the canonical Threads user ID and username
+ * directly from Meta Graph API using the newly issued access token.
+ * Never fabricates fallback IDs ("me") or usernames ("threads_user").
+ */
+export async function fetchVerifiedThreadsProfile(
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<VerifiedThreadsProfile | null> {
+  const token = String(accessToken || "").trim();
+  if (!token) return null;
+
+  const parseProfile = (raw: any): VerifiedThreadsProfile | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const id = typeof raw.id === "string" || typeof raw.id === "number" ? String(raw.id).trim() : "";
+    const username = normalizeThreadsUsername(raw.username);
+    if (!id || id.toLowerCase() === "me" || !username) {
+      return null;
+    }
+    return {
+      threadsUserId: id,
+      threadsUsername: username,
+      threadsProfilePictureUrl: typeof raw.threads_profile_picture_url === "string" ? raw.threads_profile_picture_url : "",
+      threadsBiography: typeof raw.threads_biography === "string" ? raw.threads_biography : "",
+    };
+  };
+
+  try {
+    const primaryRes = await fetchImpl(
+      `https://graph.threads.net/v1.0/me?fields=id,username,threads_profile_picture_url,threads_biography&access_token=${encodeURIComponent(token)}`
+    );
+    if (primaryRes.ok) {
+      const primaryProfile = parseProfile(await primaryRes.json().catch(() => null));
+      if (primaryProfile) return primaryProfile;
+    } else if (primaryRes.status === 401) {
+      return null;
+    }
+
+    const fallbackRes = await fetchImpl(
+      `https://graph.threads.net/v1.0/me?fields=id,username&access_token=${encodeURIComponent(token)}`
+    );
+    if (fallbackRes.ok) {
+      return parseProfile(await fallbackRes.json().catch(() => null));
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+export type ThreadsAccountValidationResult =
+  | { ok: true; profile: VerifiedThreadsProfile }
+  | {
+      ok: false;
+      status: number;
+      code:
+        | "THREADS_PROFILE_VERIFICATION_FAILED"
+        | "THREADS_ACCOUNT_MISMATCH"
+        | "THREADS_CONNECTION_REPLACE_REQUIRED";
+      error: string;
+      existingUsername?: string;
+      returnedUsername?: string;
+      expectedUsername?: string;
+    };
+
+export function validateReturnedThreadsAccount(params: {
+  profile: VerifiedThreadsProfile | null;
+  expectedUsername?: string;
+  existingThreadsUserId?: string;
+  existingThreadsUsername?: string;
+  replaceConnection?: boolean;
+}): ThreadsAccountValidationResult {
+  if (!params.profile) {
+    return {
+      ok: false,
+      status: 502,
+      code: "THREADS_PROFILE_VERIFICATION_FAILED",
+      error: "Could not verify the Threads account returned by Threads. Existing connections are unchanged. Please try again.",
+    };
+  }
+
+  const normalizedExpected = normalizeThreadsUsername(params.expectedUsername);
+  if (normalizedExpected && params.profile.threadsUsername !== normalizedExpected) {
+    return {
+      ok: false,
+      status: 409,
+      code: "THREADS_ACCOUNT_MISMATCH",
+      error: THREADS_ACCOUNT_MISMATCH_ERROR,
+      expectedUsername: normalizedExpected,
+      returnedUsername: params.profile.threadsUsername,
+    };
+  }
+
+  const existingId = String(params.existingThreadsUserId || "").trim();
+  const existingUsername = normalizeThreadsUsername(params.existingThreadsUsername);
+  if (existingId && existingId !== params.profile.threadsUserId && !params.replaceConnection) {
+    return {
+      ok: false,
+      status: 409,
+      code: "THREADS_CONNECTION_REPLACE_REQUIRED",
+      error: `ThreadsWorks is already connected to @${existingUsername || "another account"}. Choose Reconnect or Replace connection to switch to @${params.profile.threadsUsername}.`,
+      existingUsername: existingUsername || undefined,
+      returnedUsername: params.profile.threadsUsername,
+    };
+  }
+
+  return { ok: true, profile: params.profile };
 }

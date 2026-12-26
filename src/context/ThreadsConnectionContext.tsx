@@ -5,8 +5,16 @@ import {
   initiateThreadsOAuthFlow, 
   invalidateThreadsConnectionCache,
   clearThreadsLocalConnection,
+  clearPendingThreadsOAuthState,
+  InitiateThreadsOAuthResult,
   ThreadsConnectionInfo
 } from "../utils/threadsApi";
+
+export interface ConnectThreadsOptions {
+  enableReplies?: boolean;
+  replaceConnection?: boolean;
+  expectedUsername?: string;
+}
 
 interface ThreadsConnectionState {
   loading: boolean;
@@ -17,8 +25,17 @@ interface ThreadsConnectionState {
   isSandbox?: boolean;
   hasInsightsPermission?: boolean;
   hasPublishPermission?: boolean;
+  lastError?: string | null;
+  clearLastError: () => void;
   connectionDetails: ThreadsConnectionInfo | null;
-  connectThreads: (returnTo?: string, enableReplies?: boolean) => Promise<{ success: boolean; error?: string }>;
+  connectThreads: (
+    returnTo?: string,
+    enableRepliesOrOptions?: boolean | ConnectThreadsOptions
+  ) => Promise<InitiateThreadsOAuthResult>;
+  tryAnotherThreadsAccount: (
+    returnTo?: string,
+    expectedUsername?: string
+  ) => Promise<InitiateThreadsOAuthResult>;
   disconnectThreads: () => Promise<{ success: boolean; error?: string }>;
   refreshConnection: (forceServer?: boolean) => Promise<ThreadsConnectionInfo | null>;
 }
@@ -28,8 +45,11 @@ const ThreadsConnectionContext = createContext<ThreadsConnectionState | undefine
 export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [connectionDetails, setConnectionDetails] = useState<ThreadsConnectionInfo | null>(null);
+  const [lastError, setLastError] = useState<string | null>(null);
   const activeUidRef = useRef<string | null>(auth.currentUser?.uid || null);
   const requestIdRef = useRef(0);
+
+  const clearLastError = useCallback(() => setLastError(null), []);
 
   const refreshConnection = useCallback(async (forceServer = false) => {
     const uid = auth.currentUser?.uid || null;
@@ -69,6 +89,7 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
       if (uidChanged) {
         requestIdRef.current += 1;
         setConnectionDetails(null);
+        setLastError(null);
       }
       if (user) {
         refreshConnection();
@@ -86,28 +107,59 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
     return () => window.removeEventListener("threads-connection-updated", handleUpdate);
   }, [refreshConnection]);
 
-  const connectThreads = async (returnTo = window.location.pathname, enableReplies = false) => {
+  const connectThreads = async (
+    returnTo = window.location.pathname,
+    enableRepliesOrOptions: boolean | ConnectThreadsOptions = false
+  ): Promise<InitiateThreadsOAuthResult> => {
     const uid = auth.currentUser?.uid;
     if (!uid) return { success: false, error: "Not signed in" };
+
+    const opts: ConnectThreadsOptions =
+      typeof enableRepliesOrOptions === "boolean"
+        ? { enableReplies: enableRepliesOrOptions }
+        : enableRepliesOrOptions || {};
+
+    setLastError(null);
     setLoading(true);
     try {
       const result = await initiateThreadsOAuthFlow({
         userId: uid,
-        enableReplies,
+        enableReplies: opts.enableReplies === true,
+        replaceConnection: opts.replaceConnection === true,
+        expectedUsername: opts.expectedUsername,
         returnTo
       });
       if (result.success) {
         invalidateThreadsConnectionCache(uid);
         await refreshConnection(true);
         window.dispatchEvent(new CustomEvent("threads-connection-updated"));
-        return { success: true };
+        return result;
       }
-      return { success: false, error: result.error || "Cancelled" };
+      if (!result.cancelled && result.error) {
+        setLastError(result.error);
+      }
+      return { ...result, success: false, error: result.error || "Cancelled" };
     } catch (err: any) {
-      return { success: false, error: err.message };
+      const message = err?.message || "Connection failed";
+      setLastError(message);
+      return { success: false, error: message };
     } finally {
       setLoading(false);
     }
+  };
+
+  const tryAnotherThreadsAccount = async (
+    returnTo = window.location.pathname,
+    expectedUsername?: string
+  ): Promise<InitiateThreadsOAuthResult> => {
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      clearPendingThreadsOAuthState(uid);
+    }
+    return connectThreads(returnTo, {
+      replaceConnection: true,
+      expectedUsername
+    });
   };
 
   const disconnectThreads = async () => {
@@ -115,6 +167,7 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
     if (!user) return { success: false, error: "Sign in to disconnect Threads." };
     const uid = user.uid;
     const requestId = ++requestIdRef.current;
+    setLastError(null);
     setLoading(true);
     try {
       const response = await fetch("/api/threads/disconnect", {
@@ -151,8 +204,11 @@ export const ThreadsConnectionProvider: React.FC<{ children: React.ReactNode }> 
     isSandbox: connectionDetails?.isSandbox,
     hasInsightsPermission: connectionDetails?.hasInsightsPermission,
     hasPublishPermission: connectionDetails?.hasPublishPermission,
+    lastError,
+    clearLastError,
     connectionDetails,
     connectThreads,
+    tryAnotherThreadsAccount,
     disconnectThreads,
     refreshConnection
   };
@@ -178,8 +234,11 @@ export const useOptionalThreadsConnection = (): ThreadsConnectionState => {
   return {
     loading: false,
     connected: false,
+    lastError: null,
+    clearLastError: () => {},
     connectionDetails: null,
     connectThreads: async () => ({ success: false }),
+    tryAnotherThreadsAccount: async () => ({ success: false }),
     disconnectThreads: async () => ({ success: false, error: "Threads connection is unavailable." }),
     refreshConnection: async () => null
   };
