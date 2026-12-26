@@ -469,3 +469,14 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Editable campaign briefs, ad copy, and creative variants (`status: "draft"`, `liveLaunched: false`, `spendExecutedCents: 0`), sensitive protected-class targeting guard (`422`), default-off live ad launch/spend (`403 live_ad_spend_disabled`), read-only authorized metrics normalization with attribution windows, missing-permission clarity, and token-revocation handling.
     - Final roadmap audit verified all 18 Prompts (14–31) regression test suites present and passing.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **544/544 PASS** (`tests/adsworksPrompt31.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `python3 scripts/roadmap/test_controller.py` PASS.
+
+
+---
+
+## Session — 2026-12-23 (Cloud Run Preview Verification Race Fix — PR #156)
+
+### Summary
+- Diagnosed preview workflow run #37 failing after deployment with `Expected exactly 1 traffic entry for tag 'preview', found []`.
+- Root cause: Cloud Run status propagation lag between `update-traffic --set-tags` and the workflow's strict verification read. Production traffic remained unchanged.
+- PR #156 adds a bounded 60-second poll before preview verification, fails immediately if production traffic changes, and preserves the existing zero-traffic, immutable-image, revision-config, and smoke checks.
+- Remaining blocker: PR #156 requires the repository's normal checks and independent approval before merge. After merge, re-run the preview workflow against the already-published image digest and source commit.

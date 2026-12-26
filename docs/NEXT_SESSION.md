@@ -1,8 +1,13 @@
 # Next Session Entry Point
 
-**Updated:** 2026-12-12  
-**Branch:** `roadmap/v2.1-integration` (reconciled with `main` `140b970`)  
-**Continuous Roadmap Status:** **Prompts 14–31 ALL `engineering_complete`** (`544/544` tests PASS, `56/56` layout PASS). Remote execution lock released cleanly.
+**Updated:** 2026-12-23  
+**Branch:** `fix/preview-tag-verification-race` (PR #156, based on `main` `1e5ae8334c5d832e3d73ec1c230771ab39202d46`)  
+**Current release status:** Preview deploy run #37 reached Cloud Run deployment but failed verification because the `preview` tag was temporarily absent from the status response. PR #156 adds bounded verification retry.
+
+## Immediate Next Actions
+1. Obtain independent approval and merge [PR #156](https://github.com/henkedouglas1-star/ThreadsWorks1.0/pull/156).
+2. Re-run Cloud Run preview deploy with the published image digest and source commit from release run #24.
+3. Verify the preview revision and smoke checks, then use the production promotion workflow only after preview approval.
 
 ## Frozen Milestone Review PRs
 - **Milestone 14–15 (PR #132):** MERGED on `main`
