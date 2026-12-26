@@ -320,7 +320,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       subheading:
         "Start writing clearer Meta Threads posts, developing stronger hooks, and scheduling your calendar on the Free plan—no credit card required.",
       benefits: [
-        "150 free AI generations every month (enough room for 60+ finished posts plus hook explorations and revisions)",
+        "15 free generated posts every month (no credit card required)",
         "Up to 5 scheduled Meta Threads posts per day",
         "Direct 1-click Meta Threads publishing via official Meta OAuth",
         "Creator Voice & Profile setup included",
@@ -403,7 +403,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     features: [
       {
         heading: "Getting Started & Shared Intelligence",
-        body: "Create a free account, configure your Creator Context and approved links once, connect Meta Threads via official OAuth, and understand Free (150 AI generations/month, 5 scheduled posts/day) vs. ThreadsWorks Pro ($7/month or $59/year) and expanding memberships."
+        body: "Create a free account, configure your Creator Context and approved links once, connect Meta Threads via official OAuth, and understand Free (15 generated posts/month, 5 scheduled posts/day) vs. ThreadsWorks Pro ($7/month or $59/year with a 7-day free trial) and expanding memberships."
       },
       {
         heading: "First Sale Engine & 8-Stage Creator Journey",
@@ -432,7 +432,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       {
         question: "What is included on the Free plan compared to ThreadsWorks Pro?",
         answer:
-          "The Free plan includes 150 AI generations per month (room for 60+ posts plus revisions) and up to 5 scheduled Meta Threads posts per day with no credit card required. ThreadsWorks Pro ($7/month or $59/year) unlocks unlimited AI generations and unlimited daily scheduling."
+          "The Free plan includes 15 generated posts per month and up to 5 scheduled Meta Threads posts per day with no credit card required. ThreadsWorks Pro ($7/month or $59/year) starts with a 7-day free trial and unlocks unlimited AI generations and unlimited daily scheduling."
       },
       {
         question: "What do Available, In Development, and Planned status labels mean?",
@@ -1034,7 +1034,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
         body:
           "Core creator tools for writing, organizing, and scheduling on Meta Threads. Free forever with no credit card required.",
         highlights: [
-          "150 AI content generations per month (room for 60+ finished posts plus hook explorations and revisions)",
+          "15 generated posts per month (no credit card required)",
           "5 scheduled Meta Threads posts per day",
           "Direct 1-click Meta Threads publishing via official OAuth",
           "Core Voice & DNA profile configuration",
@@ -1317,7 +1317,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     faqs: [
       {
         question: "Is the Threads Post Generator really free to use?",
-        answer: "Yes. You can try the Free Threads Post Generator above without signing up, and creating a free ThreadsWorks account gives you 150 free AI generations every month plus up to 5 scheduled Threads posts per day."
+        answer: "Yes. You can try the Free Threads Post Generator above without signing up, and creating a free ThreadsWorks account gives you 15 free generated posts every month plus up to 5 scheduled Threads posts per day."
       },
       {
         question: "What does ThreadsWorks Pro include?",
@@ -1602,7 +1602,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     features: [
       {
         heading: "ThreadsWorks — Dedicated Meta Threads AI Writer + Scheduler",
-        body: "Built exclusively around Meta Threads: includes 150 free AI generations/month and up to 5 scheduled Threads posts/day on the Free plan, with Pro at $7/month ($59/year) for unlimited AI writing, hook locking, Content Library, Growth Operator, and official Meta OAuth scheduling."
+        body: "Built exclusively around Meta Threads: includes 15 free generated posts/month and up to 5 scheduled Threads posts/day on the Free plan, with Pro at $7/month ($59/year, 7-day free trial) for unlimited AI writing, hook locking, Content Library, Growth Operator, and official Meta OAuth scheduling."
       },
       {
         heading: "Buffer & Hootsuite — General Multi-Network Social Suites",

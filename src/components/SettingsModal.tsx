@@ -56,10 +56,13 @@ export default function SettingsModal({
     biography,
     hasInsightsPermission,
     hasPublishPermission,
+    lastError: threadsConnError,
     connectThreads,
+    tryAnotherThreadsAccount,
     refreshConnection,
     disconnectThreads
   } = useThreadsConnection();
+  const [expectedThreadsHandle, setExpectedThreadsHandle] = useState("");
 
   const isPro = subscriptionStatus === "active";
   const { remaining, used, isLimitReached, displayMessage } = useGenerationUsage(
@@ -193,6 +196,19 @@ export default function SettingsModal({
                   </span>
                 </div>
 
+                {threadsConnError && (
+                  <div className="rounded-xl border border-status-danger-border bg-status-danger-bg px-3.5 py-2.5 text-xs text-status-danger-text space-y-2">
+                    <p className="font-semibold">{threadsConnError}</p>
+                    <button
+                      type="button"
+                      onClick={() => tryAnotherThreadsAccount("/profile", expectedThreadsHandle)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-bg-surface border border-status-danger-border text-status-danger-text hover:opacity-90 transition cursor-pointer"
+                    >
+                      Try another Threads account
+                    </button>
+                  </div>
+                )}
+
                 {connected ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
@@ -204,7 +220,7 @@ export default function SettingsModal({
                         </div>
                       )}
                       <div>
-                        <span className="block text-sm font-bold text-text-primary">@{username || "threads_user"}</span>
+                        <span className="block text-sm font-bold text-text-primary">Connected as @{username}</span>
                         {biography && <p className="text-xs text-text-muted line-clamp-1 mt-0.5">{biography}</p>}
                       </div>
                     </div>
@@ -223,14 +239,36 @@ export default function SettingsModal({
                       </span>
                     </div>
 
-                    <div className="pt-3 flex items-center justify-end gap-2">
+                    <div className="pt-2 border-t border-border-primary/60 space-y-1.5">
+                      <label className="block text-[11px] font-medium text-text-secondary">
+                        Optional: expected @handle when switching accounts
+                      </label>
+                      <input
+                        type="text"
+                        value={expectedThreadsHandle}
+                        onChange={(e) => setExpectedThreadsHandle(e.target.value)}
+                        placeholder="@yourhandle"
+                        className="w-full rounded-lg border border-border-primary bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-muted"
+                      />
+                    </div>
+
+                    <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
                       <button
-                        onClick={() => connectThreads("/profile")}
+                        type="button"
+                        onClick={() => tryAnotherThreadsAccount("/profile", expectedThreadsHandle)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-semibold text-text-secondary bg-bg-surface hover:bg-bg-surface-hover border border-border-primary transition cursor-pointer"
+                      >
+                        Try another Threads account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => connectThreads("/profile", { replaceConnection: true, expectedUsername: expectedThreadsHandle })}
                         className="px-3 py-1.5 rounded-xl text-xs font-bold text-brand-text-strong bg-brand-surface hover:bg-brand-surface-hover border border-brand-border transition cursor-pointer"
                       >
                         Reconnect
                       </button>
                       <button
+                        type="button"
                         onClick={async () => {
                             const result = await disconnectThreads();
                             if (!result.success) window.alert(result.error);
@@ -244,9 +282,23 @@ export default function SettingsModal({
                 ) : (
                   <div className="space-y-3">
                     <p className="text-xs text-text-secondary leading-relaxed">
-                      Connect your Meta Threads account to unlock real-time post analytics, performance intelligence learning, and 1-click scheduling directly from ThreadsWorks.
+                      Connect your Meta Threads account to unlock real-time post analytics, performance intelligence learning, and 1-click scheduling directly from ThreadsWorks. Make sure you are signed into the intended account on threads.com before authorizing.
                     </p>
-                    <ThreadsConnectButton returnTo="/profile" />
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-medium text-text-secondary">
+                        Optional: confirm expected Threads @handle
+                      </label>
+                      <input
+                        type="text"
+                        value={expectedThreadsHandle}
+                        onChange={(e) => setExpectedThreadsHandle(e.target.value)}
+                        placeholder="@yourhandle"
+                        className="w-full rounded-lg border border-border-primary bg-bg-surface px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-muted"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ThreadsConnectButton returnTo="/profile" expectedUsername={expectedThreadsHandle} />
+                    </div>
                   </div>
                 )}
               </div>
@@ -279,13 +331,13 @@ export default function SettingsModal({
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-text-muted">Monthly AI Generations:</span>
                         <span className={`font-mono text-xs font-bold ${isLimitReached ? "text-status-danger-text" : "text-brand-text-strong"}`}>
-                          {used}/150 used
+                          {used}/15 used
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-bg-card overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${isLimitReached ? "bg-red-600 dark:bg-red-500" : "bg-purple-600"}`}
-                          style={{ width: `${Math.min(100, (used / 150) * 100)}%` }}
+                          style={{ width: `${Math.min(100, (used / 15) * 100)}%` }}
                         />
                       </div>
                       <span className={`text-[11px] ${isLimitReached ? "text-status-danger-text font-semibold" : "text-text-muted"}`}>

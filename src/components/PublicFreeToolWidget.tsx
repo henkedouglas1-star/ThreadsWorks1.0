@@ -738,7 +738,7 @@ export default function PublicFreeToolWidget({
                 onClick={() => handleSaveAndRegister(results)}
                 className="rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-purple-500 cursor-pointer"
               >
-                Create Free Account (150/mo)
+                Create Free Account (15/mo)
               </button>
             )}
           </div>
@@ -764,7 +764,7 @@ export default function PublicFreeToolWidget({
           </button>
 
           <span className="text-xs text-zinc-400">
-            Free account unlocks 150 AI generations/month + 5 scheduled Threads posts/day.
+            Free account unlocks 15 generated posts/month + 5 scheduled Threads posts/day.
             {remainingHourly !== null ? ` (${remainingHourly} guest runs left this hour)` : ""}
           </span>
         </div>
@@ -830,7 +830,7 @@ export default function PublicFreeToolWidget({
                 Want to save these drafts and schedule them to Threads automatically?
               </p>
               <p className="mt-1 text-xs text-zinc-300">
-                Create a free ThreadsWorks account to keep your generated drafts, get 150 free AI generations/month, and schedule up to 5 Threads posts/day. Pro is $7/month when you need unlimited generation.
+                Create a free ThreadsWorks account to keep your generated drafts, get 15 free generated posts/month, and schedule up to 5 Threads posts/day. Start your 7-day Pro trial ($7/month after trial) when you need unlimited generation.
               </p>
             </div>
             <button

@@ -262,7 +262,7 @@ export default function Sidebar({ activeTab, setActiveTab, email, subscriptionSt
                     <span className="text-xs font-bold font-sans">Free Plan Usage</span>
                   </div>
                   <span className={`text-[10px] font-mono font-bold ${isLimitReached ? "text-status-danger-text" : "text-brand-text"}`}>
-                    {used}/150
+                    {used}/15
                   </span>
                 </div>
 
@@ -270,7 +270,7 @@ export default function Sidebar({ activeTab, setActiveTab, email, subscriptionSt
                 <div className="w-full h-1.5 rounded-full bg-bg-app overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${isLimitReached ? "bg-red-600" : "bg-purple-600"}`}
-                    style={{ width: `${Math.min(100, (used / 150) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (used / 15) * 100)}%` }}
                   />
                 </div>
 

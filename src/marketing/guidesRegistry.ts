@@ -579,7 +579,7 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
       }
     ],
     platformNotes: [
-      "ThreadsWorks is free to start (150 AI generations/month, up to 5 scheduled posts/day) and $7/month for Pro—built to stay affordable for solo operators and small businesses."
+      "ThreadsWorks is free to start (15 generated posts/month, up to 5 scheduled posts/day) and $7/month for Pro (with a 7-day free trial)—built to stay affordable for solo operators and small businesses."
     ],
     honestLimitations: [
       "Threads is a text-first conversation network; if your business relies primarily on visual storefront catalogs or paid local ad targeting, treat Threads as a trust and conversation channel alongside your core site."

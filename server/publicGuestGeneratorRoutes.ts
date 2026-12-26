@@ -184,7 +184,7 @@ export function createPublicGuestGeneratorRouter(options: GuestGeneratorRouterOp
 
       if (bucket.hourlyTimestamps.length >= hourlyLimit || bucket.dailyTimestamps.length >= dailyLimit) {
         return res.status(429).json({
-          error: "You reached the free guest generation limit. Create a free ThreadsWorks account to unlock 150 free AI generations every month.",
+          error: "You reached the free guest generation limit. Create a free ThreadsWorks account to unlock 15 free generated posts every month.",
           code: "GUEST_RATE_LIMIT",
           remainingHourly: Math.max(0, hourlyLimit - bucket.hourlyTimestamps.length),
           remainingDaily: Math.max(0, dailyLimit - bucket.dailyTimestamps.length)

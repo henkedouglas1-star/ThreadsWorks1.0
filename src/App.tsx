@@ -1006,7 +1006,7 @@ function MainApp() {
 
       // Scenario B: Direct code param found in the address bar (whole-window redirect flow)
       if (code) {
-        const cleanCode = String(code).trim();
+        const cleanCode = String(code).trim().replace(/#_$/, "");
         if (processedCodesRef.current.has(cleanCode)) {
           console.log("[OAUTH_HANDSHAKE] Skipping duplicate exchange request.");
           return;
@@ -1016,7 +1016,7 @@ function MainApp() {
         let isResolvedSuccessfully = false;
         let returnDestination = "/analytics";
         try {
-          setHandshakeStatus("Surgically exchanging authorization code for long-lived access tokens...");
+          setHandshakeStatus("Verifying Threads account and exchanging authorization code...");
           
           const idToken = await user.getIdToken();
           const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -1026,6 +1026,7 @@ function MainApp() {
 
           const response = await fetch("/api/threads/exchange-code", {
             method: "POST",
+            cache: "no-store",
             headers,
             body: JSON.stringify({ 
               code: cleanCode,
@@ -1044,8 +1045,10 @@ function MainApp() {
             const hasInsights = grantedScopes.includes("threads_manage_insights");
             const hasPublish = grantedScopes.includes("threads_content_publish");
 
-            safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
-            safeSetLocalStorage(`threads_connected_username_${user.uid}`, data.threadsUsername || "threads_user");
+            if (data.threadsUsername && data.threadsUsername !== "threads_user") {
+              safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
+              safeSetLocalStorage(`threads_connected_username_${user.uid}`, data.threadsUsername);
+            }
             safeRemoveLocalStorage("is_connected");
             safeRemoveLocalStorage("threads_connected_username");
 
@@ -1083,8 +1086,21 @@ function MainApp() {
           } else {
             const errJson = await response.json().catch(() => ({}));
             const errorText = errJson.error || errJson.message || `HTTP ${response.status}`;
-            console.error("[OAUTH_HANDSHAKE_EXCHANGE_ERROR]", { status: response.status, details: errJson });
-            throw new Error(`Token exchange failed (${response.status}): ${errorText}`);
+            console.error("[OAUTH_HANDSHAKE_EXCHANGE_ERROR]", { status: response.status, code: errJson.code });
+            if (window.opener && window.opener !== window) {
+              try {
+                window.opener.postMessage({
+                  type: "THREADS_AUTH_ERROR",
+                  error: errorText,
+                  code: errJson.code,
+                  returnedUsername: errJson.returnedUsername,
+                  existingUsername: errJson.existingUsername
+                }, window.location.origin);
+                window.close();
+                return;
+              } catch (_) {}
+            }
+            throw new Error(errorText);
           }
         } catch (err: any) {
           console.error("Direct code exchange caught exception:", err);
@@ -1096,8 +1112,21 @@ function MainApp() {
         }
       }
 
-      // Scenario C: oauth_status query parameter from redirect completion
-      if (oauthStatus === "connected") {
+      // Scenario C: oauth_status query parameter from redirect completion / cancellation / error
+      if (oauthStatus === "cancelled" || oauthStatus === "error") {
+        const errorMessage = queryParams.get("error_message") || (oauthStatus === "cancelled" ? "Authorization cancelled" : "Connection failed");
+        if (window.opener && window.opener !== window) {
+          try {
+            window.opener.postMessage({
+              type: oauthStatus === "cancelled" ? "THREADS_AUTH_CANCELLED" : "THREADS_AUTH_ERROR",
+              error: errorMessage
+            }, window.location.origin);
+            window.close();
+            return;
+          } catch (_) {}
+        }
+        window.history.replaceState(null, "", window.location.pathname);
+      } else if (oauthStatus === "connected") {
         try {
           invalidateThreadsConnectionCache(user.uid);
           const verified = await checkThreadsConnection(user.uid, true);
