@@ -592,7 +592,7 @@ export function validateArticleQuality(
 
 const VERIFIED_THREADSWORKS_FACTS = [
   "ThreadsWorks is built specifically for Meta Threads creators, coaches, solo founders, and small businesses (part of the ContentPaysUs ecosystem).",
-  "Verified Free plan: 150 free AI generations/month, up to 5 scheduled Meta Threads posts/day, Content Library, and 10 free public browser tools at /tools.",
+  "Verified Free plan: 15 free generated posts/month, up to 5 scheduled Meta Threads posts/day, Content Library, and 10 free public browser tools at /tools.",
   "Verified ThreadsWorks Pro plan: $7/month ($59/year) for unlimited AI post generation, expanded scheduling, analytics, and publishing workflows.",
   "Verified features: Free Threads Post Generator (/create), Hook Generator (/threads-hook-generator), Bio Generator (/tools/threads-bio-generator), Reply Generator (/tools/threads-reply-generator), Content Ideas (/content-ideas), Content Planner (/threads-content-planner), Character Counter (/tools/threads-character-counter), Post Formatter (/tools/threads-post-formatter), Thread Splitter (/tools/threads-thread-splitter), Threads Scheduler (/threads-scheduler), Growth Operator, and official Meta Threads OAuth API publishing & insights.",
   "STRICT RULES: Never invent features, integrations (no LinkedIn/Instagram/Twitter/TikTok cross-posting), statistics, customer testimonials, rankings, or search volumes. Write for people first so the article is genuinely useful even if the reader never signs up."

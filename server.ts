@@ -604,32 +604,37 @@ import {
 } from "./server/generationLimitService";
 
 /**
- * Server-side guard to strictly enforce the Free plan 150 AI content generations per month limit.
+ * Server-side guard to strictly enforce the Free plan 15 generated posts per month limit.
  * Blocks Free users who have reached the limit BEFORE the AI model is called.
  * Paid users are never restricted.
  */
 async function enforceAiGenerationLimit(
   req: express.Request,
   res: express.Response,
-  targetUserId?: string
-): Promise<{ allowed: boolean; isPro: boolean; reservationId?: string; activeUserId: string } | null> {
+  targetUserId?: string,
+  explicitUnits?: number
+): Promise<{ allowed: boolean; isPro: boolean; reservationId?: string; activeUserId: string; units: number } | null> {
   let authUser = null;
   try {
     authUser = await verifyAuthUser(req, targetUserId || req.body?.userId, { requiredToken: true });
   } catch (_) {}
   const activeUserId = authUser?.uid || targetUserId || req.body?.userId || req.body?.creatorIdentity?.uid || (req.headers["x-user-id"] as string) || "anonymous";
   const userEmail = authUser?.email || req.body?.email || req.body?.profile?.email || (req.query?.email as string);
+  const rawUnits =
+    explicitUnits ??
+    Number(req.body?.count ?? req.body?.batchSize ?? req.body?.postCount ?? 1);
+  const units = Number.isFinite(rawUnits) && rawUnits > 1 ? Math.min(30, Math.floor(rawUnits)) : 1;
 
-  const check = await checkAndReserveGeneration(serverDb, activeUserId, userEmail, Boolean(authUser));
+  const check = await checkAndReserveGeneration(serverDb, activeUserId, userEmail, Boolean(authUser), units);
   if (!check.allowed) {
-    console.log(`[GENERATION_GUARD] Blocked generation for user ${activeUserId}: limit reached (${check.used}/${check.limit}). Model call aborted.`);
+    console.log(`[GENERATION_GUARD] Blocked generation for user ${activeUserId}: limit reached (${check.used}/${check.limit}, requested ${units}). Model call aborted.`);
     res.status(403).json({
       success: false,
       error: check.error || CANONICAL_LIMIT_REACHED_MESSAGE,
       code: "GENERATION_LIMIT_REACHED",
       limit: FREE_MONTHLY_GENERATION_LIMIT,
       used: check.used,
-      remaining: 0,
+      remaining: check.remaining,
       isPro: false,
     });
     return null;
@@ -640,6 +645,7 @@ async function enforceAiGenerationLimit(
     isPro: check.isPro,
     reservationId: check.reservationId,
     activeUserId,
+    units,
   };
 }
 

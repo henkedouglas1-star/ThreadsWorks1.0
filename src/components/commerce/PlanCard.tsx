@@ -174,26 +174,34 @@ export const PlanCard: React.FC<PlanCardProps> = ({
     const checkoutInterval: "monthly" | "yearly" | "one_time" =
       plan.billingType === "one_time" ? "one_time" : isAnnualSelected ? "yearly" : "monthly";
 
+    const isThreadsWorksPro = plan.id === "threadsworks-pro";
     return (
-      <button
-        type="button"
-        onClick={() => onCheckout(plan.id, checkoutInterval)}
-        disabled={isLoading}
-        className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
-          isBundle
-            ? "bg-purple-600 hover:bg-purple-700 text-white"
-            : "bg-slate-900 hover:bg-slate-800 dark:bg-purple-600 dark:hover:bg-purple-500 text-white"
-        }`}
-      >
-        {isLoading ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            <span>Opening Secure Checkout…</span>
-          </>
-        ) : (
-          <span>{plan.ctaLabel}</span>
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => onCheckout(plan.id, checkoutInterval)}
+          disabled={isLoading}
+          className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
+            isBundle
+              ? "bg-purple-600 hover:bg-purple-700 text-white"
+              : "bg-slate-900 hover:bg-slate-800 dark:bg-purple-600 dark:hover:bg-purple-500 text-white"
+          }`}
+        >
+          {isLoading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span>Opening Secure Checkout…</span>
+            </>
+          ) : (
+            <span>{isThreadsWorksPro ? "Start your 7-day Pro trial" : plan.ctaLabel}</span>
+          )}
+        </button>
+        {isThreadsWorksPro && (
+          <p className="text-[11px] text-text-muted leading-snug text-center">
+            No charge today. Your existing Pro subscription price begins after the trial. Cancel anytime.
+          </p>
         )}
-      </button>
+      </div>
     );
   };
 

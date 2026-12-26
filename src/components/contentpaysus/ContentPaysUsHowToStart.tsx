@@ -584,7 +584,7 @@ export function ContentPaysUsHowToStart({
               60+ Posts
             </dd>
             <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-              150 AI generations/mo · 5 scheduled/day
+              15 generated posts/mo · 5 scheduled/day
             </p>
           </div>
         </dl>
