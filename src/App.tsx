@@ -89,6 +89,7 @@ import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntell
 import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
+const CreatorToolkitView = lazyWithRetry(() => import("./components/CreatorToolkitView"));
 const ThumbnailStudioView = lazyWithRetry(() => import("./components/ThumbnailStudioView"));
 const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
 const CreatorPhotoStudioView = lazyWithRetry(() => import("./components/CreatorPhotoStudioView"));
@@ -97,6 +98,7 @@ const ContentRequestGeneratorView = lazyWithRetry(() => import("./components/Con
 import PublicMarketingPage from "./components/PublicMarketingPage";
 import PublicGuidePage from "./components/PublicGuidePage";
 import PublicBlogArticlePage from "./components/PublicBlogArticlePage";
+import PublicToolkitPage from "./components/PublicToolkitPage";
 import { ContentPaysUsLayout } from "./components/contentpaysus/ContentPaysUsLayout";
 import { ContentPaysUsHome } from "./components/contentpaysus/ContentPaysUsHome";
 import { ContentPaysUsLearn } from "./components/contentpaysus/ContentPaysUsLearn";
@@ -141,6 +143,9 @@ const urlToTab: Record<string, string> = {
   "/article-generator": "article-generator",
   "/dashboard/content": "article-generator",
   "/seo-content-studio": "article-generator",
+  "/creator-toolkit": "creator-toolkit",
+  "/monetize/creator-toolkit": "creator-toolkit",
+  "/my-toolkit": "creator-toolkit",
   "/thumbnail-studio": "thumbnail-studio",
   "/youtube-thumbnails": "thumbnail-studio",
   "/thumbnails": "thumbnail-studio",
@@ -225,6 +230,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
+    if (resolved.entry?.id === "creator-toolkit") return "creator-toolkit";
     if (resolved.entry?.id === "thumbnail-studio") return "thumbnail-studio";
     if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
     if (resolved.entry?.id === "creator-photo-studio") return "creator-photo-studio";
@@ -240,6 +246,7 @@ const tabToUrl: Record<string, string> = {
   create: "/create",
   growth: "/growth",
   "article-generator": "/article-generator",
+  "creator-toolkit": "/creator-toolkit",
   "thumbnail-studio": "/thumbnail-studio",
   "social-video-maker": "/social-video-maker",
   "creator-photo-studio": "/creator-photo-studio",
@@ -279,6 +286,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "article-generator": {
     title: "Article Generator & SEO Content Studio | ThreadsWorks",
     description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
+  },
+  "creator-toolkit": {
+    title: "Creator Toolkit | ThreadsWorks",
+    description: "Publish a clean public recommendation page for affiliate tools, products, courses, and resources connected to ThreadsWorks content and analytics."
   },
   "thumbnail-studio": {
     title: "YouTube Thumbnail Studio | ThreadsWorks",
@@ -1342,6 +1353,19 @@ function MainApp() {
     );
   }
 
+  // Dynamic public Creator Toolkit (/toolkit/:handle and /@:handle/toolkit) renders without authentication
+  const publicToolkitMatch =
+    currentPath.match(/^\/toolkit\/([a-z0-9-]+)$/i) ||
+    currentPath.match(/^\/@([a-z0-9-]+)\/toolkit$/i);
+  if (publicToolkitMatch && authPortalMode === null) {
+    return (
+      <PublicToolkitPage
+        handle={publicToolkitMatch[1]}
+        onNavigate={handlePublicNavigate}
+      />
+    );
+  }
+
   // Public marketing routes render immediately for unauthenticated visitors (matching static pre-rendered HTML)
   if (activeScreen === "marketing" && publicMarketingRoute) {
     return (
@@ -1596,6 +1620,15 @@ function MainApp() {
             {activeTab === "article-generator" && (
               <div className="animate-fade-in">
                 <ArticleGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "creator-toolkit" && (
+              <div className="animate-fade-in">
+                <CreatorToolkitView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />
