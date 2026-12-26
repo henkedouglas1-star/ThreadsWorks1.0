@@ -668,6 +668,9 @@ export function isContentPaysUsInfoPath(pathname: string): boolean {
  */
 export function isContentPaysUsPublicPath(pathname: string): boolean {
   const path = normalizeRoutePath(pathname);
+  if (/^\/toolkit\/[a-z0-9-]+$/i.test(path) || /^\/@[a-z0-9-]+\/toolkit$/i.test(path)) {
+    return true;
+  }
   return path === "/" || path === "/home" || isContentPaysUsInfoPath(path);
 }
 

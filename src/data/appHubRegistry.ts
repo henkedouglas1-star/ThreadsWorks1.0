@@ -646,6 +646,31 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "creator-toolkit",
+    name: "Creator Toolkit",
+    shortName: "Toolkit",
+    section: "create-and-sell",
+    icon: "sparkles",
+    accent: "teal",
+    tagline: "Share trusted tools, products, and affiliate recommendations",
+    description:
+      "Publish a clean public recommendation page for affiliate tools, products, courses, and resources connected to ThreadsWorks content, first replies, and click analytics.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/creator-toolkit",
+    legacyRoutes: ["/monetize/creator-toolkit", "/my-toolkit"],
+    action: { type: "tab", tab: "creator-toolkit" },
+    keywords: [
+      "creator toolkit",
+      "monetize",
+      "affiliate",
+      "recommendations",
+      "resources",
+      "links",
+      "first reply"
+    ]
+  },
+  {
     id: "campaign-generator",
     name: "Campaign Generator",
     shortName: "Campaigns",

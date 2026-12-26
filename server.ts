@@ -75,6 +75,17 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import {
+  createCreatorToolkitRouter,
+  createPublicToolkitRouter
+} from "./server/creatorToolkitRoutes";
+import {
+  createFirestoreCreatorToolkitStore,
+  createInMemoryCreatorToolkitStore,
+  renderPublicToolkitHtml,
+  renderPublicToolkitNotFoundHtml,
+  toPublicToolkitPayload
+} from "./server/creatorToolkitService";
 import { createSocialVideoRouter } from "./server/socialVideoRoutes";
 import { createCreatorPhotoStudioRouter } from "./server/creatorPhotoStudioRoutes";
 import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
@@ -480,6 +491,11 @@ const articleStudioStore = serverDb
   ? createFirestoreArticleStudioStore(serverDb)
   : createInMemoryArticleStudioStore();
 app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+const creatorToolkitStore = serverDb
+  ? createFirestoreCreatorToolkitStore(serverDb)
+  : createInMemoryCreatorToolkitStore();
+app.use("/api/creator-toolkit", createCreatorToolkitRouter(serverDb, serverAuth, { store: creatorToolkitStore }));
+app.use("/api/public/toolkit", createPublicToolkitRouter(creatorToolkitStore));
 app.use("/api/social-video", createSocialVideoRouter(serverDb, serverAuth));
 app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, serverAuth));
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
@@ -15066,6 +15082,39 @@ async function main() {
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
           return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
+        }
+      }
+
+      // Dynamic database-backed public Creator Toolkit (/toolkit/:handle and /@:handle/toolkit)
+      const toolkitMatch =
+        cleanPath.match(/^\/toolkit\/([a-z0-9-]+)$/i) ||
+        cleanPath.match(/^\/@([a-z0-9-]+)\/toolkit$/i);
+      if (toolkitMatch) {
+        const baseTemplatePath = fs.existsSync(path.join(distPath, "app.html"))
+          ? path.join(distPath, "app.html")
+          : path.join(distPath, "index.html");
+        const baseTemplate = fs.existsSync(baseTemplatePath)
+          ? fs.readFileSync(baseTemplatePath, "utf8")
+          : "<!doctype html><html><head></head><body><div id=\"root\"></div></body></html>";
+
+        try {
+          const handle = toolkitMatch[1];
+          const foundToolkit = await creatorToolkitStore.getToolkitByHandle(handle);
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+          if (!foundToolkit || foundToolkit.visibility !== "published") {
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            return res.status(404).send(renderPublicToolkitNotFoundHtml(baseTemplate));
+          }
+          const tkItems = await creatorToolkitStore.listItems(foundToolkit.ownerId);
+          res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
+          return res
+            .status(200)
+            .send(renderPublicToolkitHtml(baseTemplate, toPublicToolkitPayload(foundToolkit, tkItems)));
+        } catch {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          return res.status(404).send(renderPublicToolkitNotFoundHtml(baseTemplate));
         }
       }
 
