@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Check, Loader2, ShieldCheck, ExternalLink, Clock } from "lucide-react";
 import type { CommercePlanDefinition } from "../../types/commerce";
+import { THREADSWORKS_PLAN_CONFIG } from "../../config/threadsWorksPlans";
 
 export interface PlanCardProps {
   plan: CommercePlanDefinition;
@@ -193,12 +194,12 @@ export const PlanCard: React.FC<PlanCardProps> = ({
               <span>Opening Secure Checkout…</span>
             </>
           ) : (
-            <span>{isThreadsWorksPro ? "Start your 7-day Pro trial" : plan.ctaLabel}</span>
+            <span>{isThreadsWorksPro ? THREADSWORKS_PLAN_CONFIG.pro.ctaLabel : plan.ctaLabel}</span>
           )}
         </button>
         {isThreadsWorksPro && (
           <p className="text-[11px] text-text-muted leading-snug text-center">
-            No charge today. Your existing Pro subscription price begins after the trial. Cancel anytime.
+            {THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure}
           </p>
         )}
       </div>

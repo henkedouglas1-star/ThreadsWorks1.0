@@ -1,12 +1,13 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { hasOwnerEntitlement } from "./ownerEntitlement";
 import { getUserEntitlements } from "./entitlementService";
+import { THREADSWORKS_PLAN_CONFIG } from "../src/config/threadsWorksPlans";
 
 /**
  * Free plan monthly AI content generation limit constant.
- * Canonical product limit: 15 generated posts per month.
+ * Canonical product limit sourced from THREADSWORKS_PLAN_CONFIG.
  */
-export const FREE_MONTHLY_GENERATION_LIMIT = 15;
+export const FREE_MONTHLY_GENERATION_LIMIT = THREADSWORKS_PLAN_CONFIG.free.generatedPostsPerMonth;
 
 /**
  * Master list of accounts with permanent application-level Pro / Premium access entitlement.

@@ -8,6 +8,8 @@
  * - Client-side React marketing pages & SPA metadata synchronization (src/App.tsx)
  */
 
+import { THREADSWORKS_PLAN_CONFIG } from "../config/threadsWorksPlans";
+
 export const SITE_ORIGIN = "https://threadsworks.com";
 export const SITE_NAME = "ThreadsWorks";
 export const LEGAL_OPERATOR_STATEMENT = "ThreadsWorks is owned and operated by Douglas Cecil Henke, sole proprietor.";
@@ -188,8 +190,8 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     heroSupportingHeadline: "Create, organize, schedule, and publish your content with one AI-powered workspace.",
     lead:
       "Create · Organize · Publish",
-    heroOfferLine: "60 FREE POSTS EVERY MONTH ON THREADSWORKS.",
-    primaryCtaLabel: "GET STARTED FREE",
+    heroOfferLine: THREADSWORKS_PLAN_CONFIG.free.heroOfferLine,
+    primaryCtaLabel: THREADSWORKS_PLAN_CONFIG.free.ctaLabel,
     workflowHeading: "Learn → Identify → Build → Attract → Connect → Sell → Deliver → Grow",
     workflowIntro:
       "It started with a thread. ThreadsWorks is evolving into ContentPaysUs — a connected ecosystem designed to support the entire creator journey, starting with our mission: 1,000 creators, 1,000 first sales.",
@@ -316,19 +318,19 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       }
     ],
     freePromo: {
-      heading: "60 FREE POSTS. EVERY MONTH.",
+      heading: THREADSWORKS_PLAN_CONFIG.free.promoHeading,
       subheading:
         "Start writing clearer Meta Threads posts, developing stronger hooks, and scheduling your calendar on the Free plan—no credit card required.",
       benefits: [
-        "15 free generated posts every month (no credit card required)",
+        `15 free generated posts every month (${THREADSWORKS_PLAN_CONFIG.free.creditCardDisclosure.toLowerCase()})`,
         "Up to 5 scheduled Meta Threads posts per day",
         "Direct 1-click Meta Threads publishing via official Meta OAuth",
         "Creator Voice & Profile setup included",
         "Full Content Library and Calendar access"
       ],
-      ctaLabel: "START CREATING FREE",
+      ctaLabel: THREADSWORKS_PLAN_CONFIG.free.ctaLabel,
       footnote:
-        "Free forever. Upgrade to Pro ($7/month or $59/year) only when you need unlimited AI generations and unlimited daily scheduling."
+        `Free forever. Or ${THREADSWORKS_PLAN_CONFIG.pro.ctaLabel} (${THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}) for unlimited generated posts and all Pro features. ${THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure}`
     },
     relatedLinks: [
       {
@@ -1023,33 +1025,33 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     platformNote: "Built for Meta Threads creators.",
     h1: "Simple Plans for Consistent Meta Threads Publishing",
     lead:
-      "Start with the Free plan to use the AI Threads writer, hook tools, Content Library, and scheduler—no credit card required.",
-    primaryCtaLabel: "START CREATING FREE",
+      `Start free with ${THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel} (no credit card required), or start a ${THREADSWORKS_PLAN_CONFIG.pro.trialLabel} of Pro (${THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}).`,
+    primaryCtaLabel: THREADSWORKS_PLAN_CONFIG.pro.ctaLabel,
     sectionsHeading: "What Is Included in Each Plan",
     sectionsIntro:
       "Verified feature allowances currently enforced inside ThreadsWorks.",
     features: [
       {
-        heading: "Free Plan — $0 / month",
+        heading: `Free — ${THREADSWORKS_PLAN_CONFIG.free.priceLabel}`,
         body:
           "Core creator tools for writing, organizing, and scheduling on Meta Threads. Free forever with no credit card required.",
         highlights: [
-          "15 generated posts per month (no credit card required)",
-          "5 scheduled Meta Threads posts per day",
+          THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel,
+          THREADSWORKS_PLAN_CONFIG.free.dailyScheduleLabel,
+          THREADSWORKS_PLAN_CONFIG.free.creditCardDisclosure,
           "Direct 1-click Meta Threads publishing via official OAuth",
-          "Core Voice & DNA profile configuration",
           "Full Content Library and Calendar access"
         ]
       },
       {
-        heading: "Pro Plan — $7 / month or $59 / year",
+        heading: `Pro — ${THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}`,
         body:
-          "Built for active Meta Threads creators who want unlimited AI generations and unlimited daily scheduling.",
+          `Start with a ${THREADSWORKS_PLAN_CONFIG.pro.trialLabel}. ${THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure}`,
         highlights: [
-          "Unlimited AI content generation",
+          THREADSWORKS_PLAN_CONFIG.pro.trialLabel,
+          "Unlimited generated posts, subject to existing usage safeguards",
           "Unlimited scheduled Meta Threads posts",
-          "Full multi-part thread synthesis and optimization workflow",
-          "Creator profile context matching and editorial queue",
+          "All existing Pro features including multi-part threads and analytics",
           "Billing managed directly inside your account"
         ]
       }
@@ -1058,12 +1060,12 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       {
         question: "Do I need a credit card to use the Free plan?",
         answer:
-          "No. You can create a Free account and use the AI Threads writer, hook tools, Content Library, and Meta Threads scheduler without entering payment information."
+          "No. You can create a Free account with 15 generated posts per month and 5 scheduled Threads posts per day without entering payment information."
       },
       {
-        question: "Can I upgrade or manage my subscription later?",
+        question: "How does the 7-day Pro free trial work?",
         answer:
-          "Yes. Authenticated users can upgrade to Pro or manage billing directly inside ThreadsWorks."
+          THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure
       }
     ],
     relatedLinks: [
@@ -1295,7 +1297,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       {
         step: "03",
         title: "Save and Schedule Free",
-        description: "Create a free account to keep your drafts, unlock 150 monthly AI generations, and schedule up to 5 Threads posts per day."
+        description: `Create a free account to keep your drafts, unlock ${THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel}, and schedule up to ${THREADSWORKS_PLAN_CONFIG.free.dailyScheduleLabel}.`
       }
     ],
     sectionsHeading: "Built Specifically for Meta Threads Creators",
