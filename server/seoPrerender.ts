@@ -254,15 +254,29 @@ export function renderBlogIndexHtml(
   const jsonLd = [
     {
       "@context": "https://schema.org",
-      "@type": "CollectionPage",
-      "@id": `${canonicalUrl}#collection`,
+      "@type": "Blog",
+      "@id": `${canonicalUrl}#blog`,
       name: title,
       description,
       url: canonicalUrl,
-      hasPart: articles.map((a) => ({
-        "@type": "Article",
+      publisher: {
+        "@type": "Organization",
+        "@id": `${SITE_ORIGIN}/#organization`,
+        name: "ContentPaysUs & ThreadsWorks",
+        url: `${SITE_ORIGIN}/`
+      },
+      blogPost: articles.map((a) => ({
+        "@type": "BlogPosting",
         headline: a.title,
-        url: getCanonicalUrl(`/blog/${a.slug}`)
+        description: a.metaDescription || a.excerpt,
+        url: a.canonicalUrl || getCanonicalUrl(`/blog/${a.slug}`),
+        ...(a.publishedAt ? { datePublished: a.publishedAt } : {}),
+        ...(a.updatedAt ? { dateModified: a.updatedAt } : {}),
+        ...(a.featuredImage ? { image: a.featuredImage } : {}),
+        author: {
+          "@type": "Person",
+          name: a.author || "ThreadsWorks"
+        }
       }))
     },
     {
@@ -277,6 +291,10 @@ export function renderBlogIndexHtml(
   const jsonLdTags = jsonLd
     .map((obj, idx) => `    <script type="application/ld+json" id="threadsworks-ld-${idx}">${serializeJsonLd(obj)}</script>`)
     .join("\n");
+  const stateTag = `    <script type="application/json" id="threadsworks-blog-state">${serializeJsonLd({
+    mode: "index",
+    indexArticles: articles
+  })}</script>`;
 
   const seoHeadBlock = `    <title>${escapeHtmlText(title)}</title>
     <meta name="description" content="${escapeHtmlAttr(description)}" />
@@ -293,7 +311,8 @@ export function renderBlogIndexHtml(
     <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
     <meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}" />
     <meta name="twitter:image" content="${escapeHtmlAttr(DEFAULT_OG_IMAGE)}" />
-${jsonLdTags}`;
+${jsonLdTags}
+${stateTag}`;
 
   const renderedMarkup = renderToString(
     React.createElement(PublicBlogArticlePage, { mode: "index", indexArticles: articles })
@@ -304,7 +323,7 @@ ${jsonLdTags}`;
 
 /**
  * Renders crawlable dynamic HTML for a published /blog/:slug article with unique metadata,
- * Open Graph, Twitter cards, Article + BreadcrumbList (+ optional FAQPage) JSON-LD.
+ * Open Graph, Twitter cards, BlogPosting + BreadcrumbList (+ optional FAQPage) JSON-LD.
  */
 export function renderBlogArticleHtml(
   templateHtml: string,
@@ -319,14 +338,16 @@ export function renderBlogArticleHtml(
   const schemas: Record<string, any>[] = [
     {
       "@context": "https://schema.org",
-      "@type": "Article",
+      "@type": "BlogPosting",
       "@id": `${canonicalUrl}#article`,
       headline: article.title,
       name: title,
       description,
       url: canonicalUrl,
-      datePublished: article.publishedAt,
-      dateModified: article.updatedAt,
+      ...(article.featuredImage ? { image: article.featuredImage } : {}),
+      ...(article.publishedAt ? { datePublished: article.publishedAt } : {}),
+      ...(article.updatedAt ? { dateModified: article.updatedAt } : {}),
+      ...(article.category ? { articleSection: article.category } : {}),
       author: {
         "@type": "Person",
         name: article.author || "ThreadsWorks"
@@ -372,6 +393,24 @@ export function renderBlogArticleHtml(
   const jsonLdTags = schemas
     .map((obj, idx) => `    <script type="application/ld+json" id="threadsworks-ld-${idx}">${serializeJsonLd(obj)}</script>`)
     .join("\n");
+  const stateTag = `    <script type="application/json" id="threadsworks-blog-state">${serializeJsonLd({
+    mode: "article",
+    slug: article.slug,
+    article,
+    relatedArticles
+  })}</script>`;
+
+  const articleMetaTags = [
+    article.publishedAt
+      ? `    <meta property="article:published_time" content="${escapeHtmlAttr(article.publishedAt)}" />`
+      : "",
+    article.updatedAt
+      ? `    <meta property="article:modified_time" content="${escapeHtmlAttr(article.updatedAt)}" />`
+      : "",
+    `    <meta property="article:author" content="${escapeHtmlAttr(article.author || "ThreadsWorks")}" />`
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const seoHeadBlock = `    <title>${escapeHtmlText(title)}</title>
     <meta name="description" content="${escapeHtmlAttr(description)}" />
@@ -383,12 +422,14 @@ export function renderBlogArticleHtml(
     <meta property="og:description" content="${escapeHtmlAttr(description)}" />
     <meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />
     <meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />
+${articleMetaTags}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeHtmlAttr(title)}" />
     <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
     <meta name="twitter:url" content="${escapeHtmlAttr(canonicalUrl)}" />
     <meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />
-${jsonLdTags}`;
+${jsonLdTags}
+${stateTag}`;
 
   const renderedMarkup = renderToString(
     React.createElement(PublicBlogArticlePage, {

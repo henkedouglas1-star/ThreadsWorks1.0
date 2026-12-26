@@ -372,6 +372,14 @@ function clearDynamicStructuredData() {
 function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, activeTab: string) {
   if (typeof document === "undefined") return;
   const normalizedPath = normalizeMarketingPath(pathname);
+
+  // Public blog routes (/blog and /blog/:slug) manage their own SEO metadata, canonical URL,
+  // robots indexability, and Blog/BlogPosting JSON-LD via SSR + PublicBlogArticlePage.
+  // Never overwrite them with workspace metadata or noindex, regardless of authentication state.
+  if (normalizedPath === "/blog" || normalizedPath.startsWith("/blog/")) {
+    return;
+  }
+
   const publicRoute = getPublicMarketingRoute(normalizedPath);
   const isLegal = normalizedPath === "/privacy" || normalizedPath === "/terms";
   const isPublicInfo = isContentPaysUsInfoPath(normalizedPath);
