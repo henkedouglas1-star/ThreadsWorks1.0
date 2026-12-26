@@ -411,12 +411,13 @@ export default function CreatorToolkitView({ profile, onNavigateToTab }: Creator
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(publicUrl).catch(() => {});
-                    setNotice(`Copied public toolkit URL: ${publicUrl}`);
+                    const bioUrl = `${publicUrl}?source=profile`;
+                    navigator.clipboard?.writeText(bioUrl).catch(() => {});
+                    setNotice(`Copied Threads bio link (with profile attribution): ${bioUrl}`);
                   }}
                   className="rounded-xl border border-border-primary bg-bg-primary px-3 py-2 font-semibold"
                 >
-                  Copy Public Link
+                  Copy Profile Link
                 </button>
                 <a
                   href={`/toolkit/${toolkit?.handle || handle}`}
@@ -530,11 +531,15 @@ export default function CreatorToolkitView({ profile, onNavigateToTab }: Creator
                 />
                 <button
                   type="button"
-                  disabled={!itemForm.destinationUrl.trim() || suggesting}
+                  disabled={!itemForm.destinationUrl.trim() || suggesting || Boolean(entitlements && !entitlements.aiSuggestionsEnabled)}
                   onClick={handleSuggestFields}
                   className="rounded-lg border border-brand-border px-3 py-2 font-semibold disabled:opacity-50"
                 >
-                  {suggesting ? "Suggesting…" : "AI Suggest Fields"}
+                  {suggesting
+                    ? "Suggesting…"
+                    : entitlements && !entitlements.aiSuggestionsEnabled
+                      ? "AI Suggest (Pro/Bundle)"
+                      : "AI Suggest Fields"}
                 </button>
               </div>
 
@@ -1029,16 +1034,42 @@ export default function CreatorToolkitView({ profile, onNavigateToTab }: Creator
                   onChange={e => setGeneratedReply(e.target.value)}
                   className="w-full rounded-xl border border-border-primary bg-bg-primary p-3 text-sm"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(generatedReply).catch(() => {});
-                    setNotice("Copied first reply to clipboard.");
-                  }}
-                  className="rounded-lg border border-border-primary px-3 py-1.5 font-semibold"
-                >
-                  Copy First Reply
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(generatedReply).catch(() => {});
+                      setNotice("Copied first reply to clipboard.");
+                    }}
+                    className="rounded-lg border border-border-primary px-3 py-1.5 font-semibold"
+                  >
+                    Copy First Reply
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        window.localStorage.setItem(
+                          "tw_creator_toolkit_handoff_v1",
+                          JSON.stringify({
+                            postTopic,
+                            postDraftText,
+                            firstReply: generatedReply,
+                            linkMode: replyLinkMode,
+                            itemId: selectedReplyItemId || null,
+                            createdAt: new Date().toISOString(),
+                          })
+                        );
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                      onNavigateToTab("engine");
+                    }}
+                    className="rounded-lg bg-brand-primary text-white px-3 py-1.5 font-semibold"
+                  >
+                    Send Post + First Reply to Content Engine →
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1048,6 +1079,11 @@ export default function CreatorToolkitView({ profile, onNavigateToTab }: Creator
       {/* SECTION 4: ANALYTICS */}
       {section === "analytics" && analytics && (
         <div className="space-y-4 text-xs">
+          {analytics.advancedAnalyticsLocked && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-800">
+              Free plan includes Page Views, Total Clicks, CTR, and Top Item. Upgrade to Pro or Bundle for source attribution, category breakdown, and post-level tracking.
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="rounded-2xl border border-border-primary bg-bg-secondary p-4 space-y-2">
               <h3 className="text-sm font-bold text-text-primary">Clicks by Source</h3>

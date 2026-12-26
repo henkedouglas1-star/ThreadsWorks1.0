@@ -271,7 +271,7 @@ test("5. Full HTTP integration: ownership isolation, draft privacy, affiliate di
     });
     assert.equal(clickRes.status, 200);
 
-    // Verify analytics reflects view + click + source attribution
+    // Verify Free analytics reflects view + click while locking advanced breakdown
     const dashRes = await fetch(`${base}/api/creator-toolkit`, {
       headers: { Authorization: "Bearer free-user" },
     });
@@ -280,8 +280,15 @@ test("5. Full HTTP integration: ownership isolation, draft privacy, affiliate di
     };
     assert.equal(dashBody.analytics.pageViews, 1);
     assert.equal(dashBody.analytics.totalClicks, 1);
-    assert.equal(dashBody.analytics.clicksBySource.first_reply, 1);
-    assert.equal(dashBody.analytics.topSourcePost?.sourceId, "post-42");
+    assert.equal(dashBody.analytics.advancedAnalyticsLocked, true);
+
+    // Free user is blocked from /suggest-fields (never consumes Gemini)
+    const freeSuggest = await fetch(`${base}/api/creator-toolkit/suggest-fields`, {
+      method: "POST",
+      headers: { Authorization: "Bearer free-user", "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "https://example.com/tool", type: "affiliate_tool" }),
+    });
+    assert.equal(freeSuggest.status, 403);
 
     // Verify SSR HTML helper injects SEO/OG tags and noindex for 404
     const tk = await store.getToolkitByHandle("alex-tools");
@@ -292,6 +299,148 @@ test("5. Full HTTP integration: ownership isolation, draft privacy, affiliate di
     const notFoundHtml = renderPublicToolkitNotFoundHtml("<html><head><title>Old</title></head><body></body></html>");
     assert.match(notFoundHtml, /noindex, nofollow/);
   } finally {
+    server.close();
+  }
+});
+
+test("6. Review fixes: unique slugs, partner_offer disclosure, tracked first-reply URLs, frequency guard, bot-safe redirects & Pro aggregate analytics", async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  const store = createInMemoryCreatorToolkitStore();
+  const fakeAuth = {
+    verifyIdToken: async (tok: string) => {
+      if (tok === "pro-user") return { uid: "u-pro", email: "pro@example.com", name: "Pro Creator" };
+      throw new Error("bad token");
+    },
+  } as unknown as import("firebase-admin/auth").Auth;
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/api/creator-toolkit",
+    createCreatorToolkitRouter(null, fakeAuth, {
+      store,
+      getEntitlements: async () => makeEnt("pro"),
+    })
+  );
+  app.use("/api/public/toolkit", createPublicToolkitRouter(store));
+
+  const server = app.listen(0);
+  const port = (server.address() as { port: number }).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Create published Pro toolkit with max_1_per_day frequency guard
+    await fetch(`${base}/api/creator-toolkit`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer pro-user", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        handle: "pro-stack",
+        creatorName: "Pro",
+        title: "Pro Stack",
+        visibility: "published",
+        recommendationFrequency: "max_1_per_day",
+      }),
+    });
+
+    // 1. partner_offer enforces mandatory affiliate disclosure (cannot bypass with blank disclosureText)
+    const partnerMissing = await fetch(`${base}/api/creator-toolkit/items`, {
+      method: "POST",
+      headers: { Authorization: "Bearer pro-user", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Partner Suite",
+        destinationUrl: "https://example.com/partner",
+        type: "partner_offer",
+        affiliateDisclosureRequired: false,
+        disclosureText: "",
+      }),
+    });
+    assert.equal(partnerMissing.status, 400);
+
+    // 2. Duplicate titles generate distinct unique publicSlugs
+    const itemA = (await (
+      await fetch(`${base}/api/creator-toolkit/items`, {
+        method: "POST",
+        headers: { Authorization: "Bearer pro-user", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Favorite App",
+          destinationUrl: "https://example.com/app-a",
+          type: "partner_offer",
+          trackingMode: "tracked",
+          disclosureText: "Partner link disclosure.",
+        }),
+      })
+    ).json()) as { item: ToolkitItem };
+
+    const itemB = (await (
+      await fetch(`${base}/api/creator-toolkit/items`, {
+        method: "POST",
+        headers: { Authorization: "Bearer pro-user", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Favorite App",
+          destinationUrl: "https://example.com/app-b",
+          type: "free_resource",
+          trackingMode: "tracked",
+        }),
+      })
+    ).json()) as { item: ToolkitItem };
+
+    assert.equal(itemA.item.publicSlug, "favorite-app");
+    assert.equal(itemB.item.publicSlug, "favorite-app-2");
+
+    // 3. Tracked first-reply emits transparent tracked redirect URL with source=first_reply & postId
+    const replyRes = await fetch(`${base}/api/creator-toolkit/generate-first-reply`, {
+      method: "POST",
+      headers: { Authorization: "Bearer pro-user", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        postText: "My favorite writing workflow",
+        linkMode: "specific_item",
+        itemId: itemA.item.id,
+        sourcePostId: "post-99",
+        origin: base,
+      }),
+    });
+    assert.equal(replyRes.status, 200);
+    const replyBody = (await replyRes.json()) as { replyText: string; linkUsed: string; includedDisclosure: boolean };
+    assert.ok(replyBody.linkUsed.includes("/api/public/toolkit/pro-stack/go/favorite-app?source=first_reply&postId=post-99"));
+    assert.equal(replyBody.includedDisclosure, true);
+
+    // 4. Frequency guard blocks second recommendation reply within 24h (429)
+    const secondReply = await fetch(`${base}/api/creator-toolkit/generate-first-reply`, {
+      method: "POST",
+      headers: { Authorization: "Bearer pro-user", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        postText: "Another post right away",
+        linkMode: "toolkit_page",
+        origin: base,
+      }),
+    });
+    assert.equal(secondReply.status, 429);
+
+    // 5. Bot redirect still redirects safely (302) WITHOUT inflating click count; human redirect DOES record click
+    const botGo = await fetch(`${base}/api/public/toolkit/pro-stack/go/favorite-app?source=first_reply&postId=post-99`, {
+      redirect: "manual",
+      headers: { "User-Agent": "Googlebot/2.1" },
+    });
+    assert.equal(botGo.status, 302);
+    assert.equal(botGo.headers.get("location"), "https://example.com/app-a");
+
+    const humanGo = await fetch(`${base}/api/public/toolkit/pro-stack/go/favorite-app?source=first_reply&postId=post-99`, {
+      redirect: "manual",
+      headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X)" },
+    });
+    assert.equal(humanGo.status, 302);
+
+    // 6. Pro analytics unlocks full attribution and reflects exact human click (1, not 2)
+    const proDash = (await (
+      await fetch(`${base}/api/creator-toolkit`, { headers: { Authorization: "Bearer pro-user" } })
+    ).json()) as { analytics: ReturnType<typeof computeToolkitAnalytics> };
+    assert.equal(proDash.analytics.advancedAnalyticsLocked, false);
+    assert.equal(proDash.analytics.totalClicks, 1);
+    assert.equal(proDash.analytics.clicksBySource.first_reply, 1);
+    assert.equal(proDash.analytics.topSourcePost?.sourceId, "post-99");
+  } finally {
+    if (prevKey) process.env.GEMINI_API_KEY = prevKey;
     server.close();
   }
 });

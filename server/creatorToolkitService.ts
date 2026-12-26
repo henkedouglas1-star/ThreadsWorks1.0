@@ -87,6 +87,73 @@ export function sanitizeSlug(raw: string): string {
 }
 
 /**
+ * Guarantees unique publicSlug per toolkit so duplicate titles never collide on tracked redirects.
+ */
+export function ensureUniqueItemSlug(
+  rawBase: string,
+  existingItems: ToolkitItem[],
+  excludeItemId?: string
+): string {
+  const base = sanitizeSlug(rawBase);
+  const taken = new Set(
+    existingItems.filter(i => i.id !== excludeItemId).map(i => i.publicSlug)
+  );
+  if (!taken.has(base)) return base;
+  for (let suffix = 2; suffix < 1000; suffix++) {
+    const candidate = `${base.slice(0, 42)}-${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base.slice(0, 38)}-${randomUUID().slice(0, 6)}`;
+}
+
+/**
+ * Single source of truth for item types that require mandatory affiliate disclosure
+ * (covers both affiliate_tool and partner_offer).
+ */
+export function isAffiliateItemType(type: ToolkitItemType): boolean {
+  return Boolean(TOOLKIT_ITEM_TYPES.find(t => t.id === type)?.defaultAffiliate);
+}
+
+/**
+ * Enforces the creator's recommendation frequency guard (max_1_per_day / max_3_per_week / no_limit).
+ */
+export function checkRecommendationFrequencyLimit(
+  frequency: CreatorToolkit["recommendationFrequency"],
+  recentUses: string[] = [],
+  now: Date = new Date()
+): { allowed: boolean; usedInWindow: number; limit: number | null; reason?: string } {
+  if (frequency === "no_limit") {
+    return { allowed: true, usedInWindow: 0, limit: null };
+  }
+  const nowMs = now.getTime();
+  if (frequency === "max_1_per_day") {
+    const cutoff = nowMs - 24 * 60 * 60 * 1000;
+    const used = recentUses.filter(ts => new Date(ts).getTime() >= cutoff).length;
+    if (used >= 1) {
+      return {
+        allowed: false,
+        usedInWindow: used,
+        limit: 1,
+        reason: "Recommendation frequency guard reached (max 1 recommendation per 24 hours). Adjust your limit in Settings or wait before generating another recommendation reply.",
+      };
+    }
+    return { allowed: true, usedInWindow: used, limit: 1 };
+  }
+  // max_3_per_week
+  const cutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
+  const used = recentUses.filter(ts => new Date(ts).getTime() >= cutoff).length;
+  if (used >= 3) {
+    return {
+      allowed: false,
+      usedInWindow: used,
+      limit: 3,
+      reason: "Recommendation frequency guard reached (max 3 recommendations per 7 days). Adjust your limit in Settings or keep this post purely value-first.",
+    };
+  }
+  return { allowed: true, usedInWindow: used, limit: 3 };
+}
+
+/**
  * Validates HTTP/HTTPS URLs and blocks unsafe protocols and SSRF/internal hosts.
  */
 export function validateSafeHttpUrl(rawUrl: string): { valid: boolean; url: string; error?: string } {
@@ -209,6 +276,16 @@ export function createInMemoryCreatorToolkitStore(): CreatorToolkitStore {
       if (item) {
         itemMap(ownerId).set(item.id, { ...item, clickCount: (item.clickCount || 0) + 1 });
       }
+      const tk = toolkits.get(ownerId);
+      if (tk) {
+        const srcAgg = { ...(tk.clicksBySourceAggregate || {}) };
+        srcAgg[event.source] = (srcAgg[event.source] || 0) + 1;
+        toolkits.set(ownerId, {
+          ...tk,
+          totalClicks: (tk.totalClicks || 0) + 1,
+          clicksBySourceAggregate: srcAgg,
+        });
+      }
     },
     async listClickEvents(ownerId) {
       return clicks.get(ownerId) || [];
@@ -259,11 +336,28 @@ export function createFirestoreCreatorToolkitStore(db: Firestore): CreatorToolki
     },
     async recordClick(ownerId, event) {
       await clickCol(ownerId).doc(event.id).set(event);
+      const tkRef = col().doc(ownerId);
       const itemRef = itemCol(ownerId).doc(event.itemId);
       await db.runTransaction(async tx => {
-        const snap = await tx.get(itemRef);
-        if (!snap.exists) return;
-        tx.set(itemRef, { clickCount: Number(snap.get("clickCount") || 0) + 1 }, { merge: true });
+        const [tkSnap, itemSnap] = await Promise.all([tx.get(tkRef), tx.get(itemRef)]);
+        if (itemSnap.exists) {
+          tx.set(itemRef, { clickCount: Number(itemSnap.get("clickCount") || 0) + 1 }, { merge: true });
+        }
+        if (tkSnap.exists) {
+          const prevTotal = Number(tkSnap.get("totalClicks") || 0);
+          const prevSrc = (tkSnap.get("clicksBySourceAggregate") || {}) as Record<string, number>;
+          tx.set(
+            tkRef,
+            {
+              totalClicks: prevTotal + 1,
+              clicksBySourceAggregate: {
+                ...prevSrc,
+                [event.source]: Number(prevSrc[event.source] || 0) + 1,
+              },
+            },
+            { merge: true }
+          );
+        }
       });
     },
     async listClickEvents(ownerId) {
@@ -315,48 +409,54 @@ export function toPublicToolkitPayload(toolkit: CreatorToolkit, items: ToolkitIt
 export function computeToolkitAnalytics(
   toolkit: CreatorToolkit | null,
   items: ToolkitItem[],
-  events: ToolkitClickEvent[]
+  events: ToolkitClickEvent[],
+  advancedAnalyticsEnabled = true
 ): ToolkitAnalyticsSummary {
   const pageViews = toolkit?.pageViews || 0;
   const itemById = new Map(items.map(i => [i.id, i]));
-  const totalClicks = events.length || items.reduce((sum, i) => sum + (i.clickCount || 0), 0);
+  const sumItemClicks = items.reduce((sum, i) => sum + (i.clickCount || 0), 0);
+  const totalClicks = Math.max(toolkit?.totalClicks || 0, sumItemClicks, events.length);
   const clickThroughRatePct = pageViews > 0 ? Number(((totalClicks / pageViews) * 100).toFixed(1)) : 0;
 
-  const clicksByItem = new Map<string, number>();
-  const clicksByCategory = new Map<string, number>();
-  const clicksBySource: Record<ToolkitClickSource, number> = {
-    toolkit_page: 0,
-    first_reply: 0,
-    post: 0,
-    profile: 0,
-    direct: 0,
-  };
-  const clicksByDate = new Map<string, number>();
-  const clicksByPost = new Map<string, number>();
-
-  for (const ev of events) {
-    clicksByItem.set(ev.itemId, (clicksByItem.get(ev.itemId) || 0) + 1);
-    const src = VALID_CLICK_SOURCES.has(ev.source) ? ev.source : "direct";
-    clicksBySource[src] = (clicksBySource[src] || 0) + 1;
-    const day = String(ev.createdAt || "").slice(0, 10);
-    if (day) clicksByDate.set(day, (clicksByDate.get(day) || 0) + 1);
-    const item = itemById.get(ev.itemId);
-    if (item?.category) {
-      clicksByCategory.set(item.category, (clicksByCategory.get(item.category) || 0) + 1);
-    }
-    const postRef = ev.sourcePostId || ev.sourceDraftId;
-    if (postRef) clicksByPost.set(postRef, (clicksByPost.get(postRef) || 0) + 1);
-  }
-
+  // Use authoritative per-item clickCount so topItem & topCategory stay accurate beyond 500 events
   let topItem: ToolkitAnalyticsSummary["topItem"] = null;
-  for (const [id, clicks] of clicksByItem.entries()) {
-    const title = itemById.get(id)?.title || "Archived Item";
-    if (!topItem || clicks > topItem.clicks) topItem = { id, title, clicks };
+  const clicksByCategory = new Map<string, number>();
+  for (const item of items) {
+    const c = item.clickCount || 0;
+    if (c > 0 && (!topItem || c > topItem.clicks)) {
+      topItem = { id: item.id, title: item.title, clicks: c };
+    }
+    if (c > 0 && item.category) {
+      clicksByCategory.set(item.category, (clicksByCategory.get(item.category) || 0) + c);
+    }
   }
 
   let topCategory: ToolkitAnalyticsSummary["topCategory"] = null;
   for (const [category, clicks] of clicksByCategory.entries()) {
     if (!topCategory || clicks > topCategory.clicks) topCategory = { category, clicks };
+  }
+
+  const clicksBySource: Record<ToolkitClickSource, number> = {
+    toolkit_page: Number(toolkit?.clicksBySourceAggregate?.toolkit_page || 0),
+    first_reply: Number(toolkit?.clicksBySourceAggregate?.first_reply || 0),
+    post: Number(toolkit?.clicksBySourceAggregate?.post || 0),
+    profile: Number(toolkit?.clicksBySourceAggregate?.profile || 0),
+    direct: Number(toolkit?.clicksBySourceAggregate?.direct || 0),
+  };
+
+  const aggSum = Object.values(clicksBySource).reduce((a, b) => a + b, 0);
+  const clicksByDate = new Map<string, number>();
+  const clicksByPost = new Map<string, number>();
+
+  for (const ev of events) {
+    if (aggSum === 0) {
+      const src = VALID_CLICK_SOURCES.has(ev.source) ? ev.source : "direct";
+      clicksBySource[src] = (clicksBySource[src] || 0) + 1;
+    }
+    const day = String(ev.createdAt || "").slice(0, 10);
+    if (day) clicksByDate.set(day, (clicksByDate.get(day) || 0) + 1);
+    const postRef = ev.sourcePostId || ev.sourceDraftId;
+    if (postRef) clicksByPost.set(postRef, (clicksByPost.get(postRef) || 0) + 1);
   }
 
   let topSourcePost: ToolkitAnalyticsSummary["topSourcePost"] = null;
@@ -377,10 +477,26 @@ export function computeToolkitAnalytics(
     createdAt: ev.createdAt,
   }));
 
+  if (!advancedAnalyticsEnabled) {
+    return {
+      pageViews,
+      totalClicks,
+      clickThroughRatePct,
+      advancedAnalyticsLocked: true,
+      topItem,
+      topCategory: null,
+      clicksBySource: { toolkit_page: 0, first_reply: 0, post: 0, profile: 0, direct: 0 },
+      clicksOverTime: [],
+      topSourcePost: null,
+      recentEvents: recentEvents.slice(0, 3),
+    };
+  }
+
   return {
     pageViews,
     totalClicks,
     clickThroughRatePct,
+    advancedAnalyticsLocked: false,
     topItem,
     topCategory,
     clicksBySource,
@@ -508,14 +624,31 @@ export async function generateToolkitFirstReply(input: {
   postText: string;
   linkMode: "toolkit_page" | "specific_item";
   publicToolkitUrl: string;
+  origin?: string;
+  handle?: string;
+  source?: ToolkitClickSource;
+  sourcePostId?: string;
   item?: ToolkitItem | null;
   defaultDisclosure: string;
   creatorVoice?: string;
 }): Promise<{ replyText: string; includedDisclosure: boolean; linkUsed: string }> {
-  const linkUsed =
-    input.linkMode === "specific_item" && input.item
-      ? input.item.destinationUrl
-      : input.publicToolkitUrl;
+  const source: ToolkitClickSource = input.source && VALID_CLICK_SOURCES.has(input.source) ? input.source : "first_reply";
+  const queryParams = new URLSearchParams({ source });
+  if (input.sourcePostId?.trim()) {
+    queryParams.set("postId", input.sourcePostId.trim().slice(0, 120));
+  }
+
+  const baseOrigin = (input.origin || "https://threadsworks.com").replace(/\/+$/, "");
+  let linkUsed: string;
+  if (input.linkMode === "specific_item" && input.item) {
+    if (input.item.trackingMode === "tracked" && input.handle) {
+      linkUsed = `${baseOrigin}/api/public/toolkit/${encodeURIComponent(input.handle)}/go/${encodeURIComponent(input.item.publicSlug)}?${queryParams.toString()}`;
+    } else {
+      linkUsed = input.item.destinationUrl;
+    }
+  } else {
+    linkUsed = `${input.publicToolkitUrl}?${queryParams.toString()}`;
+  }
 
   const needsDisclosure = Boolean(
     input.linkMode === "specific_item"

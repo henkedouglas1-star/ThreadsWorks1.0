@@ -1,18 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import type { Firestore } from "firebase-admin/firestore";
 import type { Auth } from "firebase-admin/auth";
 import { getUserEntitlements } from "./entitlementService";
 import { getRequestId, logStructuredEvent } from "./structuredLogger";
 import {
+  checkRecommendationFrequencyLimit,
   computeToolkitAnalytics,
   createFirestoreCreatorToolkitStore,
   createInMemoryCreatorToolkitStore,
+  ensureUniqueItemSlug,
   generateToolkitFirstReply,
+  isAffiliateItemType,
   matchRelevantToolkitItems,
   resolveToolkitEntitlements,
   sanitizePlainText,
-  sanitizeSlug,
   suggestToolkitItemFields,
   toPublicToolkitPayload,
   validateHandle,
@@ -36,6 +38,9 @@ const VALID_CLICK_SOURCES = new Set<ToolkitClickSource>([
   "profile",
   "direct",
 ]);
+
+const AUTOMATED_BOT_UA_PATTERN = /(bot|crawler|spider|headless|curl|wget|python-requests|scrapy|slurp|bingpreview)/i;
+const EPHEMERAL_RATE_SALT = randomUUID();
 
 export function createCreatorToolkitRouter(
   db: Firestore | null,
@@ -63,6 +68,7 @@ export function createCreatorToolkitRouter(
     if (msg === "NOT_FOUND") return res.status(404).json({ error: "Toolkit item not found." });
     if (msg.startsWith("FORBIDDEN:")) return res.status(403).json({ error: msg.slice(10).trim() });
     if (msg.startsWith("LIMIT:")) return res.status(403).json({ error: msg.slice(6).trim(), code: "ENTITLEMENT_LIMIT" });
+    if (msg.startsWith("FREQUENCY:")) return res.status(429).json({ error: msg.slice(10).trim(), code: "FREQUENCY_LIMIT" });
     if (msg.startsWith("CONFLICT:")) return res.status(409).json({ error: msg.slice(9).trim() });
     if (msg.startsWith("INVALID:")) return res.status(400).json({ error: msg.slice(8).trim() });
     return res.status(500).json({ error: "Creator Toolkit operation failed. Please retry." });
@@ -83,7 +89,7 @@ export function createCreatorToolkitRouter(
       ]);
       const activeCount = items.filter(i => i.active).length;
       const entitlements = await getEntitlementSummary(uid, activeCount);
-      const analytics = computeToolkitAnalytics(toolkit, items, events);
+      const analytics = computeToolkitAnalytics(toolkit, items, events, entitlements.advancedAnalyticsEnabled);
       res.json({ toolkit, items, entitlements, analytics });
     } catch (e) {
       handleErr(res, e);
@@ -113,13 +119,16 @@ export function createCreatorToolkitRouter(
         DEFAULT_AFFILIATE_DISCLOSURE;
 
       if (visibility === "published") {
-        // Mandatory affiliate disclosure enforcement before publishing
+        // Mandatory affiliate disclosure enforcement before publishing (covers both affiliate_tool & partner_offer)
         const missingDisclosure = items.find(
-          i => i.active && i.affiliateDisclosureRequired && !(i.disclosureText?.trim() || defaultDisclosure.trim())
+          i =>
+            i.active &&
+            (i.affiliateDisclosureRequired || isAffiliateItemType(i.type)) &&
+            !(i.disclosureText?.trim() || defaultDisclosure.trim())
         );
         if (missingDisclosure) {
           throw new Error(
-            `INVALID: Item "${missingDisclosure.title}" is marked as an affiliate link and requires disclosure text before publishing.`
+            `INVALID: Item "${missingDisclosure.title}" is marked as an affiliate/partner offer and requires disclosure text before publishing.`
           );
         }
       }
@@ -154,8 +163,11 @@ export function createCreatorToolkitRouter(
         visibility,
         defaultDisclosure,
         recommendationFrequency: freq,
+        recentRecommendationUses: existing?.recentRecommendationUses || [],
         showThreadsWorksCta: body.showThreadsWorksCta !== undefined ? Boolean(body.showThreadsWorksCta) : (existing?.showThreadsWorksCta ?? true),
         pageViews: existing?.pageViews || 0,
+        totalClicks: existing?.totalClicks || 0,
+        clicksBySourceAggregate: existing?.clicksBySourceAggregate || {},
         createdAt: existing?.createdAt || now,
         updatedAt: now,
         publishedAt: visibility === "published" ? (existing?.publishedAt || now) : existing?.publishedAt || null,
@@ -207,16 +219,22 @@ export function createCreatorToolkitRouter(
       if (!title) throw new Error("INVALID: Item title is required.");
 
       const type = validateItemType(body.type);
-      const affiliateDisclosureRequired =
-        type === "affiliate_tool" ? true : Boolean(body.affiliateDisclosureRequired);
+      const affiliateDisclosureRequired = isAffiliateItemType(type)
+        ? true
+        : Boolean(body.affiliateDisclosureRequired);
       const disclosureText = sanitizePlainText(
-        body.disclosureText || (affiliateDisclosureRequired ? toolkit.defaultDisclosure : ""),
+        body.disclosureText !== undefined
+          ? body.disclosureText
+          : affiliateDisclosureRequired
+            ? toolkit.defaultDisclosure
+            : "",
         400
       );
       if (affiliateDisclosureRequired && !disclosureText) {
-        throw new Error("INVALID: Affiliate items require disclosure text.");
+        throw new Error("INVALID: Affiliate and partner offer items require disclosure text.");
       }
 
+      const publicSlug = ensureUniqueItemSlug(body.publicSlug || title, existingItems);
       const now = new Date().toISOString();
       const item: ToolkitItem = {
         id: `tki-${randomUUID().slice(0, 12)}`,
@@ -225,7 +243,7 @@ export function createCreatorToolkitRouter(
         type,
         title,
         destinationUrl: urlCheck.url,
-        publicSlug: sanitizeSlug(body.publicSlug || title),
+        publicSlug,
         category: sanitizePlainText(body.category || "Tools", 48) || "Tools",
         tags: Array.isArray(body.tags)
           ? body.tags.map((t: unknown) => sanitizePlainText(t, 32)).filter(Boolean).slice(0, 8)
@@ -296,24 +314,30 @@ export function createCreatorToolkitRouter(
       }
 
       const nextType = body.type !== undefined ? validateItemType(body.type) : found.type;
-      const nextAffiliate =
-        nextType === "affiliate_tool"
-          ? true
-          : body.affiliateDisclosureRequired !== undefined
-            ? Boolean(body.affiliateDisclosureRequired)
-            : found.affiliateDisclosureRequired;
+      const nextAffiliate = isAffiliateItemType(nextType)
+        ? true
+        : body.affiliateDisclosureRequired !== undefined
+          ? Boolean(body.affiliateDisclosureRequired)
+          : found.affiliateDisclosureRequired;
       const nextDisclosure = sanitizePlainText(
         body.disclosureText !== undefined ? body.disclosureText : found.disclosureText,
         400
       );
       if (nextAffiliate && !nextDisclosure) {
-        throw new Error("INVALID: Affiliate items require disclosure text.");
+        throw new Error("INVALID: Affiliate and partner offer items require disclosure text.");
       }
+
+      const nextTitle = body.title !== undefined ? sanitizePlainText(body.title, 100) || found.title : found.title;
+      const nextSlug =
+        typeof body.publicSlug === "string" && body.publicSlug.trim()
+          ? ensureUniqueItemSlug(body.publicSlug, existingItems, found.id)
+          : found.publicSlug;
 
       const updated: ToolkitItem = {
         ...found,
         type: nextType,
-        title: body.title !== undefined ? sanitizePlainText(body.title, 100) || found.title : found.title,
+        title: nextTitle,
+        publicSlug: nextSlug,
         destinationUrl,
         category: body.category !== undefined ? sanitizePlainText(body.category, 48) || found.category : found.category,
         tags:
@@ -379,9 +403,15 @@ export function createCreatorToolkitRouter(
     }
   });
 
+  // Entitlement-enforced AI field suggestions (Pro / Bundle / Owner only)
   router.post("/suggest-fields", async (req, res) => {
     try {
-      await requireUser(req);
+      const { uid } = await requireUser(req);
+      const items = await store.listItems(uid);
+      const entitlements = await getEntitlementSummary(uid, items.filter(i => i.active).length);
+      if (!entitlements.aiSuggestionsEnabled) {
+        throw new Error("LIMIT: AI field suggestions are available on Pro and Bundle plans.");
+      }
       const body = req.body || {};
       const suggestion = await suggestToolkitItemFields({
         url: String(body.url || ""),
@@ -419,6 +449,16 @@ export function createCreatorToolkitRouter(
       const { uid } = await requireUser(req);
       const toolkit = await store.getToolkitByOwner(uid);
       if (!toolkit) throw new Error("INVALID: Create your Creator Toolkit first.");
+
+      // Enforce recommendation frequency guard unless explicitly overridden
+      const freqCheck = checkRecommendationFrequencyLimit(
+        toolkit.recommendationFrequency,
+        toolkit.recentRecommendationUses || []
+      );
+      if (!freqCheck.allowed && !req.body?.overrideFrequency) {
+        throw new Error(`FREQUENCY:${freqCheck.reason}`);
+      }
+
       const items = await store.listItems(uid);
       const linkMode = req.body?.linkMode === "specific_item" ? "specific_item" : "toolkit_page";
       const item =
@@ -429,16 +469,33 @@ export function createCreatorToolkitRouter(
         ? req.body.origin.replace(/\/+$/, "")
         : "https://threadsworks.com";
       const publicToolkitUrl = `${origin}/toolkit/${toolkit.handle}`;
+      const source: ToolkitClickSource = VALID_CLICK_SOURCES.has(req.body?.source)
+        ? req.body.source
+        : "first_reply";
+      const sourcePostId = typeof req.body?.sourcePostId === "string" ? req.body.sourcePostId.trim().slice(0, 120) : undefined;
 
       const result = await generateToolkitFirstReply({
         postText: String(req.body?.postText || ""),
         linkMode,
         publicToolkitUrl,
+        origin,
+        handle: toolkit.handle,
+        source,
+        sourcePostId,
         item,
         defaultDisclosure: toolkit.defaultDisclosure,
         creatorVoice: typeof req.body?.creatorVoice === "string" ? req.body.creatorVoice : undefined,
       });
-      res.json(result);
+
+      // Persist usage timestamp for recommendation frequency guard
+      const nextUses = [new Date().toISOString(), ...(toolkit.recentRecommendationUses || [])].slice(0, 30);
+      await store.saveToolkit({
+        ...toolkit,
+        recentRecommendationUses: nextUses,
+        updatedAt: new Date().toISOString(),
+      });
+
+      res.json({ ...result, frequencyUsage: { usedInWindow: freqCheck.usedInWindow + 1, limit: freqCheck.limit } });
     } catch (e) {
       handleErr(res, e);
     }
@@ -449,20 +506,39 @@ export function createCreatorToolkitRouter(
 
 /**
  * Public unauthenticated read-only router for published Creator Toolkits and click tracking.
- * Never returns draft toolkits or private owner data.
+ * Uses ephemeral per-visitor hashed rate limiting (no raw IP persisted) on BOTH click & redirect routes.
  */
 export function createPublicToolkitRouter(store: CreatorToolkitStore) {
   const router = Router();
-  const clickRateWindow = new Map<string, { count: number; resetAt: number }>();
+  const visitorRateWindow = new Map<string, { count: number; resetAt: number }>();
 
-  const checkClickRateLimit = (key: string): boolean => {
+  const getEphemeralVisitorKey = (req: Request, handle: string): string => {
+    const rawIp = req.ip || req.socket?.remoteAddress || "unknown";
+    const ua = String(req.headers["user-agent"] || "").slice(0, 120);
+    const hash = createHash("sha256").update(`${EPHEMERAL_RATE_SALT}:${rawIp}:${ua}`).digest("hex").slice(0, 16);
+    return `${handle}:${hash}`;
+  };
+
+  const isAutomatedBot = (req: Request): boolean => {
+    const ua = String(req.headers["user-agent"] || "");
+    return Boolean(ua && AUTOMATED_BOT_UA_PATTERN.test(ua));
+  };
+
+  const checkVisitorRateLimit = (req: Request, handle: string, maxPerMinute = 20): boolean => {
+    const key = getEphemeralVisitorKey(req, handle);
     const now = Date.now();
-    const cur = clickRateWindow.get(key);
+    // Periodically prune expired keys to keep memory bounded
+    if (visitorRateWindow.size > 5000) {
+      for (const [k, v] of visitorRateWindow.entries()) {
+        if (now > v.resetAt) visitorRateWindow.delete(k);
+      }
+    }
+    const cur = visitorRateWindow.get(key);
     if (!cur || now > cur.resetAt) {
-      clickRateWindow.set(key, { count: 1, resetAt: now + 60_000 });
+      visitorRateWindow.set(key, { count: 1, resetAt: now + 60_000 });
       return true;
     }
-    if (cur.count >= 60) return false;
+    if (cur.count >= maxPerMinute) return false;
     cur.count += 1;
     return true;
   };
@@ -474,7 +550,9 @@ export function createPublicToolkitRouter(store: CreatorToolkitStore) {
         return res.status(404).json({ error: "Toolkit not found." });
       }
       const items = await store.listItems(toolkit.ownerId);
-      await store.incrementPageViews(toolkit.ownerId).catch(() => {});
+      if (!isAutomatedBot(req) && checkVisitorRateLimit(req, `view:${toolkit.handle}`, 30)) {
+        await store.incrementPageViews(toolkit.ownerId).catch(() => {});
+      }
       res.setHeader("Cache-Control", "public, max-age=30, must-revalidate");
       return res.json({ toolkit: toPublicToolkitPayload(toolkit, items) });
     } catch {
@@ -485,7 +563,7 @@ export function createPublicToolkitRouter(store: CreatorToolkitStore) {
   router.post("/:handle/click", async (req, res) => {
     try {
       const handle = String(req.params.handle || "");
-      if (!checkClickRateLimit(`click:${handle}`)) {
+      if (!checkVisitorRateLimit(req, `click:${handle}`, 20)) {
         return res.status(429).json({ error: "Too many requests." });
       }
       const toolkit = await store.getToolkitByHandle(handle);
@@ -496,6 +574,10 @@ export function createPublicToolkitRouter(store: CreatorToolkitStore) {
       const items = await store.listItems(toolkit.ownerId);
       const item = items.find(i => i.id === itemId && i.active);
       if (!item) return res.status(404).json({ error: "Item not found." });
+
+      if (isAutomatedBot(req)) {
+        return res.json({ recorded: false });
+      }
 
       const source: ToolkitClickSource = VALID_CLICK_SOURCES.has(req.body?.source)
         ? req.body.source
@@ -516,10 +598,11 @@ export function createPublicToolkitRouter(store: CreatorToolkitStore) {
     }
   });
 
-  // Transparent tracked redirect preserving original destination (no cloaking by default)
+  // Transparent tracked redirect with per-visitor rate limiting and bot write protection
   router.get("/:handle/go/:itemSlug", async (req, res) => {
     try {
-      const toolkit = await store.getToolkitByHandle(req.params.handle);
+      const handle = String(req.params.handle || "");
+      const toolkit = await store.getToolkitByHandle(handle);
       if (!toolkit || toolkit.visibility !== "published") {
         return res.status(404).send("Not found");
       }
@@ -533,16 +616,19 @@ export function createPublicToolkitRouter(store: CreatorToolkitStore) {
       const sourceParam = String(req.query.source || "direct") as ToolkitClickSource;
       const source: ToolkitClickSource = VALID_CLICK_SOURCES.has(sourceParam) ? sourceParam : "direct";
 
-      await store
-        .recordClick(toolkit.ownerId, {
-          id: `clk-${randomUUID().slice(0, 12)}`,
-          toolkitId: toolkit.id,
-          itemId: item.id,
-          source,
-          ...(typeof req.query.postId === "string" ? { sourcePostId: req.query.postId.slice(0, 120) } : {}),
-          createdAt: new Date().toISOString(),
-        })
-        .catch(() => {});
+      // Rate-limit & bot-filter Firestore click writes while still safely redirecting human visitors
+      if (!isAutomatedBot(req) && checkVisitorRateLimit(req, `go:${handle}`, 20)) {
+        await store
+          .recordClick(toolkit.ownerId, {
+            id: `clk-${randomUUID().slice(0, 12)}`,
+            toolkitId: toolkit.id,
+            itemId: item.id,
+            source,
+            ...(typeof req.query.postId === "string" ? { sourcePostId: req.query.postId.slice(0, 120) } : {}),
+            createdAt: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
 
       return res.redirect(302, urlCheck.url);
     } catch {

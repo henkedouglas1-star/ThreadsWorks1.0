@@ -68,8 +68,11 @@ export interface CreatorToolkit {
   visibility: ToolkitVisibility;
   defaultDisclosure: string;
   recommendationFrequency: ToolkitRecommendationFrequency;
+  recentRecommendationUses?: string[];
   showThreadsWorksCta: boolean;
   pageViews: number;
+  totalClicks?: number;
+  clicksBySourceAggregate?: Partial<Record<ToolkitClickSource, number>>;
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;
@@ -115,6 +118,7 @@ export interface ToolkitAnalyticsSummary {
   pageViews: number;
   totalClicks: number;
   clickThroughRatePct: number;
+  advancedAnalyticsLocked?: boolean;
   topItem: { id: string; title: string; clicks: number } | null;
   topCategory: { category: string; clicks: number } | null;
   clicksBySource: Record<ToolkitClickSource, number>;

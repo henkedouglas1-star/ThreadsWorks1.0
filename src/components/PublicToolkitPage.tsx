@@ -61,9 +61,24 @@ export default function PublicToolkitPage({ handle, onNavigate }: PublicToolkitP
     return Array.from(map.entries());
   }, [toolkit, featuredItem]);
 
+  const attribution = useMemo(() => {
+    if (typeof window === "undefined") return { source: "toolkit_page", postId: "" };
+    const params = new URLSearchParams(window.location.search);
+    const rawSource = params.get("source") || "toolkit_page";
+    const allowed = new Set(["toolkit_page", "first_reply", "post", "profile", "direct"]);
+    return {
+      source: allowed.has(rawSource) ? rawSource : "toolkit_page",
+      postId: (params.get("postId") || "").slice(0, 120),
+    };
+  }, []);
+
   const trackClick = (item: PublicToolkitPayload["items"][number]) => {
     if (!toolkit) return;
-    const payload = JSON.stringify({ itemId: item.id, source: "toolkit_page" });
+    const payload = JSON.stringify({
+      itemId: item.id,
+      source: attribution.source,
+      ...(attribution.postId ? { sourcePostId: attribution.postId } : {}),
+    });
     if (navigator.sendBeacon) {
       navigator.sendBeacon(
         `/api/public/toolkit/${encodeURIComponent(toolkit.handle)}/click`,
@@ -82,7 +97,9 @@ export default function PublicToolkitPage({ handle, onNavigate }: PublicToolkitP
   const resolveItemHref = (item: PublicToolkitPayload["items"][number]) => {
     if (!toolkit) return item.destinationUrl;
     if (item.trackingMode === "tracked") {
-      return `/api/public/toolkit/${encodeURIComponent(toolkit.handle)}/go/${encodeURIComponent(item.publicSlug)}?source=toolkit_page`;
+      const qs = new URLSearchParams({ source: attribution.source });
+      if (attribution.postId) qs.set("postId", attribution.postId);
+      return `/api/public/toolkit/${encodeURIComponent(toolkit.handle)}/go/${encodeURIComponent(item.publicSlug)}?${qs.toString()}`;
     }
     return item.destinationUrl;
   };
