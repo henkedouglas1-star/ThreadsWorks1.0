@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, memo } from "react";
+import React, { useState, useEffect, useCallback, useRef, memo } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { auth } from "../firebase";
+import { THREADSWORKS_PLAN_CONFIG } from "../config/threadsWorksPlans";
 import {
   CommerceClientError,
   fetchCheckoutSessionStatus,
@@ -162,7 +163,9 @@ const PricingView = memo(function PricingView({ subscriptionStatus }: PricingVie
     };
   }, [currentUser, loadCommerceData]);
 
-  const handleCheckout = async (
+  const trialAutoResumeRef = useRef(false);
+
+  const handleCheckout = useCallback(async (
     planId: string,
     billingInterval: "monthly" | "yearly" | "one_time"
   ) => {
@@ -186,7 +189,48 @@ const PricingView = memo(function PricingView({ subscriptionStatus }: PricingVie
       }
       setCheckoutPlanId(null);
     }
-  };
+  }, []);
+
+  // Automatically resume intended Pro trial checkout after login/signup for eligible Free users
+  useEffect(() => {
+    if (!currentUser || loading || trialAutoResumeRef.current) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("start_trial") !== "pro") return;
+
+    trialAutoResumeRef.current = true;
+    const rawInterval = (params.get("interval") || "monthly").toLowerCase();
+    const billingInterval: "monthly" | "yearly" =
+      rawInterval === "annual" || rawInterval === "yearly" ? "yearly" : "monthly";
+
+    // Clean start_trial param immediately so refresh never re-triggers checkout
+    params.delete("start_trial");
+    params.delete("interval");
+    const cleanSearch = params.toString();
+    window.history.replaceState(null, "", cleanSearch ? `${window.location.pathname}?${cleanSearch}` : window.location.pathname);
+
+    const ent = summary?.entitlements;
+    const alreadyPro = Boolean(
+      ent?.isProSubscriber ||
+      ent?.isBundleSubscriber ||
+      ent?.isOwner ||
+      (ent?.activePlanIds || []).includes("threadsworks-pro")
+    );
+
+    if (alreadyPro) {
+      setStatusNotice({
+        tone: "info",
+        message: "You already have active ThreadsWorks Pro access. Use Manage Subscription below to manage your plan.",
+      });
+      return;
+    }
+
+    const activePlans = summary?.plans?.length ? summary.plans : publicPlans;
+    const proPlan = activePlans.find((p) => p.id === "threadsworks-pro");
+    if (proPlan?.checkoutReady) {
+      void handleCheckout("threadsworks-pro", billingInterval);
+    }
+  }, [currentUser, loading, summary, publicPlans, handleCheckout]);
 
   const handleManageBilling = async () => {
     setErrorMsg(null);
@@ -212,9 +256,9 @@ const PricingView = memo(function PricingView({ subscriptionStatus }: PricingVie
   const hasPaidSubscriptions = subscriptions.some((s) => s.active) || activePlanIds.length > 0;
   const hasBillingPortal = Boolean(summary?.hasBillingPortal);
   const freeAllowances = summary?.freeAllowances ?? {
-    aiGenerationsPerMonth: 15,
-    scheduledPostsPerDay: 5,
-    productWorksGenerationsPerMonth: 1,
+    aiGenerationsPerMonth: THREADSWORKS_PLAN_CONFIG.free.generatedPostsPerMonth,
+    scheduledPostsPerDay: THREADSWORKS_PLAN_CONFIG.free.scheduledPostsPerDay,
+    productWorksGenerationsPerMonth: THREADSWORKS_PLAN_CONFIG.free.productWorksGenerationsPerMonth,
   };
 
   return (

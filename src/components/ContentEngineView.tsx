@@ -3779,10 +3779,10 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
               </div>
               <div className="space-y-0.5 text-left">
                 <p className="!text-left !mx-0 text-xs font-bold text-text-primary">
-                  Free Generation Limit Reached (150/150)
+                  Free Generation Limit Reached (15/15)
                 </p>
                 <p className="!text-left !mx-0 text-[11px] text-status-danger-text font-medium">
-                  You've used all 150 Free AI generations this month. Upgrade for unlimited access.
+                  You've used all 15 Free generated posts this month. Start your 7-day Pro trial for unlimited posts and all Pro features.
                 </p>
               </div>
             </div>
@@ -3793,7 +3793,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
               className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold py-2 text-xs transition duration-150 cursor-pointer shadow-lg shadow-purple-500/20"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Upgrade to Pro for Unlimited Generations</span>
+              <span>Start your 7-day Pro trial</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>

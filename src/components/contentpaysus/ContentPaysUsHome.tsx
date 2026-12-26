@@ -9,10 +9,11 @@ import {
   getAvailabilityTextClass
 } from "../../data/contentPaysUsRegistry";
 import { PermanentCategoryBar } from "./PermanentCategoryBar";
+import { THREADSWORKS_PLAN_CONFIG } from "../../config/threadsWorksPlans";
 
 interface ContentPaysUsHomeProps {
   onNavigate: (route: string) => void;
-  onOpenAuth?: (mode: "signin" | "signup") => void;
+  onOpenAuth?: (mode: "signin" | "signup", targetNext?: string) => void;
   isAuthenticated?: boolean;
 }
 
@@ -114,7 +115,7 @@ const CUSTOMER_GOALS: CustomerGoal[] = [
   {
     number: "10",
     goal: "Save time with AI.",
-    outcome: "Write faster in your authentic voice with 60 free monthly Threads posts and reusable Shared Intelligence.",
+    outcome: `Write faster in your authentic voice with ${THREADSWORKS_PLAN_CONFIG.free.shortAllowanceLabel} and reusable Shared Intelligence.`,
     destinationLabel: "Open ThreadsWorks",
     path: "/create",
     availability: "Available"
@@ -242,6 +243,19 @@ export function ContentPaysUsHome({
     }
   };
 
+  const handleStartProTrial = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    const targetPath = THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly;
+    if (isAuthenticated) {
+      onNavigate(targetPath);
+    } else if (onOpenAuth) {
+      onOpenAuth("signup", targetPath);
+    } else {
+      onNavigate(targetPath);
+    }
+  };
+
   return (
     <div className="divide-y divide-slate-200/80 dark:divide-zinc-800/80">
       {/* 1. HERO SECTION — Customer Outcome First */}
@@ -268,20 +282,28 @@ export function ContentPaysUsHome({
               Create · Organize · Publish
             </p>
 
-            <div className="mt-9 flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5">
+            <div className="mt-9 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3.5">
               <a
                 href={isAuthenticated ? "/workspace" : "/?auth=signup"}
                 onClick={handlePrimaryCta}
                 id="hero-get-started-cta"
                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white transition-colors"
               >
-                {isAuthenticated ? "Open Your Workspace" : "Get Started Free"}
+                {isAuthenticated ? "Open Your Workspace" : THREADSWORKS_PLAN_CONFIG.free.ctaLabel}
                 <ArrowRight className="h-4 w-4" />
+              </a>
+              <a
+                href={THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly}
+                onClick={handleStartProTrial}
+                id="hero-start-pro-trial-cta"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg text-sm font-semibold border border-indigo-300 dark:border-indigo-500/60 bg-indigo-50/80 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
+              >
+                {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
               </a>
               <a
                 href="/ai-threads-post-generator"
                 onClick={(e) => handleLink(e, "/ai-threads-post-generator")}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg text-sm font-semibold border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors"
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg text-sm font-semibold border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors"
               >
                 Explore ThreadsWorks
               </a>
@@ -290,7 +312,7 @@ export function ContentPaysUsHome({
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-zinc-400">
               <span className="inline-flex items-center gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
-                <strong className="font-semibold text-slate-900 dark:text-zinc-200">ThreadsWorks:</strong> Available today (60 free posts/month)
+                <strong className="font-semibold text-slate-900 dark:text-zinc-200">ThreadsWorks:</strong> Available today ({THREADSWORKS_PLAN_CONFIG.free.shortAllowanceLabel})
               </span>
 
               <a
@@ -301,6 +323,98 @@ export function ContentPaysUsHome({
                 Existing ThreadsWorks user? Launch Workspace <ArrowRight className="h-3 w-3" />
               </a>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 1B. FREE VS PRO PLANS — Canonical Allowances & 7-Day Pro Trial */}
+      <section id="plans" className="bg-[#fafaf9] dark:bg-[#0e0e13]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-18">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-indigo-700 dark:text-indigo-400">
+              Simple, Transparent Plans
+            </p>
+            <h2 className="mt-2.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+              Start Free or Try ThreadsWorks Pro Free for 7 Days
+            </h2>
+          </div>
+
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* FREE CARD */}
+            <article className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111116] p-6 sm:p-7 flex flex-col justify-between gap-6">
+              <div>
+                <p className="font-mono text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  {THREADSWORKS_PLAN_CONFIG.free.name}
+                </p>
+                <p className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+                  {THREADSWORKS_PLAN_CONFIG.free.priceLabel}
+                </p>
+                <ul className="mt-5 space-y-2.5 text-sm text-slate-700 dark:text-zinc-300">
+                  <li className="flex items-start gap-2.5">
+                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel}</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{THREADSWORKS_PLAN_CONFIG.free.dailyScheduleLabel}</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{THREADSWORKS_PLAN_CONFIG.free.creditCardDisclosure}</span>
+                  </li>
+                </ul>
+              </div>
+              <a
+                href={isAuthenticated ? "/workspace" : "/?auth=signup"}
+                onClick={handlePrimaryCta}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-zinc-700 bg-slate-900 dark:bg-zinc-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 dark:hover:bg-zinc-700 transition-colors"
+              >
+                {THREADSWORKS_PLAN_CONFIG.free.ctaLabel}
+              </a>
+            </article>
+
+            {/* PRO CARD */}
+            <article className="rounded-2xl border-2 border-indigo-500/70 dark:border-indigo-500/60 bg-white dark:bg-[#111116] p-6 sm:p-7 flex flex-col justify-between gap-6">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+                    PRO
+                  </p>
+                  <span className="rounded-full bg-indigo-100 dark:bg-indigo-950/80 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                    {THREADSWORKS_PLAN_CONFIG.pro.trialLabel}
+                  </span>
+                </div>
+                <p className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+                  {THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}
+                </p>
+                <ul className="mt-5 space-y-2.5 text-sm text-slate-700 dark:text-zinc-300">
+                  <li className="flex items-start gap-2.5">
+                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{THREADSWORKS_PLAN_CONFIG.pro.trialLabel}</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>Unlimited generated posts, subject to existing usage safeguards</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>All existing Pro features</span>
+                  </li>
+                </ul>
+              </div>
+              <div className="space-y-2">
+                <a
+                  href={THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly}
+                  onClick={handleStartProTrial}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 px-5 py-2.5 text-sm font-semibold text-white transition-colors"
+                >
+                  {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
+                </a>
+                <p className="text-[11px] leading-snug text-slate-600 dark:text-zinc-400">
+                  {THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure}
+                </p>
+              </div>
+            </article>
           </div>
         </div>
       </section>

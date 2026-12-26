@@ -1298,7 +1298,7 @@ function MainApp() {
     let content = (
       <ContentPaysUsHome
         onNavigate={handlePublicNavigate}
-        onOpenAuth={(mode) => openAuthPortal(mode)}
+        onOpenAuth={(mode, targetNext) => openAuthPortal(mode, targetNext)}
         isAuthenticated={Boolean(user)}
       />
     );
@@ -1401,7 +1401,7 @@ function MainApp() {
       <PublicMarketingPage
         route={publicMarketingRoute}
         onNavigate={handlePublicNavigate}
-        onOpenAuth={(mode) => openAuthPortal(mode)}
+        onOpenAuth={(mode, targetNext) => openAuthPortal(mode, targetNext)}
       />
     );
   }

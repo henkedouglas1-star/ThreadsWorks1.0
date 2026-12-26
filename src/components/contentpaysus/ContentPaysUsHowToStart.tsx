@@ -581,10 +581,10 @@ export function ContentPaysUsHowToStart({
               Free Starter Allowance
             </dt>
             <dd className="mt-1 text-2xl font-extrabold text-slate-950 dark:text-white">
-              60+ Posts
+              15 Posts
             </dd>
             <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-              15 generated posts/mo · 5 scheduled/day
+              15 free generated posts/mo · 5 scheduled/day
             </p>
           </div>
         </dl>

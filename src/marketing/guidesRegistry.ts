@@ -343,7 +343,7 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
       "how-to-stay-consistent-on-threads-working-full-time"
     ],
     ctaHeading: "Automate the busywork, keep the human voice",
-    ctaBody: "Start free on ThreadsWorks with 150 monthly AI generations and up to 5 scheduled posts per day.",
+    ctaBody: "Start free on ThreadsWorks with 15 free generated posts per month and up to 5 scheduled Threads posts per day—no credit card required.",
     ctaLabel: "Generate My Posts Free",
     ctaPath: "/create"
   },

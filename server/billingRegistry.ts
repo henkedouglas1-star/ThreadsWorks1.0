@@ -1,4 +1,5 @@
 import { CONTENT_PAYS_US_APPS } from "../src/data/contentPaysUsRegistry";
+import { THREADSWORKS_PLAN_CONFIG } from "../src/config/threadsWorksPlans";
 import { MEMBERSHIP_STRIPE_IDS } from "./membershipStripeConfig";
 import type {
   CommerceAvailabilityStatus,
@@ -22,12 +23,12 @@ export interface BillingPlanDefinition {
   bundleEligible?: boolean;
 }
 
-export const PRO_TRIAL_DAYS = 7;
+export const PRO_TRIAL_DAYS = THREADSWORKS_PLAN_CONFIG.pro.trialDays;
 
 export const FREE_PLAN_ALLOWANCES: FreePlanAllowances = {
-  aiGenerationsPerMonth: 15,
-  scheduledPostsPerDay: 5,
-  productWorksGenerationsPerMonth: 1,
+  aiGenerationsPerMonth: THREADSWORKS_PLAN_CONFIG.free.generatedPostsPerMonth,
+  scheduledPostsPerDay: THREADSWORKS_PLAN_CONFIG.free.scheduledPostsPerDay,
+  productWorksGenerationsPerMonth: THREADSWORKS_PLAN_CONFIG.free.productWorksGenerationsPerMonth,
 };
 
 // Verified Stripe default price IDs for established plans.
@@ -74,11 +75,11 @@ export function getBillingRegistry(): readonly BillingPlanDefinition[] {
   const plans: BillingPlanDefinition[] = [
     {
       id: "threadsworks-pro",
-      name: "ThreadsWorks Pro",
+      name: THREADSWORKS_PLAN_CONFIG.pro.name,
       type: "pro",
       appId: "threadsworks",
-      monthlyCents: 700,
-      annualCents: 5900,
+      monthlyCents: THREADSWORKS_PLAN_CONFIG.pro.monthlyCents,
+      annualCents: THREADSWORKS_PLAN_CONFIG.pro.annualCents,
       stripePriceIdEnv: "STRIPE_MONTHLY_PRICE_ID",
       stripeAnnualPriceIdEnv: "STRIPE_YEARLY_PRICE_ID",
       defaultPriceId: DEFAULT_BILLING_PRICES["threadsworks-pro"],

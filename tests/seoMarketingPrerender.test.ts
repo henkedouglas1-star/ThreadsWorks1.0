@@ -90,8 +90,9 @@ test("homepage renders customer-outcome hero, connected journey, ThreadsWorks fr
     html,
     /Create · Organize · Publish/
   );
-  assert.match(html, /60 FREE POSTS EVERY MONTH ON THREADSWORKS\./);
-  assert.match(html, /GET STARTED FREE/);
+  assert.match(html, /15 FREE GENERATED POSTS EVERY MONTH ON THREADSWORKS\./);
+  assert.match(html, /Get Started Free/);
+  assert.match(html, /Start your 7-day Pro trial/);
 
   // 8-stage connected journey + origin story + mission
   assert.match(html, /Learn → Identify → Build → Attract → Connect → Sell → Deliver → Grow/);
@@ -128,7 +129,7 @@ test("homepage renders customer-outcome hero, connected journey, ThreadsWorks fr
 
   // Free plan matches verified live backend limit (15 monthly generated posts / 5 daily scheduled posts)
   assert.equal(FREE_MONTHLY_GENERATION_LIMIT, 15);
-  assert.match(html, /60 FREE POSTS\. EVERY MONTH\./);
+  assert.match(html, /15 FREE GENERATED POSTS\. EVERY MONTH\./);
   assert.match(html, /15 free generated posts every month/);
   assert.match(html, /Up to 5 scheduled Meta Threads posts per day/);
 });
