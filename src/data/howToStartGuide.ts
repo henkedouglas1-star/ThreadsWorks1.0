@@ -127,7 +127,7 @@ export const GETTING_STARTED_ITEMS: ReadonlyArray<GettingStartedItem> = [
     summary:
       "Start on the Free plan and upgrade only when your publishing volume or ecosystem needs grow.",
     details: [
-      "Free ($0/month): Includes 150 AI generations per month (room for 60+ posts plus revisions), up to 5 scheduled Meta Threads posts per day, direct OAuth publishing, Creator Context, Content Library, and free Academy access.",
+      "Free ($0/month): Includes 15 generated posts per month, up to 5 scheduled Meta Threads posts per day, direct OAuth publishing, Creator Context, Content Library, and free Academy access.",
       "ThreadsWorks Pro ($7/month or $59/year): Unlocks unlimited AI content generations and unlimited daily scheduled Meta Threads posts.",
       "ContentPaysClub ($29/month) and ContentPaysBundle ($100/month) are listed in the membership catalog with gated checkout as additional ecosystem offerings expand."
     ],
@@ -535,7 +535,7 @@ export const HOW_TO_START_FAQS: ReadonlyArray<TutorialFaqItem> = [
   {
     question: "What are the daily scheduling and monthly generation limits on the Free plan?",
     answer:
-      "The Free plan includes 150 AI generations per month (room for 60+ finished posts plus revisions) and up to 5 scheduled Meta Threads posts per day—with no credit card required. ThreadsWorks Pro ($7/month or $59/year) unlocks unlimited AI generations and unlimited daily scheduled posts."
+      "The Free plan includes 15 generated posts per month and up to 5 scheduled Meta Threads posts per day—with no credit card required. ThreadsWorks Pro ($7/month or $59/year) starts with a 7-day free trial and unlocks unlimited AI generations and unlimited daily scheduled posts."
   },
   {
     question: "How do ContentPaysClub and ContentPaysBundle memberships work right now?",

@@ -4,9 +4,9 @@ import { getUserEntitlements } from "./entitlementService";
 
 /**
  * Free plan monthly AI content generation limit constant.
- * Canonical product limit: 150 AI content generations per month.
+ * Canonical product limit: 15 generated posts per month.
  */
-export const FREE_MONTHLY_GENERATION_LIMIT = 150;
+export const FREE_MONTHLY_GENERATION_LIMIT = 15;
 
 /**
  * Master list of accounts with permanent application-level Pro / Premium access entitlement.
@@ -53,6 +53,22 @@ function pruneSettledReservations(now: number = Date.now()): void {
       settledReservations.delete(key);
     }
   }
+}
+
+function resolveReservationUnits(reservationId?: string, explicitUnits?: number): number {
+  if (typeof explicitUnits === "number" && Number.isFinite(explicitUnits) && explicitUnits >= 1) {
+    return Math.floor(explicitUnits);
+  }
+  if (reservationId) {
+    const match = reservationId.match(/_u(\d+)$/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed) && parsed >= 1) {
+        return Math.floor(parsed);
+      }
+    }
+  }
+  return 1;
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallbackValue: T): Promise<T> {
@@ -194,13 +210,13 @@ export interface GenerationLimitCheckResult {
 }
 
 export const CANONICAL_LIMIT_REACHED_MESSAGE =
-  "You've used all 150 Free AI content generations this month.";
+  "You've used all 15 Free generated posts this month. Start your 7-day Pro trial for unlimited posts and all Pro features.";
 
 export function formatGenerationsRemaining(remaining: number): string {
   if (remaining <= 0) {
     return CANONICAL_LIMIT_REACHED_MESSAGE;
   }
-  return `${remaining} of 150 generations remaining this month`;
+  return `${remaining} of ${FREE_MONTHLY_GENERATION_LIMIT} posts remaining this month`;
 }
 
 /**
@@ -268,8 +284,10 @@ export async function checkAndReserveGeneration(
   serverDb: Firestore,
   userId: string,
   email?: string,
-  authenticated = false
+  authenticated = false,
+  requestedUnits = 1
 ): Promise<GenerationLimitCheckResult> {
+  const units = Math.max(1, Math.floor(Number(requestedUnits) || 1));
   const currentPeriod = getCurrentMonthPeriodKey();
   const isPro = await isUserPro(serverDb, userId, email, authenticated);
 
@@ -291,21 +309,21 @@ export async function checkAndReserveGeneration(
   if (effectiveUserId === "anonymous") {
     // Fast in-memory usage tracking for anonymous sessions without Firestore gRPC delays
     const count = anonymousUsageMap.get(currentPeriod) || 0;
-    if (count >= FREE_MONTHLY_GENERATION_LIMIT) {
+    if (count + units > FREE_MONTHLY_GENERATION_LIMIT) {
       return {
         allowed: false,
         isPro: false,
         limit: FREE_MONTHLY_GENERATION_LIMIT,
         used: count,
-        remaining: 0,
+        remaining: Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - count),
         period: currentPeriod,
         displayRemaining: CANONICAL_LIMIT_REACHED_MESSAGE,
         limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE,
         error: CANONICAL_LIMIT_REACHED_MESSAGE
       };
     }
-    anonymousUsageMap.set(currentPeriod, count + 1);
-    const remaining = Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - (count + 1));
+    anonymousUsageMap.set(currentPeriod, count + units);
+    const remaining = Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - (count + units));
     return {
       allowed: true,
       isPro: false,
@@ -313,7 +331,7 @@ export async function checkAndReserveGeneration(
       used: count,
       remaining,
       period: currentPeriod,
-      reservationId: `res_anon_${Date.now()}`,
+      reservationId: units > 1 ? `res_anon_${Date.now()}_u${units}` : `res_anon_${Date.now()}`,
       displayRemaining: formatGenerationsRemaining(remaining),
       limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE
     };
@@ -322,7 +340,8 @@ export async function checkAndReserveGeneration(
   try {
     return await acquireUserLock(effectiveUserId, async () => {
       const docRef = serverDb.collection("generation_usage").doc(effectiveUserId);
-      const reservationId = `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const baseReservationId = `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const reservationId = units > 1 ? `${baseReservationId}_u${units}` : baseReservationId;
 
       return await serverDb.runTransaction(async (transaction) => {
         const snap = await transaction.get(docRef);
@@ -343,13 +362,13 @@ export async function checkAndReserveGeneration(
 
         const totalCommittedAndInFlight = count + inFlight;
 
-        if (totalCommittedAndInFlight >= FREE_MONTHLY_GENERATION_LIMIT) {
+        if (totalCommittedAndInFlight + units > FREE_MONTHLY_GENERATION_LIMIT) {
           return {
             allowed: false,
             isPro: false,
             limit: FREE_MONTHLY_GENERATION_LIMIT,
             used: Math.min(FREE_MONTHLY_GENERATION_LIMIT, count),
-            remaining: 0,
+            remaining: Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - totalCommittedAndInFlight),
             period: currentPeriod,
             displayRemaining: CANONICAL_LIMIT_REACHED_MESSAGE,
             limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE,
@@ -357,14 +376,14 @@ export async function checkAndReserveGeneration(
           };
         }
 
-        // Reserve 1 slot atomically
+        // Reserve requested units atomically
         transaction.set(
           docRef,
           {
             userId: effectiveUserId,
             count,
             period: currentPeriod,
-            inFlight: inFlight + 1,
+            inFlight: inFlight + units,
             lastReservationAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           },
@@ -373,7 +392,7 @@ export async function checkAndReserveGeneration(
 
         const remainingAfterReservation = Math.max(
           0,
-          FREE_MONTHLY_GENERATION_LIMIT - (count + inFlight + 1)
+          FREE_MONTHLY_GENERATION_LIMIT - (count + inFlight + units)
         );
 
         return {
@@ -412,8 +431,10 @@ export async function checkAndReserveGeneration(
 export async function commitGeneration(
   serverDb: Firestore,
   userId: string,
-  reservationId?: string
+  reservationId?: string,
+  units?: number
 ): Promise<{ used: number; remaining: number }> {
+  const commitUnits = resolveReservationUnits(reservationId, units);
   const currentPeriod = getCurrentMonthPeriodKey();
   const effectiveUserId = userId || "anonymous";
 
@@ -461,18 +482,18 @@ export async function commitGeneration(
       const txPromise = serverDb.runTransaction(async (transaction) => {
         const snap = await transaction.get(docRef);
         let count = 0;
-        let inFlight = 1;
+        let inFlight = commitUnits;
 
         if (snap.exists) {
           const data = snap.data() || {};
           if (data.period === currentPeriod) {
             count = typeof data.count === "number" ? Math.max(0, data.count) : 0;
-            inFlight = typeof data.inFlight === "number" ? Math.max(0, data.inFlight) : 1;
+            inFlight = typeof data.inFlight === "number" ? Math.max(0, data.inFlight) : commitUnits;
           }
         }
 
-        const newCount = count + 1;
-        const newInFlight = Math.max(0, inFlight - 1);
+        const newCount = count + commitUnits;
+        const newInFlight = Math.max(0, inFlight - commitUnits);
 
         transaction.set(
           docRef,
@@ -547,8 +568,10 @@ export async function commitGeneration(
 export async function releaseReservation(
   serverDb: Firestore,
   userId: string,
-  reservationId?: string
+  reservationId?: string,
+  units?: number
 ): Promise<void> {
+  const releaseUnits = resolveReservationUnits(reservationId, units);
   const currentPeriod = getCurrentMonthPeriodKey();
   const effectiveUserId = userId || "anonymous";
 
@@ -566,7 +589,7 @@ export async function releaseReservation(
   if (effectiveUserId === "anonymous") {
     const current = anonymousUsageMap.get(currentPeriod) || 0;
     if (current > 0) {
-      anonymousUsageMap.set(currentPeriod, current - 1);
+      anonymousUsageMap.set(currentPeriod, Math.max(0, current - releaseUnits));
     }
     return;
   }
@@ -583,7 +606,7 @@ export async function releaseReservation(
             transaction.set(
               docRef,
               {
-                inFlight: Math.max(0, inFlight - 1),
+                inFlight: Math.max(0, inFlight - releaseUnits),
                 updatedAt: new Date().toISOString()
               },
               { merge: true }

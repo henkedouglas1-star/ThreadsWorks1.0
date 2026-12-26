@@ -185,22 +185,22 @@ export interface PostCreationPermission {
 
 /**
  * Free plan monthly AI content generation limit constant.
- * Canonical limit: 150 AI content generations per month.
+ * Canonical limit: 15 generated posts per month.
  */
-export const FREE_MONTHLY_GENERATION_LIMIT = 150;
+export const FREE_MONTHLY_GENERATION_LIMIT = 15;
 export const CANONICAL_LIMIT_REACHED_MESSAGE =
-  "You've used all 150 Free AI content generations this month.";
+  "You've used all 15 Free generated posts this month. Start your 7-day Pro trial for unlimited posts and all Pro features.";
 
 export function formatGenerationsRemaining(remaining: number): string {
   if (remaining <= 0) {
     return CANONICAL_LIMIT_REACHED_MESSAGE;
   }
-  return `${remaining} of 150 generations remaining this month`;
+  return `${remaining} of ${FREE_MONTHLY_GENERATION_LIMIT} posts remaining this month`;
 }
 
 /**
  * Isolated permission check before a new AI content generation is initiated.
- * - FREE USERS: 150 AI content generations per month.
+ * - FREE USERS: 15 generated posts per month.
  * - PRO USERS: Unlimited AI content generations.
  */
 export function canCreatePost(

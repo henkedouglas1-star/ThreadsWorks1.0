@@ -3,15 +3,15 @@ import { auth, db } from "../firebase";
 import { doc, onSnapshot } from "firebase/firestore";
 import { isEntitledAccount } from "../utils/contentLimit";
 
-export const FREE_MONTHLY_GENERATION_LIMIT = 150;
+export const FREE_MONTHLY_GENERATION_LIMIT = 15;
 export const CANONICAL_LIMIT_REACHED_MESSAGE =
-  "You've used all 150 Free AI content generations this month.";
+  "You've used all 15 Free generated posts this month. Start your 7-day Pro trial for unlimited posts and all Pro features.";
 
 export function formatGenerationsRemaining(remaining: number): string {
   if (remaining <= 0) {
     return CANONICAL_LIMIT_REACHED_MESSAGE;
   }
-  return `${remaining} of 150 generations remaining this month`;
+  return `${remaining} of ${FREE_MONTHLY_GENERATION_LIMIT} posts remaining this month`;
 }
 
 export function getCurrentMonthPeriodKey(): string {
@@ -42,7 +42,7 @@ let cachedUsage: {
 } = {
   userId: "",
   used: 0,
-  remaining: 150,
+  remaining: FREE_MONTHLY_GENERATION_LIMIT,
   period: getCurrentMonthPeriodKey(),
   isPro: false,
 };
@@ -64,7 +64,7 @@ export function getCachedGenerationUsage() {
     cachedUsage = {
       userId: cachedUsage.userId,
       used: 0,
-      remaining: 150,
+      remaining: FREE_MONTHLY_GENERATION_LIMIT,
       period: currentPeriod,
       isPro: cachedUsage.isPro,
     };
@@ -74,8 +74,11 @@ export function getCachedGenerationUsage() {
 
 export function updateLocalGenerationUsage(used: number, remaining?: number) {
   const currentPeriod = getCurrentMonthPeriodKey();
-  const safeUsed = Math.max(0, Math.min(150, used));
-  const safeRemaining = typeof remaining === "number" ? Math.max(0, remaining) : Math.max(0, 150 - safeUsed);
+  const safeUsed = Math.max(0, Math.min(FREE_MONTHLY_GENERATION_LIMIT, used));
+  const safeRemaining =
+    typeof remaining === "number"
+      ? Math.max(0, remaining)
+      : Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - safeUsed);
 
   cachedUsage = {
     ...cachedUsage,
@@ -127,12 +130,15 @@ export async function fetchGenerationUsage(userId?: string): Promise<GenerationU
       }
 
       const used = typeof data.used === "number" ? data.used : 0;
-      const remaining = typeof data.remaining === "number" ? data.remaining : Math.max(0, 150 - used);
+      const remaining =
+        typeof data.remaining === "number"
+          ? data.remaining
+          : Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - used);
       updateLocalGenerationUsage(used, remaining);
 
       return {
         isPro: false,
-        limit: 150,
+        limit: FREE_MONTHLY_GENERATION_LIMIT,
         used,
         remaining,
         period: data.period || getCurrentMonthPeriodKey(),
@@ -149,7 +155,7 @@ export async function fetchGenerationUsage(userId?: string): Promise<GenerationU
   const cached = getCachedGenerationUsage();
   return {
     isPro: isEntitled || cached.isPro,
-    limit: 150,
+    limit: FREE_MONTHLY_GENERATION_LIMIT,
     used: cached.used,
     remaining: cached.remaining,
     period: cached.period,
@@ -167,7 +173,10 @@ export function useGenerationUsage(
   subscriptionStatus?: string,
   userEmail?: string
 ): GenerationUsageState & { refreshUsage: () => Promise<void> } {
-  const isPro = subscriptionStatus === "active" || isEntitledAccount(userEmail || auth.currentUser?.email);
+  const isPro =
+    subscriptionStatus === "active" ||
+    subscriptionStatus === "trialing" ||
+    isEntitledAccount(userEmail || auth.currentUser?.email);
 
   const [state, setState] = useState<GenerationUsageState>(() => {
     if (isPro) {
@@ -185,7 +194,7 @@ export function useGenerationUsage(
     const cached = getCachedGenerationUsage();
     return {
       isPro: false,
-      limit: 150,
+      limit: FREE_MONTHLY_GENERATION_LIMIT,
       used: cached.used,
       remaining: cached.remaining,
       period: cached.period,
@@ -265,11 +274,11 @@ export function useGenerationUsage(
                 const usage = data.generationUsage;
                 if (usage.period === currentPeriod) {
                   const used = typeof usage.count === "number" ? usage.count : 0;
-                  const remaining = Math.max(0, 150 - used);
+                  const remaining = Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - used);
                   updateLocalGenerationUsage(used, remaining);
                   setState({
                     isPro: false,
-                    limit: 150,
+                    limit: FREE_MONTHLY_GENERATION_LIMIT,
                     used,
                     remaining,
                     period: currentPeriod,

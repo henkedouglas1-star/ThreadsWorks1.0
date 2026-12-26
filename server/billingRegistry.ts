@@ -22,8 +22,10 @@ export interface BillingPlanDefinition {
   bundleEligible?: boolean;
 }
 
+export const PRO_TRIAL_DAYS = 7;
+
 export const FREE_PLAN_ALLOWANCES: FreePlanAllowances = {
-  aiGenerationsPerMonth: 150,
+  aiGenerationsPerMonth: 15,
   scheduledPostsPerDay: 5,
   productWorksGenerationsPerMonth: 1,
 };

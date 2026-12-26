@@ -279,13 +279,13 @@ export default function SettingsModal({
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-text-muted">Monthly AI Generations:</span>
                         <span className={`font-mono text-xs font-bold ${isLimitReached ? "text-status-danger-text" : "text-brand-text-strong"}`}>
-                          {used}/150 used
+                          {used}/15 used
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-bg-card overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${isLimitReached ? "bg-red-600 dark:bg-red-500" : "bg-purple-600"}`}
-                          style={{ width: `${Math.min(100, (used / 150) * 100)}%` }}
+                          style={{ width: `${Math.min(100, (used / 15) * 100)}%` }}
                         />
                       </div>
                       <span className={`text-[11px] ${isLimitReached ? "text-status-danger-text font-semibold" : "text-text-muted"}`}>
