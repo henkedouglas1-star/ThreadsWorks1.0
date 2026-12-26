@@ -144,7 +144,7 @@ test("renderBlogArticleHtml, renderBlogIndexHtml, renderBlogNotFoundHtml, and bu
   assert.match(html, /<title>15-Minute Daily Meta Threads Routine \| ThreadsWorks<\/title>/);
   assert.match(html, /<meta name="robots" content="index, follow" \/>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/threadsworks\.com\/blog\/threads-daily-routine" \/>/);
-  assert.match(html, /"@type":"Article"/);
+  assert.match(html, /"@type":"BlogPosting"/);
   assert.match(html, /"@type":"BreadcrumbList"/);
   assert.match(html, /"@type":"FAQPage"/);
   assert.ok(!html.includes("PRIVATE_INTERNAL_NOTES_NEVER_EXPOSE"));

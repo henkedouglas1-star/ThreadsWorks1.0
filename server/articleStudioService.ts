@@ -583,6 +583,128 @@ export function validateArticleQuality(
     });
   }
 
+  // Published article accidentally marked non-indexable
+  if (article.status === "published" && article.indexable === false) {
+    warnings.push({
+      code: "PUBLISHED_MARKED_NOINDEX",
+      severity: "error",
+      field: "indexable",
+      message: "Published article is marked non-indexable (noindex). Published articles should be indexable."
+    });
+  }
+
+  // Canonical URL consistency check
+  if (article.canonicalUrl && cleanSlug) {
+    const expectedCanonical = buildArticleCanonicalUrl(cleanSlug);
+    if (!article.canonicalUrl.startsWith("https://") || article.canonicalUrl !== expectedCanonical) {
+      warnings.push({
+        code: "INVALID_CANONICAL_URL",
+        severity: "warning",
+        field: "canonicalUrl",
+        message: `Canonical URL "${article.canonicalUrl}" does not match the expected canonical path "${expectedCanonical}".`
+      });
+    }
+  }
+
+  const blocks = article.blocks || [];
+
+  // Empty headings & incomplete sections (heading followed immediately by another heading or end of article)
+  for (let i = 0; i < blocks.length; i++) {
+    const blk = blocks[i];
+    if (blk.type === "heading") {
+      if (!blk.text || blk.text.trim().length < 2) {
+        warnings.push({
+          code: "EMPTY_HEADING",
+          severity: "error",
+          field: "blocks",
+          message: "One or more section headings are empty. Fill in or remove empty headings."
+        });
+        break;
+      }
+      const next = blocks[i + 1];
+      if (!next || (next.type === "heading" && (next.level ?? 2) <= (blk.level ?? 2))) {
+        warnings.push({
+          code: "INCOMPLETE_SECTION",
+          severity: "warning",
+          field: "blocks",
+          message: `Section "${blk.text.trim()}" has no body content underneath it.`
+        });
+        break;
+      }
+    }
+  }
+
+  // Placeholder text detection
+  const PLACEHOLDER_RE = /\b(lorem ipsum|todo\b|tbd\b|coming soon|\[insert\b|\[placeholder\b|\[add example\b|\[your\s+\w+\])/i;
+  if (PLACEHOLDER_RE.test(fullText)) {
+    warnings.push({
+      code: "PLACEHOLDER_CONTENT",
+      severity: "error",
+      field: "blocks",
+      message: "Article contains placeholder text (such as TODO, TBD, Lorem ipsum, or bracketed placeholders). Replace all placeholders before publishing."
+    });
+  }
+
+  // Duplicate substantive paragraphs
+  const seenParagraphs = new Set<string>();
+  for (const blk of blocks) {
+    if (blk.type === "paragraph" && blk.text) {
+      const normalizedPara = blk.text.trim().toLowerCase().replace(/\s+/g, " ");
+      if (normalizedPara.length >= 40) {
+        if (seenParagraphs.has(normalizedPara)) {
+          warnings.push({
+            code: "DUPLICATE_PARAGRAPH",
+            severity: "warning",
+            field: "blocks",
+            message: "Article contains duplicate paragraphs. Remove or differentiate repeated text."
+          });
+          break;
+        }
+        seenParagraphs.add(normalizedPara);
+      }
+    }
+  }
+
+  // Numbered promise in title vs. actual items delivered in body (e.g., "7 Examples", "5 Tips", "10 Prompts")
+  const WORD_TO_NUM: Record<string, number> = {
+    two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12
+  };
+  const titlePromiseMatch = String(article.title || "").match(
+    /\b([2-9]|[12]\d|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(examples?|tips?|ways?|steps?|ideas?|templates?|prompts?|strategies|hooks?|lessons?|mistakes?|frameworks?|questions?)\b/i
+  );
+  if (titlePromiseMatch) {
+    const rawNum = titlePromiseMatch[1].toLowerCase();
+    const promisedCount = WORD_TO_NUM[rawNum] ?? Number(rawNum);
+    const promisedNoun = titlePromiseMatch[2].toLowerCase();
+    if (Number.isFinite(promisedCount) && promisedCount >= 2) {
+      const numberedHeadings = blocks.filter(
+        (b) =>
+          b.type === "heading" &&
+          typeof b.text === "string" &&
+          /^\s*(?:#?\d+[.):\-\s]|(?:example|tip|step|idea|template|prompt|hook|lesson|mistake|way|framework)\s*#?\d+\b)/i.test(b.text)
+      ).length;
+      const listItemCount = blocks.reduce(
+        (acc, b) => acc + (b.type === "list" && Array.isArray(b.items) ? b.items.filter((x) => String(x).trim().length > 0).length : 0),
+        0
+      );
+      const numberedParagraphs = blocks.filter(
+        (b) =>
+          b.type === "paragraph" &&
+          typeof b.text === "string" &&
+          /^\s*(?:#?\d+[.):\-\s]|(?:example|tip|step|idea|template|prompt|hook|lesson|mistake|way|framework)\s*#?\d+\b)/i.test(b.text)
+      ).length;
+      const detectedItems = Math.max(numberedHeadings, listItemCount, numberedParagraphs);
+      if (detectedItems < promisedCount) {
+        warnings.push({
+          code: "PROMISED_COUNT_MISMATCH",
+          severity: "warning",
+          field: "blocks",
+          message: `Title promises ${promisedCount} ${promisedNoun}, but only ${detectedItems} distinct numbered or list items were detected in the article body. Verify all ${promisedCount} ${promisedNoun} are included before publishing.`
+        });
+      }
+    }
+  }
+
   return warnings;
 }
 
@@ -965,6 +1087,27 @@ export interface ArticleStudioStore {
   listEvents?(): Promise<ArticleAuditEvent[]>;
 }
 
+/**
+ * Recursively strips `undefined` values from objects and arrays before Firestore persistence.
+ * Firestore throws on explicit `undefined` properties (such as omitted optional featuredImage or imageAltText).
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (val === undefined) continue;
+    clean[key] = stripUndefinedDeep(val);
+  }
+  return clean as T;
+}
+
 export function createFirestoreArticleStudioStore(db: Firestore): ArticleStudioStore {
   const articlesCol = db.collection("seo_articles");
   const eventsCol = db.collection("seo_article_events");
@@ -991,11 +1134,12 @@ export function createFirestoreArticleStudioStore(db: Firestore): ArticleStudioS
       return snap.docs[0].data() as SeoArticle;
     },
     async saveArticle(article: SeoArticle) {
-      await articlesCol.doc(article.id).set(article, { merge: false });
+      const firestoreSafe = stripUndefinedDeep(article);
+      await articlesCol.doc(article.id).set(firestoreSafe, { merge: false });
     },
     async logEvent(event: ArticleAuditEvent) {
       try {
-        await eventsCol.doc(event.id).set(event);
+        await eventsCol.doc(event.id).set(stripUndefinedDeep(event));
       } catch (err: any) {
         console.warn("[ARTICLE_STUDIO_EVENT] Failed to persist audit event:", err?.message || err);
       }
