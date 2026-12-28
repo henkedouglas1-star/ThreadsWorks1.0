@@ -293,7 +293,8 @@ export function toPublicSeoArticle(article: SeoArticle): PublicSeoArticle {
     internalLinks: article.internalLinks,
     relatedArticleIds: article.relatedArticleIds,
     publishedAt: article.publishedAt || article.updatedAt,
-    updatedAt: article.updatedAt
+    updatedAt: article.updatedAt,
+    ...(article.attachedAudio ? { attachedAudio: article.attachedAudio } : {})
   };
 }
 

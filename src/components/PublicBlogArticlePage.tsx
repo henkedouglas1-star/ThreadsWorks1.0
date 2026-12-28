@@ -605,6 +605,33 @@ export default function PublicBlogArticlePage({
             </figure>
           )}
 
+          {activeArticle.attachedAudio?.publicAudioUrl && (
+            <section
+              aria-label="Listen to This Article"
+              className="mt-6 rounded-2xl border border-indigo-500/30 bg-zinc-900/90 p-4 sm:p-5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <span aria-hidden="true">🎧</span>
+                  <span>Listen to This Article</span>
+                </div>
+                <span className="text-xs text-zinc-400">
+                  {activeArticle.attachedAudio.showName ? `${activeArticle.attachedAudio.showName} · ` : ""}
+                  {Math.max(1, Math.round((activeArticle.attachedAudio.durationSeconds || 0) / 60))} min listen
+                </span>
+              </div>
+              <audio
+                controls
+                preload="metadata"
+                src={activeArticle.attachedAudio.publicAudioUrl}
+                className="w-full h-11"
+                aria-label={`Audio version of ${activeArticle.title}`}
+              >
+                Your browser does not support embedded audio playback.
+              </audio>
+            </section>
+          )}
+
           {/* Structured Safe Content Blocks */}
           <div className="mt-8 space-y-5">
             {(activeArticle.blocks || []).map((blk) => {

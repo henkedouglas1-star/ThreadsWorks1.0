@@ -1668,6 +1668,7 @@ export const DISALLOWED_APP_PATHS: string[] = [
   "/dashboard",
   "/dashboard/content",
   "/article-generator",
+  "/article-to-audio",
   "/growth",
   "/growth-operator",
   "/post-responder",

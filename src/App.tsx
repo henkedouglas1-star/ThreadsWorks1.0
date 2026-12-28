@@ -89,6 +89,7 @@ import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntell
 import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
+const ArticleToAudioView = lazyWithRetry(() => import("./components/ArticleToAudioView"));
 const CreatorToolkitView = lazyWithRetry(() => import("./components/CreatorToolkitView"));
 const ThumbnailStudioView = lazyWithRetry(() => import("./components/ThumbnailStudioView"));
 const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
@@ -143,6 +144,9 @@ const urlToTab: Record<string, string> = {
   "/article-generator": "article-generator",
   "/dashboard/content": "article-generator",
   "/seo-content-studio": "article-generator",
+  "/article-to-audio": "article-to-audio",
+  "/audio-studio": "article-to-audio",
+  "/article-audio": "article-to-audio",
   "/creator-toolkit": "creator-toolkit",
   "/monetize/creator-toolkit": "creator-toolkit",
   "/my-toolkit": "creator-toolkit",
@@ -230,6 +234,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
+    if (resolved.entry?.id === "article-to-audio") return "article-to-audio";
     if (resolved.entry?.id === "creator-toolkit") return "creator-toolkit";
     if (resolved.entry?.id === "thumbnail-studio") return "thumbnail-studio";
     if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
@@ -246,6 +251,7 @@ const tabToUrl: Record<string, string> = {
   create: "/create",
   growth: "/growth",
   "article-generator": "/article-generator",
+  "article-to-audio": "/article-to-audio",
   "creator-toolkit": "/creator-toolkit",
   "thumbnail-studio": "/thumbnail-studio",
   "social-video-maker": "/social-video-maker",
@@ -286,6 +292,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "article-generator": {
     title: "Article Generator & SEO Content Studio | ThreadsWorks",
     description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
+  },
+  "article-to-audio": {
+    title: "Article to Audio Studio | ThreadsWorks",
+    description: "Turn your written content into natural, professional audio in minutes with reusable show profiles and downloadable MP3/WAV episodes."
   },
   "creator-toolkit": {
     title: "Creator Toolkit | ThreadsWorks",
@@ -1657,6 +1667,15 @@ function MainApp() {
             {activeTab === "article-generator" && (
               <div className="animate-fade-in">
                 <ArticleGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "article-to-audio" && (
+              <div className="animate-fade-in">
+                <ArticleToAudioView
                   profile={profile}
                   onNavigateToTab={setActiveTab}
                 />
