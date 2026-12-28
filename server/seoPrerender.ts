@@ -92,6 +92,7 @@ export function renderPublicRouteHtml(templateHtml: string, route: PublicMarketi
     .join("\n");
 
   const seoHeadBlock = `    <title>${escapeHtmlText(route.title)}</title>
+    ${route.path === "/" ? '<meta name="msvalidate.01" content="F0437A8697473CC31A1B1AD4988B5BD9" />' : ""}
     <meta name="description" content="${escapeHtmlAttr(route.description)}" />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="${escapeHtmlAttr(canonical)}" />
