@@ -1,3 +1,4 @@
+import type { Firestore } from "firebase-admin/firestore";
 import {configuredArticleUrls,inspectMarketingArticles} from "./growthIntelligenceIndexing";
 import { readBingQueryStats } from "./growthIntelligenceBing";
 import express from "express";
@@ -5,7 +6,7 @@ import type { Auth } from "firebase-admin/auth";
 import { canReadGrowthIntelligence, refreshMarketingGoogleToken } from "./growthIntelligenceAccess";
 import { readSearchPerformance, readAnalyticsReport, readYouTubeChannels } from "./growthIntelligenceProviders";
 
-export function createGrowthIntelligenceRouter(auth: Auth | null) {
+export function createGrowthIntelligenceRouter(auth: Auth | null, db: Firestore | null) {
   const router = express.Router();
   let cached: {expires:number; value:unknown} | undefined;
   let pending: Promise<unknown> | undefined;
@@ -33,7 +34,7 @@ export function createGrowthIntelligenceRouter(auth: Auth | null) {
       };
       const google = refreshMarketingGoogleToken({clientId:process.env.GROWTH_GOOGLE_CLIENT_ID || "",clientSecret:process.env.GROWTH_GOOGLE_CLIENT_SECRET || "",refreshToken:process.env.GROWTH_GOOGLE_REFRESH_TOKEN || ""});
       const bingKey = process.env.GROWTH_BING_API_KEY;
-      const [search, analytics, youtube, bing, indexing] = await Promise.all([
+      const [search, analytics, youtube, bing, indexing, threads] = await Promise.all([
         read(async () => readSearchPerformance(await google,"sc-domain:threadsworks.com",startDate,endDate)),
         read(async () => readAnalyticsReport(await google,process.env.GROWTH_GA4_PROPERTY_ID || "",startDate,endDate)),
         read(async () => {
@@ -43,9 +44,16 @@ export function createGrowthIntelligenceRouter(auth: Auth | null) {
           return channel;
         }),
         bingKey ? read(() => readBingQueryStats(bingKey)) : Promise.resolve({status:"not_configured"}),
-        read(async () => inspectMarketingArticles(await google,configuredArticleUrls(process.env.GROWTH_ARTICLE_URLS || "")))
+        read(async () => inspectMarketingArticles(await google,configuredArticleUrls(process.env.GROWTH_ARTICLE_URLS || ""))),
+        read(async () => {
+          if (!db || !process.env.GROWTH_INTELLIGENCE_ADMIN_UID?.trim()) throw new Error("Threads unavailable");
+          const snapshot = await db.collection("analytics_account").doc(process.env.GROWTH_INTELLIGENCE_ADMIN_UID.trim()).get();
+          if (!snapshot.exists) throw new Error("Threads unavailable");
+          const data = snapshot.data() || {};
+          return Object.fromEntries(["followersCount","views","replies","profileViews","clicks"].map(key => [key,typeof data[key] === "number" ? data[key] : null]));
+        })
       ]);
-      return {startDate,endDate,search,analytics,youtube,bing,indexing,lastSync:new Date().toISOString()};
+      return {startDate,endDate,search,analytics,youtube,bing,indexing,threads,lastSync:new Date().toISOString()};
     };
     try {
       if (!pending) pending = collect().then(value => {
