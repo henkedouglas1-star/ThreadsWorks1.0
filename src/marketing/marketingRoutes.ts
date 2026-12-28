@@ -1744,7 +1744,31 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
     }
   };
 
+  const { free, pro } = THREADSWORKS_PLAN_CONFIG;
+  const planOffer = (name: string, price: number, unitText: "month" | "year") => ({
+    "@type": "Offer",
+    name,
+    url: canonicalUrl,
+    price,
+    priceCurrency: "USD",
+    priceSpecification: {
+      "@type": "UnitPriceSpecification",
+      price,
+      priceCurrency: "USD",
+      unitText,
+      billingDuration: unitText === "month" ? "P1M" : "P1Y"
+    }
+  });
+
   const softwareApplication = {
+    // Only the pricing page displays all three billing options.
+    ...(route.path === "/pricing" ? {
+      offers: [
+        planOffer(free.name, free.priceMonthlyUsd, "month"),
+        planOffer(pro.name + " Monthly", pro.monthlyCents / 100, "month"),
+        planOffer(pro.name + " Annual", pro.annualCents / 100, "year")
+      ]
+    } : {}),
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "@id": `${SITE_ORIGIN}/#software`,
