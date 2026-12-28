@@ -1,3 +1,4 @@
+import { readBingQueryStats } from "./growthIntelligenceBing";
 import express from "express";
 import type { Auth } from "firebase-admin/auth";
 import { canReadGrowthIntelligence, refreshMarketingGoogleToken } from "./growthIntelligenceAccess";
@@ -37,7 +38,9 @@ export function createGrowthIntelligenceRouter(auth: Auth | null) {
           return channel;
         })
       ]);
-      return res.json({startDate,endDate,search,analytics,youtube,bing:{status:"not_configured"}});
+      const bingKey = process.env.GROWTH_BING_API_KEY;
+      const bing = bingKey ? await read(() => readBingQueryStats(bingKey)) : {status:"not_configured"};
+      return res.json({startDate,endDate,search,analytics,youtube,bing});
     } catch {
       return res.status(503).json({error:"Marketing authorization unavailable"});
     }
