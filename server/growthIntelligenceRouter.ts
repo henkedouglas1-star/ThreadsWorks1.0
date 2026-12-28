@@ -1,3 +1,4 @@
+import {readRecordedInvoiceTotals} from "./growthIntelligenceRevenue";
 import type { Firestore } from "firebase-admin/firestore";
 import {configuredArticleUrls,inspectMarketingArticles} from "./growthIntelligenceIndexing";
 import { readBingQueryStats } from "./growthIntelligenceBing";
@@ -34,7 +35,7 @@ export function createGrowthIntelligenceRouter(auth: Auth | null, db: Firestore 
       };
       const google = refreshMarketingGoogleToken({clientId:process.env.GROWTH_GOOGLE_CLIENT_ID || "",clientSecret:process.env.GROWTH_GOOGLE_CLIENT_SECRET || "",refreshToken:process.env.GROWTH_GOOGLE_REFRESH_TOKEN || ""});
       const bingKey = process.env.GROWTH_BING_API_KEY;
-      const [search, analytics, youtube, bing, indexing, threads] = await Promise.all([
+      const [search, analytics, youtube, bing, indexing, threads, revenue] = await Promise.all([
         read(async () => readSearchPerformance(await google,"sc-domain:threadsworks.com",startDate,endDate)),
         read(async () => readAnalyticsReport(await google,process.env.GROWTH_GA4_PROPERTY_ID || "",startDate,endDate)),
         read(async () => {
@@ -51,9 +52,10 @@ export function createGrowthIntelligenceRouter(auth: Auth | null, db: Firestore 
           if (!snapshot.exists) throw new Error("Threads unavailable");
           const data = snapshot.data() || {};
           return Object.fromEntries(["followersCount","views","replies","profileViews","clicks"].map(key => [key,typeof data[key] === "number" ? data[key] : null]));
-        })
+        }),
+        read(async () => { if (!db) throw new Error("Revenue unavailable"); return readRecordedInvoiceTotals(db); })
       ]);
-      return {startDate,endDate,search,analytics,youtube,bing,indexing,threads,lastSync:new Date().toISOString()};
+      return {startDate,endDate,search,analytics,youtube,bing,indexing,threads,revenue,lastSync:new Date().toISOString()};
     };
     try {
       if (!pending) pending = collect().then(value => {
