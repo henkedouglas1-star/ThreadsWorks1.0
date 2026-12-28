@@ -3,7 +3,7 @@ import {onIdTokenChanged} from "firebase/auth";
 import {auth} from "../firebase";
 
 type Provider = {status:string;data?:unknown};
-type Overview = {startDate:string;endDate:string;search:Provider;analytics:Provider;youtube:Provider;bing:Provider};
+type Overview = {startDate:string;endDate:string;search:Provider;analytics:Provider;youtube:Provider;bing:Provider;indexing:Provider;lastSync:string};
 function record(value:unknown): Record<string,unknown> {
   return value && typeof value==="object" ? value as Record<string,unknown> : {};
 }
@@ -39,6 +39,8 @@ export default function GrowthIntelligencePanel(){
   const search=record(data?.search?.data);
   const youtube=record(record(data?.youtube?.data).statistics);
   const analytics=record(data?.analytics?.data);
+  const articles=Array.isArray(data?.indexing?.data)?data.indexing.data.map(record):[];
+  const bingRows=Array.isArray(data?.bing?.data)?data.bing.data:[];
   return <section className="rounded-2xl border border-border-primary bg-bg-card p-4 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold text-text-primary">Growth Intelligence</h3>
@@ -50,7 +52,15 @@ export default function GrowthIntelligencePanel(){
         <div><strong>Google Search</strong><p>Clicks: {total(search.rows,"clicks")}</p><p>Impressions: {total(search.rows,"impressions")}</p></div>
         <div><strong>YouTube</strong><p>Subscribers: {String(youtube.subscriberCount??"Unavailable")}</p><p>Views: {String(youtube.viewCount??"Unavailable")}</p></div>
         <div><strong>Google Analytics</strong><p>{data.analytics.status==="ok"?"Traffic source rows: "+String(analytics.rowCount??"Unavailable"):"Unavailable"}</p></div>
-        <div><strong>Bing Webmaster</strong><p>{data.bing.status==="not_configured"?"Not configured":data.bing.status}</p></div>
+        <div><strong>Bing Webmaster</strong><p>{data.bing.status==="not_configured"?"Not configured":data.bing.status==="ok"?String(bingRows.length)+" query rows":data.bing.status}</p></div>
+      </div>
+      <p className="text-xs text-text-muted">Last sync: {new Date(data.lastSync).toLocaleString()}</p>
+      <div className="space-y-2"><h4 className="font-bold">Google article indexing</h4>
+        {articles.length===0&&<p className="text-xs">No inspection results. Check article configuration and authorization.</p>}
+        {articles.map(article=><div key={String(article.url)} className="rounded-xl border border-border-primary p-2 text-xs break-all">
+          <p>{String(article.url)}</p><p>{String(article.verdict??article.status)} · {String(article.coverageState??"Coverage unavailable")}</p>
+          <p>{String(article.indexingState??"Indexing state unavailable")}</p>
+        </div>)}
       </div></>}
   </section>;
 }
