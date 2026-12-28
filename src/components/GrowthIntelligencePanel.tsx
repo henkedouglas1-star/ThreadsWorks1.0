@@ -3,7 +3,7 @@ import {onIdTokenChanged} from "firebase/auth";
 import {auth} from "../firebase";
 
 type Provider = {status:string;data?:unknown};
-type Overview = {startDate:string;endDate:string;search:Provider;analytics:Provider;youtube:Provider;bing:Provider;indexing:Provider;threads:Provider;lastSync:string};
+type Overview = {startDate:string;endDate:string;search:Provider;analytics:Provider;youtube:Provider;bing:Provider;indexing:Provider;threads:Provider;revenue:Provider;lastSync:string};
 function record(value:unknown): Record<string,unknown> {
   return value && typeof value==="object" ? value as Record<string,unknown> : {};
 }
@@ -56,6 +56,12 @@ export default function GrowthIntelligencePanel(){
         <div><strong>Bing Webmaster</strong><p>{data.bing.status==="not_configured"?"Not configured":data.bing.status==="ok"?String(bingRows.length)+" query rows":data.bing.status}</p></div>
       </div>
       <div className="rounded-xl border border-border-primary p-3"><h4 className="font-bold">Threads account snapshot</h4><div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">{[["Followers","followersCount"],["Views","views"],["Replies","replies"],["Profile views","profileViews"],["Link clicks","clicks"]].map(([label,key])=><div key={key}><p className="text-text-muted">{label}</p><strong>{typeof threads[key]==="number"?Number(threads[key]).toLocaleString():"Unavailable"}</strong></div>)}</div></div>
+      <div className="rounded-xl border border-border-primary p-3 space-y-2"><h4 className="font-bold">Recorded Stripe paid invoices</h4>
+        <p className="text-xs text-text-muted">Gross recorded payments, all available dates. Excludes refund adjustments and fees.</p>
+        {data.revenue?.status!=="ok"?<p>Unavailable</p>:Object.entries(record(record(data.revenue.data).totals)).map(([currency,value])=><div key={currency} className="text-sm"><strong>{currency.toUpperCase()}: {String(record(value).amountMinor)} minor units</strong><p>{String(record(value).invoiceCount)} paid invoices</p></div>)}
+        {data.revenue?.status==="ok"&&Object.keys(record(record(data.revenue.data).totals)).length===0&&<p>No recorded paid invoices.</p>}
+        {record(data.revenue?.data).truncated===true&&<p role="alert">Partial totals: invoice limit reached.</p>}
+      </div>
       <p className="text-xs text-text-muted">Last sync: {new Date(data.lastSync).toLocaleString()}</p>
       <div className="space-y-2"><h4 className="font-bold">Google article indexing</h4>
         {articles.length===0&&<p className="text-xs">No inspection results. Check article configuration and authorization.</p>}
