@@ -1,3 +1,4 @@
+import GrowthIntelligencePanel from "./GrowthIntelligencePanel";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -1382,6 +1383,7 @@ export default function GrowthOperatorView({ profile, onNavigateToTab }: GrowthO
           )}
 
           {/* 4. RESULTS & ATTRIBUTION */}
+          {subTab === "results" && <GrowthIntelligencePanel />}
           {subTab === "results" && results && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
