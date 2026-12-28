@@ -486,7 +486,7 @@ app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfi
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
 app.use("/api/growth-operator", createGrowthOperatorRouter(serverDb, serverAuth));
-app.use("/api/growth-intelligence", createGrowthIntelligenceRouter(serverAuth));
+app.use("/api/growth-intelligence", createGrowthIntelligenceRouter(serverAuth, serverDb));
 app.use("/api/billing", createBillingRouter(serverDb));
 app.use("/api/public", createPublicGuestGeneratorRouter());
 const articleStudioStore = serverDb
