@@ -117,6 +117,9 @@ import {
   normalizeMarketingPath
 } from "./marketing/marketingRoutes";
 import {
+  GUIDES_HUB_META,
+  buildGuideStructuredData,
+  buildGuidesHubStructuredData,
   getPublicGuideByPath,
   isGuidesHubPath,
   isPublicGuidePath
@@ -380,11 +383,15 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
     return;
   }
 
-  const publicRoute = getPublicMarketingRoute(normalizedPath);
+  const marketingRoute = getPublicMarketingRoute(normalizedPath);
+  // Guide pages use a separate registry and must stay indexable after hydration.
+  const guide = getPublicGuideByPath(normalizedPath);
+  const guideHub = isGuidesHubPath(normalizedPath);
+  const publicRoute = guide ?? (guideHub ? GUIDES_HUB_META : marketingRoute);
   const isLegal = normalizedPath === "/privacy" || normalizedPath === "/terms";
   const isPublicInfo = isContentPaysUsInfoPath(normalizedPath);
 
-  if (publicRoute && (!isAuthenticatedWorkspace || isLegal || isPublicInfo)) {
+  if (publicRoute && (guide || guideHub || !isAuthenticatedWorkspace || isLegal || isPublicInfo)) {
     const canonical = getCanonicalUrl(publicRoute.path);
     document.title = publicRoute.title;
     upsertMetaTag("name", "description", publicRoute.description);
@@ -399,7 +406,7 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
     canonicalLink.setAttribute("href", canonical);
 
     upsertMetaTag("property", "og:site_name", SITE_NAME);
-    upsertMetaTag("property", "og:type", "website");
+    upsertMetaTag("property", "og:type", guide ? "article" : "website");
     upsertMetaTag("property", "og:title", publicRoute.title);
     upsertMetaTag("property", "og:description", publicRoute.description);
     upsertMetaTag("property", "og:url", canonical);
@@ -412,7 +419,9 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
     upsertMetaTag("name", "twitter:image", DEFAULT_OG_IMAGE);
 
     clearDynamicStructuredData();
-    const schemas = buildStructuredDataForRoute(publicRoute);
+    const schemas = guide ? buildGuideStructuredData(guide)
+      : guideHub ? buildGuidesHubStructuredData()
+      : marketingRoute ? buildStructuredDataForRoute(marketingRoute) : [];
     schemas.forEach((schema, idx) => {
       const script = document.createElement("script");
       script.setAttribute("type", "application/ld+json");
