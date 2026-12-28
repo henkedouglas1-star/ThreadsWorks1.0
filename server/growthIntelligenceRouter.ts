@@ -1,3 +1,4 @@
+import {configuredArticleUrls,inspectMarketingArticles} from "./growthIntelligenceIndexing";
 import { readBingQueryStats } from "./growthIntelligenceBing";
 import express from "express";
 import type { Auth } from "firebase-admin/auth";
@@ -32,7 +33,7 @@ export function createGrowthIntelligenceRouter(auth: Auth | null) {
       };
       const google = refreshMarketingGoogleToken({clientId:process.env.GROWTH_GOOGLE_CLIENT_ID || "",clientSecret:process.env.GROWTH_GOOGLE_CLIENT_SECRET || "",refreshToken:process.env.GROWTH_GOOGLE_REFRESH_TOKEN || ""});
       const bingKey = process.env.GROWTH_BING_API_KEY;
-      const [search, analytics, youtube, bing] = await Promise.all([
+      const [search, analytics, youtube, bing, indexing] = await Promise.all([
         read(async () => readSearchPerformance(await google,"sc-domain:threadsworks.com",startDate,endDate)),
         read(async () => readAnalyticsReport(await google,process.env.GROWTH_GA4_PROPERTY_ID || "",startDate,endDate)),
         read(async () => {
@@ -41,9 +42,10 @@ export function createGrowthIntelligenceRouter(auth: Auth | null) {
           if (!channel) throw new Error("Expected channel unavailable");
           return channel;
         }),
-        bingKey ? read(() => readBingQueryStats(bingKey)) : Promise.resolve({status:"not_configured"})
+        bingKey ? read(() => readBingQueryStats(bingKey)) : Promise.resolve({status:"not_configured"}),
+        read(async () => inspectMarketingArticles(await google,configuredArticleUrls(process.env.GROWTH_ARTICLE_URLS || "")))
       ]);
-      return {startDate,endDate,search,analytics,youtube,bing,lastSync:new Date().toISOString()};
+      return {startDate,endDate,search,analytics,youtube,bing,indexing,lastSync:new Date().toISOString()};
     };
     try {
       if (!pending) pending = collect().then(value => {
