@@ -3,7 +3,7 @@ import {onIdTokenChanged} from "firebase/auth";
 import {auth} from "../firebase";
 
 type Provider = {status:string;data?:unknown};
-type Overview = {startDate:string;endDate:string;search:Provider;analytics:Provider;youtube:Provider;bing:Provider;indexing:Provider;lastSync:string};
+type Overview = {startDate:string;endDate:string;search:Provider;analytics:Provider;youtube:Provider;bing:Provider;indexing:Provider;threads:Provider;lastSync:string};
 function record(value:unknown): Record<string,unknown> {
   return value && typeof value==="object" ? value as Record<string,unknown> : {};
 }
@@ -39,6 +39,7 @@ export default function GrowthIntelligencePanel(){
   const search=record(data?.search?.data);
   const youtube=record(record(data?.youtube?.data).statistics);
   const analytics=record(data?.analytics?.data);
+  const threads=record(data?.threads?.data);
   const articles=Array.isArray(data?.indexing?.data)?data.indexing.data.map(record):[];
   const bingRows=Array.isArray(data?.bing?.data)?data.bing.data:[];
   return <section className="rounded-2xl border border-border-primary bg-bg-card p-4 space-y-3">
@@ -54,6 +55,7 @@ export default function GrowthIntelligencePanel(){
         <div><strong>Google Analytics</strong><p>{data.analytics.status==="ok"?"Traffic source rows: "+String(analytics.rowCount??"Unavailable"):"Unavailable"}</p></div>
         <div><strong>Bing Webmaster</strong><p>{data.bing.status==="not_configured"?"Not configured":data.bing.status==="ok"?String(bingRows.length)+" query rows":data.bing.status}</p></div>
       </div>
+      <div className="rounded-xl border border-border-primary p-3"><h4 className="font-bold">Threads account snapshot</h4><div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">{[["Followers","followersCount"],["Views","views"],["Replies","replies"],["Profile views","profileViews"],["Link clicks","clicks"]].map(([label,key])=><div key={key}><p className="text-text-muted">{label}</p><strong>{typeof threads[key]==="number"?Number(threads[key]).toLocaleString():"Unavailable"}</strong></div>)}</div></div>
       <p className="text-xs text-text-muted">Last sync: {new Date(data.lastSync).toLocaleString()}</p>
       <div className="space-y-2"><h4 className="font-bold">Google article indexing</h4>
         {articles.length===0&&<p className="text-xs">No inspection results. Check article configuration and authorization.</p>}
