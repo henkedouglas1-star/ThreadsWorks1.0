@@ -210,14 +210,29 @@ test("pre-rendered public HTML has exactly one H1, indexable robots, valid JSON-
     const ldScripts = [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)];
     assert.ok(ldScripts.length >= 2, `Route ${route.path} must include structured data JSON-LD`);
 
+    let pricedApps = 0;
     for (const match of ldScripts) {
       const parsed = JSON.parse(match[1]);
       assert.equal(parsed["@context"], "https://schema.org");
       // Ensure zero invented ratings, reviews, or inaccurate $19 prices
       assert.equal(parsed.aggregateRating, undefined);
       assert.equal(parsed.review, undefined);
-      assert.equal(parsed.offers, undefined);
+      if (route.path === "/pricing" && parsed["@type"] === "SoftwareApplication") {
+        pricedApps++;
+        assert.equal(parsed.name, "ThreadsWorks");
+        assert.deepEqual(parsed.offers.map((offer: any) => {
+          assert.equal(offer["@type"], "Offer");
+          assert.equal(offer.url, SITE_ORIGIN + "/pricing");
+          assert.equal(offer.priceCurrency, "USD");
+          assert.equal(offer.priceSpecification.price, offer.price);
+          assert.equal(offer.priceSpecification.priceCurrency, "USD");
+          return [offer.price, offer.priceSpecification.unitText, offer.priceSpecification.billingDuration];
+        }), [[0, "month", "P1M"], [7, "month", "P1M"], [59, "year", "P1Y"]]);
+      } else {
+        assert.equal(parsed.offers, undefined);
+      }
     }
+    assert.equal(pricedApps, route.path === "/pricing" ? 1 : 0);
 
     const schemas = buildStructuredDataForRoute(route);
     assert.equal(schemas.length, ldScripts.length);
