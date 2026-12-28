@@ -10,6 +10,7 @@
  * - Duplicate concurrent publish requests are prevented via an in-flight article lock.
  */
 
+import { selectRelatedArticles } from "./relatedArticles";
 import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import type { Auth } from "firebase-admin/auth";
@@ -977,14 +978,7 @@ export function createPublicBlogApiRouter(store: ArticleStudioStore) {
       }
 
       const all = await store.listArticles();
-      const publishedOthers = all.filter((a) => a.status === "published" && a.id !== found.id);
-      const related = (
-        found.relatedArticleIds?.length
-          ? publishedOthers.filter((a) => found.relatedArticleIds.includes(a.id))
-          : publishedOthers.filter((a) => a.category === found.category)
-      )
-        .slice(0, 3)
-        .map(toPublicSeoArticle);
+      const related = selectRelatedArticles(found, all).map(toPublicSeoArticle);
 
       return res.json({
         article: toPublicSeoArticle(found),

@@ -21,6 +21,7 @@ let isInitialized = false;
 const recentEvents = new Map<string, number>();
 
 export type AnalyticsEventName =
+  | "article_click"
   | "page_view"
   | "tool_opened"
   | "generation_started"
@@ -53,6 +54,7 @@ export interface AnalyticsEventParams {
   currency?: string;
   item_count?: number;
   error_category?: string;
+  ai_source?: string;
   landing_page?: string;
   utm_source?: string;
   utm_medium?: string;
@@ -64,6 +66,7 @@ export interface AnalyticsEventParams {
 }
 
 export interface AcquisitionAttribution {
+  ai_source?: string;
   landing_page?: string;
   utm_source?: string;
   utm_medium?: string;
@@ -119,13 +122,40 @@ function sanitizeToken(value: unknown, maxLen = 64): string | undefined {
   return cleaned || undefined;
 }
 
+// Only fixed labels enter analytics. Do not store referrer URLs or conversation IDs.
+const aiHosts = new Map([
+  ["chatgpt.com", "chatgpt"], ["chat.openai.com", "chatgpt"],
+  ["gemini.google.com", "gemini"], ["perplexity.ai", "perplexity"],
+  ["claude.ai", "claude"], ["copilot.microsoft.com", "copilot"]
+]);
+
+function aiLabel(source: unknown): string | undefined {
+  if (typeof source !== "string") return;
+  const key = source.toLowerCase().replace(/^www[.]/, "");
+  return aiHosts.get(key) || [...aiHosts.values()].find(label => key === label);
+}
+
+export function identifyAiSource(source: string | null, referrer: string): string | undefined {
+  if (source) return aiLabel(source);
+  try {
+    const url = new URL(referrer);
+    if (url.protocol === "https:") return aiHosts.get(url.hostname.replace(/^www[.]/, ""));
+  } catch {
+    // A missing referrer is normal for privacy-preserving clients.
+  }
+  return undefined;
+}
+
 export function captureAttributionFromUrl(): AcquisitionAttribution {
-  if (typeof window === "undefined") return {};
+  if (!hasAnalyticsConsent()) return {};
   try {
     const existingRaw = sessionStorage.getItem(ATTRIBUTION_STORAGE_KEY);
     const existing: AcquisitionAttribution = existingRaw ? JSON.parse(existingRaw) : {};
     const search = new URLSearchParams(window.location.search);
     const next: AcquisitionAttribution = {
+      // Keep the first landing source across internal navigation and checkout returns.
+      ai_source: existing.landing_page ? aiLabel(existing.ai_source)
+        : identifyAiSource(search.get("utm_source"), typeof document === "undefined" ? "" : document.referrer),
       landing_page:
         existing.landing_page ||
         (window.location.pathname && /^\/[a-z0-9/_-]*$/i.test(window.location.pathname)
@@ -150,6 +180,8 @@ export function captureAttributionFromUrl(): AcquisitionAttribution {
  */
 export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Record<string, any> {
   const safe: Record<string, any> = {};
+  const aiSource = aiLabel(params.ai_source);
+  if (aiSource) safe.ai_source = aiSource;
 
   if (typeof params.page_path === "string" && /^\/[a-z0-9/_-]*$/i.test(params.page_path)) {
     safe.page_path = params.page_path.slice(0, 120);
