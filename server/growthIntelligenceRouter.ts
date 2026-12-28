@@ -6,6 +6,8 @@ import { readSearchPerformance, readAnalyticsReport, readYouTubeChannels } from 
 
 export function createGrowthIntelligenceRouter(auth: Auth | null) {
   const router = express.Router();
+  let cached: {expires:number; value:unknown} | undefined;
+  let pending: Promise<unknown> | undefined;
   router.get("/overview", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const header = req.get("Authorization") || "";
@@ -16,33 +18,41 @@ export function createGrowthIntelligenceRouter(auth: Auth | null) {
     } catch {
       return res.status(401).json({error:"Invalid authentication"});
     }
-    const end = new Date();
-    end.setUTCDate(end.getUTCDate()-3);
-    const start = new Date(end);
-    start.setUTCDate(start.getUTCDate()-29);
-    const startDate = start.toISOString().slice(0,10);
-    const endDate = end.toISOString().slice(0,10);
-    const read = async (fn: () => Promise<unknown>) => {
-      try { return {status:"ok", data:await fn()}; }
-      catch { return {status:"unavailable"}; }
-    };
-    try {
-      const token = await refreshMarketingGoogleToken({clientId:process.env.GROWTH_GOOGLE_CLIENT_ID || "",clientSecret:process.env.GROWTH_GOOGLE_CLIENT_SECRET || "",refreshToken:process.env.GROWTH_GOOGLE_REFRESH_TOKEN || ""});
-      const [search, analytics, youtube] = await Promise.all([
-        read(() => readSearchPerformance(token,"sc-domain:threadsworks.com",startDate,endDate)),
-        read(() => readAnalyticsReport(token,process.env.GROWTH_GA4_PROPERTY_ID || "",startDate,endDate)),
+    if (cached && cached.expires > Date.now()) return res.json(cached.value);
+    const collect = async () => {
+      const end = new Date();
+      end.setUTCDate(end.getUTCDate()-3);
+      const start = new Date(end);
+      start.setUTCDate(start.getUTCDate()-29);
+      const startDate = start.toISOString().slice(0,10);
+      const endDate = end.toISOString().slice(0,10);
+      const read = async (fn: () => Promise<unknown>) => {
+        try { return {status:"ok", data:await fn()}; }
+        catch { return {status:"unavailable"}; }
+      };
+      const google = refreshMarketingGoogleToken({clientId:process.env.GROWTH_GOOGLE_CLIENT_ID || "",clientSecret:process.env.GROWTH_GOOGLE_CLIENT_SECRET || "",refreshToken:process.env.GROWTH_GOOGLE_REFRESH_TOKEN || ""});
+      const bingKey = process.env.GROWTH_BING_API_KEY;
+      const [search, analytics, youtube, bing] = await Promise.all([
+        read(async () => readSearchPerformance(await google,"sc-domain:threadsworks.com",startDate,endDate)),
+        read(async () => readAnalyticsReport(await google,process.env.GROWTH_GA4_PROPERTY_ID || "",startDate,endDate)),
         read(async () => {
-          const result = await readYouTubeChannels(token) as {items?: Array<{id?:string}>};
+          const result = await readYouTubeChannels(await google) as {items?: Array<{id?:string}>};
           const channel = result.items?.find(item => item.id === "UCLWcSIGhrCwcXtS5aiq2YnA");
           if (!channel) throw new Error("Expected channel unavailable");
           return channel;
-        })
+        }),
+        bingKey ? read(() => readBingQueryStats(bingKey)) : Promise.resolve({status:"not_configured"})
       ]);
-      const bingKey = process.env.GROWTH_BING_API_KEY;
-      const bing = bingKey ? await read(() => readBingQueryStats(bingKey)) : {status:"not_configured"};
-      return res.json({startDate,endDate,search,analytics,youtube,bing});
+      return {startDate,endDate,search,analytics,youtube,bing,lastSync:new Date().toISOString()};
+    };
+    try {
+      if (!pending) pending = collect().then(value => {
+        cached = {expires:Date.now()+300000,value};
+        return value;
+      }).finally(() => {pending=undefined;});
+      return res.json(await pending);
     } catch {
-      return res.status(503).json({error:"Marketing authorization unavailable"});
+      return res.status(503).json({error:"Marketing data unavailable"});
     }
   });
   return router;
