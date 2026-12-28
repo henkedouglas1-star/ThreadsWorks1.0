@@ -14995,6 +14995,8 @@ async function main() {
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath, {
+      // Let the public HTML handler serve canonical directory paths without a slash redirect.
+      redirect: false,
       index: false,
       maxAge: "1d",
       setHeaders: (res, filePath) => {
