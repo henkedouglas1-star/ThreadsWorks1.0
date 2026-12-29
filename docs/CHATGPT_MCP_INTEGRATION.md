@@ -36,8 +36,10 @@ A preview token alone is **never** accepted as evidence of user consent:
 | Variable | Production Default | Preview Verification | Purpose |
 | --- | --- | --- | --- |
 | `MCP_SERVER_ENABLED` | `false` (keep disabled until verified) | `true` | Enables `/mcp` and `/oauth/*` |
-| `VITE_MCP_ENABLED` | `false` | `true` | Enables active status on `/connect` |
+| `MCP_PREVIEW_TEST_UIDS` | unset | Colon-separated test-only Firebase UIDs | Restricts Preview access to dedicated test users |
 | `MCP_PUBLIC_BASE_URL` | `https://threadsworks.com` | Preview Cloud Run URL | Canonical issuer & resource URL |
+
+The Preview workflow explicitly configures the tagged URL as issuer and MCP endpoint. To enable Preview MCP, create a dedicated Firebase Authentication test account (never a customer or founder account) and configure its UID as the GitHub **preview** environment secret `MCP_PREVIEW_TEST_UIDS`. Without that setting Preview remains disabled. The Preview OAuth, approval, idempotency, audit and rate-limit collections use the `mcp_preview_` prefix. Content and Stripe infrastructure are still shared; do not test payments or use real customer accounts. Preview exposes ten tools for full-scope consent; actual schedule and cancellation mutations are omitted to protect live publishing. An isolated non-production environment is required for live testing those two tools. An MCP-enabled Preview will not auto-promote; production remains disabled until a separate approved activation.
 
 ### MCP Inspector Testing Runbook (Preview or Local)
 ```bash
@@ -46,9 +48,9 @@ npx @modelcontextprotocol/inspector https://<PREVIEW_URL>/mcp
 Verify:
 1. `GET /.well-known/oauth-protected-resource` returns `resource: https://<PREVIEW_URL>/mcp`.
 2. Complete OAuth 2.1 PKCE login via `/connect`.
-3. Confirm `tools/list` returns 12 tools with full consent. Reconnect granting only `drafts:read` and verify only `list_drafts` is visible. Restore full consent for the following steps.
+3. Confirm `tools/list` returns 10 tools on shared Preview (12 in isolated local environment) with full consent. Reconnect granting only `drafts:read` and verify only `list_drafts` is visible. Restore full consent for the following steps.
 4. Call `save_draft` and verify the draft appears immediately in the ThreadsWorks website Content Library.
-5. Call `preview_schedule` → confirm `schedule_posts` fails with `APPROVAL_NOT_CONFIRMED_BY_USER` before clicking Confirm on `/connect` → confirm on `/connect` → call `schedule_posts` and verify the post appears on the Publishing Calendar.
+5. Call `preview_schedule` and review the exact confirmation payload. Only in an isolated non-production environment, confirm `schedule_posts` fails with `APPROVAL_NOT_CONFIRMED_BY_USER` before clicking Confirm on `/connect`, then confirm and verify scheduling and cancellation.
 6. Disconnect on `/connect` and confirm subsequent `/mcp` requests return `401`.
 
 ### Draft verification before preview

@@ -54,7 +54,6 @@ export interface McpApprovalStore {
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const COLLECTION = "mcp_approvals";
 
 function sha256Hex(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
@@ -127,7 +126,7 @@ function validateRecordForConsumption(
  * for multi-instance Cloud Run consistency.
  */
 export class FirestoreMcpApprovalStore implements McpApprovalStore {
-  constructor(private db: Firestore) {}
+  constructor(private db: Firestore, private namespace = "mcp") {}
 
   async issue(
     uid: string,
@@ -155,14 +154,14 @@ export class FirestoreMcpApprovalStore implements McpApprovalStore {
       consumedAt: null,
       createdAt: new Date().toISOString(),
     };
-    await this.db.collection(COLLECTION).doc(tokenHash).set(record);
+    await this.db.collection(`${this.namespace}_approvals`).doc(tokenHash).set(record);
     return { approvalToken, expiresAt: new Date(expiresAtMs).toISOString(), payloadHash };
   }
 
   async getForUser(uid: string, approvalToken: string): Promise<Omit<StoredApproval, "tokenHash"> | null> {
     const clean = String(approvalToken || "").trim();
     if (!clean) return null;
-    const snap = await this.db.collection(COLLECTION).doc(sha256Hex(clean)).get();
+    const snap = await this.db.collection(`${this.namespace}_approvals`).doc(sha256Hex(clean)).get();
     if (!snap.exists) return null;
     const data = snap.data() as StoredApproval;
     if (data.uid !== uid) return null;
@@ -173,7 +172,7 @@ export class FirestoreMcpApprovalStore implements McpApprovalStore {
   async confirmByUser(uid: string, approvalToken: string): Promise<{ ok: boolean; errorCode?: string; error?: string }> {
     const clean = String(approvalToken || "").trim();
     if (!clean) return { ok: false, errorCode: "APPROVAL_NOT_FOUND", error: "Approval token is required." };
-    const ref = this.db.collection(COLLECTION).doc(sha256Hex(clean));
+    const ref = this.db.collection(`${this.namespace}_approvals`).doc(sha256Hex(clean));
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists) return { ok: false, errorCode: "APPROVAL_NOT_FOUND", error: "Approval request not found." };
@@ -205,7 +204,7 @@ export class FirestoreMcpApprovalStore implements McpApprovalStore {
         error: "Explicit user approval is required. Run preview_schedule, have the user confirm on ThreadsWorks, then pass approvalToken.",
       };
     }
-    const ref = this.db.collection(COLLECTION).doc(sha256Hex(clean));
+    const ref = this.db.collection(`${this.namespace}_approvals`).doc(sha256Hex(clean));
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const record = snap.exists ? (snap.data() as StoredApproval) : null;
