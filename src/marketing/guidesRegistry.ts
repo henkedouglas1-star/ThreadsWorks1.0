@@ -417,15 +417,13 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-write-threads-posts-in-your-own-voice",
     outputFile: "guides/how-to-write-threads-posts-in-your-own-voice.html",
     category: "Content Creation",
-    title: "How to Write Threads Posts in Your Own Voice",
-    description:
-      "Keep your authentic tone on Meta Threads even when using AI. Learn how to capture your cadence, banned words, and real point of view.",
-    h1: "How to Write Threads Posts in Your Own Voice",
-    directAnswer:
-      "Writing in your own voice comes down to three repeatable habits: capture 3–5 real examples of how you actually speak, list the buzzwords you never use, and write to one specific person instead of 'everyone online.'",
+    title: "How to Make ChatGPT Write Threads Posts in Your Voice",
+    description: "Build a reusable ChatGPT prompt from your own writing samples. Compare two versions of a Threads post and edit the draft until it sounds like you.",
+    h1: "How to Make ChatGPT Write Threads Posts in Your Voice",
+    directAnswer: "Give ChatGPT three short posts you wrote, one idea and a list of phrases you avoid. Ask it to describe your style before drafting. That gives you a chance to correct its assumptions.",
     readTimeMinutes: 5,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
+    dateModified: "2026-12-28",
     stepsHeading: "How to Lock In Your Authentic Voice",
     steps: [
       {
@@ -604,20 +602,18 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-analyze-your-threads-performance",
     outputFile: "guides/how-to-analyze-your-threads-performance.html",
     category: "Growth & Analytics",
-    title: "How to Analyze Your Threads Performance (Metrics That Matter)",
-    description:
-      "Learn which Meta Threads metrics actually drive audience growth and customer conversations—and how to turn weekly insights into better posts.",
-    h1: "How to Analyze Your Threads Performance",
-    directAnswer:
-      "Don't judge a Threads post by views alone. Track replies per post, reposts/quotes, profile visits, and direct inquiries—then double down on the specific topics and opening hooks that consistently generate real conversations.",
+    title: "How to Analyze Threads Engagement | Free Reply Calculator",
+    description: "Compare replies per 1,000 views on two Threads posts. Use the free calculator and a weekly review to decide which conversation to follow up on.",
+    h1: "How to Analyze Threads Engagement",
+    directAnswer: "To compare posts with different reach, divide replies by views and multiply by 1,000. Use the same time window for both posts, then read the replies to see which conversation is worth continuing.",
     readTimeMinutes: 5,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
+    dateModified: "2026-12-28",
     stepsHeading: "A 15-Minute Weekly Threads Analytics Review",
     steps: [
       {
         title: "1. Identify your top 3 posts by replies, not just impressions",
-        body: "Replies signal genuine resonance and trigger further distribution on Threads. Note the exact topic and opening line of each top-reply post."
+        body: "Look for specific questions, objections or stories. A long exchange with one person can inflate the count, so read the replies before drawing conclusions."
       },
       {
         title: "2. Spot your highest-share and repost angles",
@@ -657,9 +653,9 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
       "how-to-promote-digital-products-on-threads"
     ],
     ctaHeading: "Turn what works into your next week of content",
-    ctaBody: "Connect Meta Threads inside ThreadsWorks to review real post insights alongside your AI writer and calendar.",
-    ctaLabel: "Generate My Posts Free",
-    ctaPath: "/create"
+    ctaBody: "Pick one question from your replies and plan a week of posts that answer it from different angles.",
+    ctaLabel: "Plan My Week Free",
+    ctaPath: "/threads-content-planner"
   },
   {
     slug: "how-to-stay-consistent-on-threads-working-full-time",
