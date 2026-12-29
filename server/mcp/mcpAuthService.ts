@@ -77,6 +77,7 @@ export interface McpOAuthPersistence {
   saveToken(token: StoredMcpToken): Promise<void>;
   findTokenByAccessHash(accessTokenHash: string): Promise<StoredMcpToken | null>;
   findTokenByRefreshHash(refreshTokenHash: string): Promise<StoredMcpToken | null>;
+  rotateRefreshToken(connectionId: string, clientId: string, oldHash: string, next: Pick<StoredMcpToken, "accessTokenHash" | "refreshTokenHash" | "expiresAtMs">): Promise<boolean>;
   revokeTokenById(connectionId: string, expectedUid?: string): Promise<boolean>;
   touchTokenLastUsed(connectionId: string, iso: string): Promise<void>;
   listTokensByUser(uid: string): Promise<StoredMcpToken[]>;
@@ -223,6 +224,18 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
     return snap.empty ? null : (snap.docs[0].data() as StoredMcpToken);
   }
 
+  async rotateRefreshToken(connectionId: string, clientId: string, oldHash: string, next: Pick<StoredMcpToken, "accessTokenHash" | "refreshTokenHash" | "expiresAtMs">): Promise<boolean> {
+    const ref = this.db.collection("mcp_oauth_tokens").doc(connectionId);
+    return this.db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      const token = snap.data() as StoredMcpToken;
+      if (token.revoked || token.clientId !== clientId || token.refreshTokenHash !== oldHash || Date.now() >= token.refreshExpiresAtMs) return false;
+      tx.update(ref, next);
+      return true;
+    });
+  }
+
   async revokeTokenById(connectionId: string, expectedUid?: string): Promise<boolean> {
     const ref = this.db.collection("mcp_oauth_tokens").doc(connectionId);
     return this.db.runTransaction(async (tx) => {
@@ -284,6 +297,12 @@ export class InMemoryMcpOAuthPersistence implements McpOAuthPersistence {
   async findTokenByRefreshHash(hash: string) {
     for (const t of this.tokens.values()) if (t.refreshTokenHash === hash) return t;
     return null;
+  }
+  async rotateRefreshToken(connectionId: string, clientId: string, oldHash: string, next: Pick<StoredMcpToken, "accessTokenHash" | "refreshTokenHash" | "expiresAtMs">): Promise<boolean> {
+    const token = this.tokens.get(connectionId);
+    if (!token || token.revoked || token.clientId !== clientId || token.refreshTokenHash !== oldHash || Date.now() >= token.refreshExpiresAtMs) return false;
+    this.tokens.set(connectionId, { ...token, ...next });
+    return true;
   }
   async revokeTokenById(connectionId: string, expectedUid?: string) {
     const t = this.tokens.get(connectionId);
@@ -482,6 +501,27 @@ export class McpOAuthService {
       scope: record.scopes.join(" "),
       connectionId,
     };
+  }
+
+  async exchangeRefreshToken(params: { refreshToken: string; clientId: string }) {
+    const raw = params.refreshToken;
+    const invalid = { ok: false as const, error: "Invalid refresh token." };
+    if (!raw.startsWith("tw_mcpr_") || !params.clientId) return invalid;
+    const oldHash = sha256Hex(raw);
+    const token = await this.store.findTokenByRefreshHash(oldHash);
+    if (!token || token.revoked || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
+    const accessToken = `tw_mcp_${crypto.randomBytes(28).toString("base64url")}`;
+    const refreshToken = `tw_mcpr_${crypto.randomBytes(28).toString("base64url")}`;
+    const now = Date.now();
+    const expiresIn = Math.min(3600, Math.floor((token.refreshExpiresAtMs - now) / 1000));
+    if (expiresIn <= 0) return invalid;
+    const rotated = await this.store.rotateRefreshToken(token.connectionId, params.clientId, oldHash, {
+      accessTokenHash: sha256Hex(accessToken),
+      refreshTokenHash: sha256Hex(refreshToken),
+      expiresAtMs: now + expiresIn * 1000,
+    });
+    if (!rotated) return invalid;
+    return { ok: true as const, accessToken, refreshToken, expiresIn, scope: token.scopes.join(" ") };
   }
 
   async verifyAccessToken(rawToken: string, requiredScope?: McpScope) {
