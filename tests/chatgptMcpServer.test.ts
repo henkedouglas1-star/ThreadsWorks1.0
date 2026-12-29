@@ -242,6 +242,20 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
       // 2. Authorize on Instance A, approve on Instance B, exchange PKCE code on Instance B!
       const verifier = crypto.randomBytes(32).toString("base64url");
       const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+      // A permitted host is not a substitute for the client's registered redirect URI.
+      for (const redirectUri of [
+        "https://chatgpt.com/unregistered_callback",
+        "https://chat.openai.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector_platform_oauth_redirect?extra=1",
+      ]) {
+        const rejected = await fetch(
+          `${instanceA}/oauth/authorize?client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256`,
+          { redirect: "manual" }
+        );
+        if (rejected.status !== 400 || rejected.headers.has("location")) {
+          throw new Error("Unregistered OAuth redirect URI was not rejected");
+        }
+      }
       const authRes = await fetch(
         `${instanceA}/oauth/authorize?client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(
           "https://chatgpt.com/connector_platform_oauth_redirect"
