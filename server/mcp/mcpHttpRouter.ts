@@ -132,10 +132,15 @@ export function createThreadsWorksMcpRouter(
   router.post("/oauth/token", express.urlencoded({ extended: false }), async (req: Request, res: Response) => {
     if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
     const grantType = String(req.body?.grant_type || "");
-    if (grantType !== "authorization_code") {
+    if (grantType !== "authorization_code" && grantType !== "refresh_token") {
       return res.status(400).json({ error: "unsupported_grant_type" });
     }
-    const exchanged = await oauth!.exchangeAuthorizationCode({
+    const exchanged = grantType === "refresh_token"
+      ? await oauth!.exchangeRefreshToken({
+          refreshToken: String(req.body?.refresh_token || ""),
+          clientId: String(req.body?.client_id || ""),
+        })
+      : await oauth!.exchangeAuthorizationCode({
       code: String(req.body?.code || ""),
       clientId: String(req.body?.client_id || ""),
       redirectUri: String(req.body?.redirect_uri || ""),
