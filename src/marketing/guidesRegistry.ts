@@ -283,55 +283,48 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-automate-threads-content-creation",
     outputFile: "guides/how-to-automate-threads-content-creation.html",
     category: "Automation",
-    title: "How to Automate Threads Content Creation Without Sounding Like a Bot",
-    description:
-      "Build a repeatable, human-approved automation system for Meta Threads—batch drafting, organizing, and scheduled publishing via official API.",
-    h1: "How to Automate Threads Content Creation",
-    directAnswer:
-      "The right way to automate Threads is to automate the repetitive workflow—turning ideas into drafts, formatting, and scheduled publishing via the official Meta Threads API—while keeping a human approval step before anything goes live.",
-    readTimeMinutes: 5,
+    title: "How to Automate Threads Content | A Three-Post Routine",
+    description: "Turn a reader question into three Threads drafts, review each for accuracy and schedule a week of posts. Includes a practical pre-publish checklist.",
+    h1: "How to automate Threads content one week at a time",
+    directAnswer: "Pick one reader question, draft three different answers and schedule the ones you approve. Start with a single scheduled post. Check it on your Threads profile before you fill the rest of the week.",
+    readTimeMinutes: 3,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
-    stepsHeading: "Build a Human-Approved Threads Automation Workflow",
+    dateModified: "2026-12-28",
+    stepsHeading: "Turn one question into three posts",
     steps: [
       {
-        title: "1. Centralize your voice, audience, and offer once",
-        body: "Set up your Creator Profile so you never have to re-explain your niche, tone, or call to action every time you generate posts."
+        title: "1. Choose a question you can answer from experience",
+        body: "For example, a creator asks how to post during a busy workweek. Write down one thing they could do on a short break. Remove personal details if the question came from a private message."
       },
       {
-        title: "2. Capture raw ideas throughout the week",
-        body: "Save client questions, observations, and replies into your Content Ideas list instead of trying to invent topics on the spot."
+        title: "2. Draft a tip, a demonstration and a question",
+        body: "Give your writer one task at a time. Ask for a specific action, show what it looks like and invite readers to describe their own routine. Save each draft separately."
       },
       {
-        title: "3. Batch-generate structured drafts",
-        body: "Convert saved ideas into 4-post, 7-post, or 30-post batches with automatic angle rotation so your feed stays varied."
+        title: "3. Read each post on its own",
+        body: "Someone who sees Wednesday’s post may have missed Monday’s. Replace vague references with the actual tip. Remove any claims or personal stories you cannot verify."
       },
       {
-        title: "4. Review and approve before queuing",
-        body: "Spend 10 minutes approving, trimming, or regenerating any draft that does not sound like you. Never auto-publish unreviewed AI output."
+        title: "4. Schedule the first post",
+        body: "Connect the intended Threads profile. Check the date, local time and final text on your calendar. After the post goes live, verify it on your profile before scheduling the others."
       },
       {
-        title: "5. Let the scheduler publish reliably in the background",
-        body: "ThreadsWorks publishes queued posts automatically on schedule using Meta's official API, freeing your daily time for real conversations."
+        title: "5. Review the queue before adding more",
+        body: "Look for duplicate drafts and outdated offers. If a post seems late, check its status and your live profile before retrying. Pick a question from the replies for next week."
       }
     ],
-    examplesHeading: "What to Automate vs. What to Keep Human",
+    examplesHeading: "A sample week for a creator with limited time",
     examples: [
-      {
-        label: "Automate Safely",
-        content: "- First-draft generation from your saved ideas\n- Formatting and character-limit checks\n- Calendar slot assignment and background publishing"
-      },
-      {
-        label: "Always Keep Human",
-        content: "- Final approval of every post before scheduling\n- Real-time replies and follow-up conversations\n- Personal stories, opinions, and customer proof"
-      }
+      { label: "Monday · Quick tip", content: "Keep a note called “Questions I answered today.” When you sit down to write, pick one and give the shortest useful answer." },
+      { label: "Wednesday · Demonstration", content: "A note that says “post more” gives me nothing to write. “What can I draft on a ten-minute break?” gives me a question I can answer." },
+      { label: "Friday · Conversation", content: "When you finally have ten minutes to write, which part takes the longest? Picking an idea, starting the post or deciding it’s finished?" }
     ],
     platformNotes: [
-      "ThreadsWorks uses official Meta Threads OAuth for scheduled publishing—never browser scraping or password sharing.",
-      "Background scheduling runs server-side so posts publish on time even when your laptop or phone is offline."
+      "You can draft before connecting an account. Scheduled publishing needs an authorized Threads connection.",
+      "ThreadsWorks runs scheduled publishing on the server. You can close your browser after confirming the schedule."
     ],
     honestLimitations: [
-      "Meta's official Threads API does not allow unapproved spam automation, and ThreadsWorks intentionally requires explicit user approval before publishing posts or replies."
+      "An expired connection or a publishing error can interrupt the schedule. Check the result before you reuse a time slot."
     ],
     recommendedTools: [
       { path: "/threads-scheduler", label: "Threads Scheduler", description: "Automated background publishing via official Meta OAuth." },
@@ -418,15 +411,13 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-write-threads-posts-in-your-own-voice",
     outputFile: "guides/how-to-write-threads-posts-in-your-own-voice.html",
     category: "Content Creation",
-    title: "How to Write Threads Posts in Your Own Voice",
-    description:
-      "Keep your authentic tone on Meta Threads even when using AI. Learn how to capture your cadence, banned words, and real point of view.",
-    h1: "How to Write Threads Posts in Your Own Voice",
-    directAnswer:
-      "Writing in your own voice comes down to three repeatable habits: capture 3–5 real examples of how you actually speak, list the buzzwords you never use, and write to one specific person instead of 'everyone online.'",
+    title: "How to Make ChatGPT Write Threads Posts in Your Voice",
+    description: "Build a reusable ChatGPT prompt from your own writing samples. Compare two versions of a Threads post and edit the draft until it sounds like you.",
+    h1: "How to Make ChatGPT Write Threads Posts in Your Voice",
+    directAnswer: "Give ChatGPT three short posts you wrote, one idea and a list of phrases you avoid. Ask it to describe your style before drafting. That gives you a chance to correct its assumptions.",
     readTimeMinutes: 5,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
+    dateModified: "2026-12-28",
     stepsHeading: "How to Lock In Your Authentic Voice",
     steps: [
       {
@@ -605,20 +596,18 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-analyze-your-threads-performance",
     outputFile: "guides/how-to-analyze-your-threads-performance.html",
     category: "Growth & Analytics",
-    title: "How to Analyze Your Threads Performance (Metrics That Matter)",
-    description:
-      "Learn which Meta Threads metrics actually drive audience growth and customer conversations—and how to turn weekly insights into better posts.",
-    h1: "How to Analyze Your Threads Performance",
-    directAnswer:
-      "Don't judge a Threads post by views alone. Track replies per post, reposts/quotes, profile visits, and direct inquiries—then double down on the specific topics and opening hooks that consistently generate real conversations.",
+    title: "How to Analyze Threads Engagement | Free Reply Calculator",
+    description: "Compare replies per 1,000 views on two Threads posts. Use the free calculator and a weekly review to decide which conversation to follow up on.",
+    h1: "How to Analyze Threads Engagement",
+    directAnswer: "To compare posts with different reach, divide replies by views and multiply by 1,000. Use the same time window for both posts, then read the replies to see which conversation is worth continuing.",
     readTimeMinutes: 5,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
+    dateModified: "2026-12-28",
     stepsHeading: "A 15-Minute Weekly Threads Analytics Review",
     steps: [
       {
         title: "1. Identify your top 3 posts by replies, not just impressions",
-        body: "Replies signal genuine resonance and trigger further distribution on Threads. Note the exact topic and opening line of each top-reply post."
+        body: "Look for specific questions, objections or stories. A long exchange with one person can inflate the count, so read the replies before drawing conclusions."
       },
       {
         title: "2. Spot your highest-share and repost angles",
@@ -658,9 +647,9 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
       "how-to-promote-digital-products-on-threads"
     ],
     ctaHeading: "Turn what works into your next week of content",
-    ctaBody: "Connect Meta Threads inside ThreadsWorks to review real post insights alongside your AI writer and calendar.",
-    ctaLabel: "Generate My Posts Free",
-    ctaPath: "/create"
+    ctaBody: "Pick one question from your replies and plan a week of posts that answer it from different angles.",
+    ctaLabel: "Plan My Week Free",
+    ctaPath: "/threads-content-planner"
   },
   {
     slug: "how-to-stay-consistent-on-threads-working-full-time",
