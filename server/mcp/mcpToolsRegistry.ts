@@ -31,8 +31,10 @@ export interface McpServerDependencies {
   baseUrl?: string;
 }
 
+class PublicMcpError extends Error {}
+
 function privateDraft(row: McpDraftRecord, uid: string) {
-  if (row.userId !== uid || row.status !== "draft") throw new Error("Draft unavailable.");
+  if (row.userId !== uid || row.status !== "draft") throw new PublicMcpError("Draft unavailable.");
   const { id, title, text, threadParts, topic, status, createdAt, updatedAt } = row;
   return { id, title, text, threadParts, topic, status, createdAt, updatedAt };
 }
@@ -105,14 +107,14 @@ export function createThreadsWorksMcpServer(
       }).catch(() => {});
       return jsonResult(result, false);
     } catch (err: any) {
-      const message = toolName.includes("draft") ? "Draft operation failed." : String(err?.message || "Operation failed.");
+      const message = err instanceof PublicMcpError ? err.message : "Operation failed. Please retry or contact ThreadsWorks support.";
       await deps.activityLogger.record({
         uid: caller.uid,
         clientId: caller.clientId,
         toolName,
         status: "error",
         latencyMs: Date.now() - start,
-        summary: message.slice(0, 120),
+        summary: "Tool operation failed",
       }).catch(() => {});
       return jsonResult(
         { errorCode: "TOOL_ERROR", error: message },
@@ -199,7 +201,7 @@ export function createThreadsWorksMcpServer(
           threadParts: args.threadParts,
           topic: args.topic,
         });
-        if (!updated) throw new Error("Draft not found or not owned by this account.");
+        if (!updated) throw new PublicMcpError("Draft not found or not owned by this account.");
         return { draft: privateDraft(updated, caller.uid) };
       })
   );
@@ -275,9 +277,9 @@ export function createThreadsWorksMcpServer(
       guardedTool("preview_schedule", "schedule:write", async () => {
         const targetAction = action || (cancelPostId ? "cancel_schedule" : "schedule_posts");
         if (targetAction === "cancel_schedule") {
-          if (!cancelPostId) throw new Error("cancelPostId is required to preview a cancellation.");
+          if (!cancelPostId) throw new PublicMcpError("cancelPostId is required to preview a cancellation.");
           const existing = await deps.adapter.getPostById(caller.uid, cancelPostId);
-          if (!existing) throw new Error("Scheduled post not found or not owned by this account.");
+          if (!existing) throw new PublicMcpError("Scheduled post not found or not owned by this account.");
           const payload = { postId: cancelPostId };
           const issued = await deps.approvals.issue(
             caller.uid,
@@ -298,10 +300,10 @@ export function createThreadsWorksMcpServer(
         }
 
         const proposed = posts || [];
-        if (proposed.length === 0) throw new Error("At least one post with text and ISO scheduledFor is required.");
+        if (proposed.length === 0) throw new PublicMcpError("At least one post with text and ISO scheduledFor is required.");
         for (const p of proposed) {
           if (Number.isNaN(Date.parse(p.scheduledFor))) {
-            throw new Error(`Invalid ISO timestamp: ${p.scheduledFor}`);
+            throw new PublicMcpError("Invalid ISO timestamp.");
           }
         }
         const sub = await deps.adapter.getSubscription(caller.uid, caller.email);
@@ -372,7 +374,7 @@ export function createThreadsWorksMcpServer(
           canonicalPayload
         );
         if (!check.ok) {
-          throw new Error(`${check.errorCode}: ${check.error}`);
+          throw new PublicMcpError(`${check.errorCode}: ${check.error}`);
         }
         const result = await deps.adapter.scheduleApprovedPosts(caller.uid, posts, {
           timeZone,
@@ -380,7 +382,7 @@ export function createThreadsWorksMcpServer(
           email: caller.email,
         });
         if (result.conflicts.length > 0) {
-          throw new Error(result.conflicts.join(" "));
+          throw new PublicMcpError("Scheduling conflict. Review your calendar and request a fresh preview.");
         }
         return result;
       })
@@ -400,10 +402,10 @@ export function createThreadsWorksMcpServer(
           postId,
         });
         if (!check.ok) {
-          throw new Error(`${check.errorCode}: ${check.error}`);
+          throw new PublicMcpError(`${check.errorCode}: ${check.error}`);
         }
         const canceled = await deps.adapter.cancelApprovedSchedule(caller.uid, postId);
-        if (!canceled) throw new Error("Scheduled post not found or not owned by this account.");
+        if (!canceled) throw new PublicMcpError("Scheduled post not found or not owned by this account.");
         return { canceledPost: canceled };
       })
   );
