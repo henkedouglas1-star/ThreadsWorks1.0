@@ -238,6 +238,22 @@ export default function PublicGuidePage({
               </div>
             </section>
 
+            {article.setupLinks?.length ? (
+              <section className="mt-8">
+                <h2 className="text-xl font-bold text-white">Setup instructions from each provider</h2>
+                <ul className="mt-3 space-y-3">
+                  {article.setupLinks.map(link => (
+                    <li key={link.url}>
+                      <a href={link.url} target="_blank" rel="noopener noreferrer"
+                        className="text-purple-200 underline underline-offset-4 hover:text-white">
+                        {link.label} (opens in a new tab)
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
             {/* Platform Facts & Honest Limitations */}
             <section className="mt-10 grid gap-5 sm:grid-cols-2">
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">

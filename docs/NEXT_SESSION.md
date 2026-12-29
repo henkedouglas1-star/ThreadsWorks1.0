@@ -24,6 +24,10 @@ Updated four existing URLs for the planner, scheduler, automation guide and Buff
 - **Milestone 24–28 (PR #143):** OPEN — awaiting founder review & approval
 - **Milestone 29–31:** OPEN (see `docs/roadmap-v2.1/PROGRESS.md`) — awaiting founder review & approval
 
+## ChatGPT guides · 2026-12-28
+
+Two guides cover Windsor.ai account linking and manual transfer of ChatGPT drafts to the ThreadsWorks calendar. Keep the distinction until native account linking and scheduling are verified. Check both guide URLs and setup links at preview.
+
 ## Live Verification & Founder Actions Still Required (Not Claimed Verified by Offline CI)
 1. Review and merge open Milestone PRs (#142, #143, and Milestone 29–31 PR) into protected `main` via independent founder approval.
 2. Deploy immutable reviewed artifact to preview (`us-west1` zero-traffic preview) for authenticated live QA, then promote to production only after founder approval.
