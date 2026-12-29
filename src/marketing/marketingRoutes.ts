@@ -838,16 +838,14 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     outputFile: "threads-scheduler.html",
     navLabel: "Threads Scheduler",
     kind: "feature",
-    title: "Threads Content Scheduling & Calendar | ThreadsWorks",
-    description:
-      "Organize your Meta Threads content calendar, schedule single posts and multi-part threads, and publish directly via the official Meta Threads API.",
+    title: "Threads Scheduler for Creators | ThreadsWorks",
+    description: "Compare what matters in a Threads scheduler for creators. See how to review drafts, plan a week of posts and check your calendar before publishing.",
     priority: "0.9",
     changefreq: "weekly",
-    platformNote: "Built for Meta Threads creators.",
-    h1: "Organize and Schedule Meta Threads Posts on One Calendar",
-    lead:
-      "Move finished drafts from your writer and Content Library straight onto a visual Meta Threads calendar, edit parts inline, and publish automatically through official Meta Threads OAuth.",
-    primaryCtaLabel: "START CREATING FREE",
+    platformNote: "For creators who write in batches",
+    h1: "Schedule a week of Threads posts in one sitting",
+    lead: "Write when you have time. Save your drafts, check the full week on one calendar and choose when each post goes live. Start with one post to make sure the right profile and time are selected.",
+    primaryCtaLabel: "Start scheduling free",
     workflowHeading: "From Drafted Post to Published Thread",
     workflowSteps: [
       {
@@ -869,9 +867,8 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
           "ThreadsWorks publishes due single posts and multi-part reply chains automatically to your connected profile."
       }
     ],
-    sectionsHeading: "Meta Threads Content Planning and Scheduling",
-    sectionsIntro:
-      "Stay consistent on Meta Threads without copying and pasting thread parts manually at the last minute.",
+    sectionsHeading: "How to choose a Threads scheduler",
+    sectionsIntro: "Try the same three tasks in each scheduler you compare. Save a rough idea, move a finished post to another day and check which account will publish it. Choose the one you can use comfortably from your phone.",
     features: [
       {
         heading: "Visual Threads Content Calendar",
@@ -1567,16 +1564,15 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     navLabel: "Content Planner",
     kind: "feature",
     interactiveToolId: "content-planner",
-    title: "Free Threads Content Planner & Calendar Builder | ThreadsWorks",
-    description:
-      "Build a balanced 1-week to 4-week Meta Threads content calendar free. Rotate insights, stories, questions, and offers without repeating yourself.",
+    title: "Free Threads Content Calendar and Planner | ThreadsWorks",
+    description: "Build a free Threads content calendar for one, two or four weeks. Choose three, five or seven posts per week and copy your plan without signing up.",
     priority: "0.9",
     changefreq: "weekly",
-    platformNote: "Free Interactive Tool · Build a weekly or 30-day Threads plan.",
-    h1: "Free Threads Content Planner & Calendar Builder",
-    lead: "Map out 1 to 4 weeks of varied Meta Threads posts in seconds—balancing Attention, Trust, and Sales goals—then turn your plan into scheduled posts.",
-    primaryCtaLabel: "START SCHEDULING FREE",
-    sectionsHeading: "Plan Once, Stay Consistent All Month",
+    platformNote: "Free planner · No signup needed to copy your calendar",
+    h1: "Build your free Threads content calendar",
+    lead: "Enter your topic and audience, then pick a posting pace. You can copy the full plan or start with a few ideas in ThreadsWorks. Planning here does not publish anything.",
+    primaryCtaLabel: "Build my calendar",
+    sectionsHeading: "From calendar ideas to finished posts",
     features: [
       {
         heading: "Built-In Format Rotation",
@@ -1732,33 +1728,32 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     outputFile: "compare/threadsworks-vs-buffer.html",
     navLabel: "Compare",
     kind: "feature",
-    title: "ThreadsWorks vs Buffer & Threads Schedulers | Comparison",
-    description:
-      "An honest comparison of ThreadsWorks ($7/mo Pro, free tier included) vs Buffer, Hootsuite, Typefully, and BlackTwist for Meta Threads creators.",
+    title: "Buffer Alternative for Threads Creators | ThreadsWorks",
+    description: "Compare Buffer and ThreadsWorks for scheduling Threads posts. Try a simple writing and calendar exercise before you move your existing queue.",
     priority: "0.8",
     changefreq: "monthly",
-    platformNote: "Honest Software Comparison · Verified ThreadsWorks pricing & scope.",
-    h1: "ThreadsWorks vs. Buffer and Multi-Network Threads Schedulers",
-    lead: "Choosing the right Threads tool depends on whether you want a dedicated AI writer + scheduler built exclusively for Meta Threads, or a general multi-network dashboard.",
-    primaryCtaLabel: "TRY THREADSWORKS FREE",
-    sectionsHeading: "Where Each Tool Fits Best",
-    sectionsIntro: "We verify our own pricing directly from production billing ($0 Free plan; $7/month or $59/year ThreadsWorks Pro) and note clearly when another tool is a better fit.",
+    platformNote: "A comparison by ThreadsWorks",
+    h1: "Looking for a Buffer alternative for Threads?",
+    lead: "Both tools schedule Threads posts. Buffer is a good fit when you publish across several networks. Try ThreadsWorks if most of your time goes into turning rough notes into Threads drafts and planning when to share them.",
+    primaryCtaLabel: "Try ThreadsWorks free",
+    sectionsHeading: "Compare one real week of work",
+    sectionsIntro: "Keep your current schedule in place while you test. Use drafts so you can compare the two workflows without publishing the same post twice.",
     features: [
       {
-        heading: "ThreadsWorks — Dedicated Meta Threads AI Writer + Scheduler",
-        body: "Built exclusively around Meta Threads: includes 15 free generated posts/month and up to 5 scheduled Threads posts/day on the Free plan, with Pro at $7/month ($59/year, 7-day free trial) for unlimited AI writing, hook locking, Content Library, Growth Operator, and official Meta OAuth scheduling."
+        heading: "Start with a question from a reader",
+        body: "Try “How do I keep posting when work gets busy?” In ThreadsWorks, draft a quick tip, a personal example and a question in your saved voice. Count how many edits you need before each sounds like you."
       },
       {
-        heading: "Buffer & Hootsuite — General Multi-Network Social Suites",
-        body: "General social suites like Buffer and Hootsuite are strong choices when a team needs to publish across many different social networks from one dashboard, with pricing that typically scales per channel or per seat."
+        heading: "Check how you reuse a post",
+        body: "If you often adapt the same idea for several networks, try selecting multiple channels in Buffer and adjusting the wording for each. Consider how much time that saves you each week."
       },
       {
-        heading: "Typefully & BlackTwist — Creator Writing & Scheduling Tools",
-        body: "Creator-focused tools like Typefully and BlackTwist emphasize clean writing editors and creator analytics. Choose ThreadsWorks if you want Threads-specific AI drafting, free browser utilities, and an affordable $7/month Pro tier connected to the ContentPaysUs creator business ecosystem."
+        heading: "Compare the cost at your usual posting pace",
+        body: `ThreadsWorks Free includes ${THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel} and up to ${THREADSWORKS_PLAN_CONFIG.free.dailyScheduleLabel}. Pro costs ${THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}. Compare those limits with what you use on your current plan.`
       },
       {
-        heading: "Honest Tradeoff to Know Before Choosing",
-        body: "ThreadsWorks is intentionally focused on Meta Threads and creator business workflows. If your primary requirement today is cross-posting to multiple other social networks simultaneously, a general multi-network suite like Buffer or Hootsuite will fit that workflow better."
+        heading: "Check the queue before switching",
+        body: "Choose a cutoff date. Let existing posts finish in Buffer, then start your ThreadsWorks schedule after the last queued post. Check both calendars for overlap."
       }
     ],
     relatedLinks: [
