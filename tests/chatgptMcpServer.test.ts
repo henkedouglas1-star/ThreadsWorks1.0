@@ -60,17 +60,23 @@ function createFakeFirestore() {
     };
   }
 
-  function makeQuery(colName: string, filters: Array<{ field: string; op: string; val: any }> = [], max = 500) {
+  function makeQuery(colName: string, filters: Array<{ field: string; op: string; val: any }> = [], max = 500, sortField = "") {
     return {
       where(field: string, op: string, val: any) {
         return makeQuery(colName, [...filters, { field, op, val }], max);
       },
       limit(n: number) {
-        return makeQuery(colName, filters, n);
+        return makeQuery(colName, filters, n, sortField);
+      },
+      orderBy(field: string, direction: string) {
+        assert.equal(direction, "desc");
+        return makeQuery(colName, filters, max, field);
       },
       async get() {
         const docs: any[] = [];
-        for (const [id, data] of getCol(colName).entries()) {
+        const rows = Array.from(getCol(colName).entries());
+        if (sortField) rows.sort((a, b) => String(b[1][sortField]).localeCompare(String(a[1][sortField])));
+        for (const [id, data] of rows) {
           const match = filters.every((f) => (f.op === "==" ? data[f.field] === f.val : true));
           if (match) {
             docs.push({ id, exists: true, data: () => structuredClone(data) });
@@ -248,7 +254,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
         await fetch(`${instanceB}/api/mcp/oauth/approve`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer fb_pro" },
-          body: JSON.stringify({ requestId: reqId }),
+          body: JSON.stringify({ requestId: reqId, approvedScopes: ALL_MCP_SCOPES }),
         })
       ).json();
 
@@ -278,6 +284,8 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
         },
       });
       const saved = JSON.parse(saveRes.body.result.content[0].text).draft;
+      assert.equal(saved.userId, undefined);
+      assert.equal(saved.idempotencyKey, undefined);
       const rawFirestorePost = collections.get("posts")?.get(saved.id);
       assert.ok(rawFirestorePost, "Draft must persist in production Firestore `posts` collection");
       assert.equal(rawFirestorePost.status, "Draft");
@@ -394,13 +402,13 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
       })
     ).json();
 
-    async function getToken(fb: string) {
+    async function getToken(fb: string, requested: string[] = [...ALL_MCP_SCOPES], approved = requested) {
       const verifier = crypto.randomBytes(32).toString("base64url");
       const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
       const r = await fetch(
         `${base}/oauth/authorize?client_id=${reg.client_id}&redirect_uri=${encodeURIComponent(
           "https://chatgpt.com/connector_platform_oauth_redirect"
-        )}&scope=${encodeURIComponent(ALL_MCP_SCOPES.join(" "))}&code_challenge=${challenge}&code_challenge_method=S256`,
+        )}&scope=${encodeURIComponent(requested.join(" "))}&code_challenge=${challenge}&code_challenge_method=S256`,
         { redirect: "manual" }
       );
       const reqId = new URL(r.headers.get("location") || "", "https://threadsworks.com").searchParams.get("oauth_request") || "";
@@ -408,9 +416,10 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
         await fetch(`${base}/api/mcp/oauth/approve`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${fb}` },
-          body: JSON.stringify({ requestId: reqId }),
+          body: JSON.stringify({ requestId: reqId, approvedScopes: approved }),
         })
       ).json();
+      if (appr.error) return "";
       const t = await (
         await fetch(`${base}/oauth/token`, {
           method: "POST",
@@ -429,6 +438,16 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
 
     const freeTok = await getToken("fb_free");
     const proTok = await getToken("fb_pro");
+
+    assert.equal(await getToken("fb_free", ["drafts:read"], ["drafts:write"]), "");
+    assert.equal(await getToken("fb_free", ["drafts:read"], []), "");
+    const reader = await getToken("fb_free", ["drafts:read", "drafts:write"], ["drafts:read"]);
+    const visible = (await mcpRpc(base, reader, "tools/list")).body.result.tools;
+    assert.deepEqual(visible.map((t: any) => t.name), ["list_drafts"]);
+    const denied = await mcpRpc(base, reader, "tools/call", {
+      name: "save_draft", arguments: { title: "No", text: "No write grant" },
+    });
+    assert.ok(denied.body.error || denied.body.result?.isError);
 
     // All 12 tools discovered
     const tools = (await mcpRpc(base, proTok, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
@@ -467,4 +486,30 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     assert.equal(replay.body.result.isError, true);
     assert.ok(replay.body.result.content[0].text.includes("APPROVAL_ALREADY_USED"));
   });
+});
+
+test("Draft retries, recent results and edits respect the website publishing state", async () => {
+  const { db } = createFakeFirestore();
+  const a = new FirestoreMcpDataAdapter(db);
+  const b = new FirestoreMcpDataAdapter(db);
+  const input = { title: "Thread", text: "Start", threadParts: ["Start", "Reply"], idempotencyKey: "same" };
+  for (let i = 0; i < 105; i++) {
+    await db.collection("posts").doc("old" + i).set({ userId: "u", status: "Draft", updatedAt: "2020-01-01" });
+  }
+  const saved = await a.saveDraft("u", input);
+  const id = saved.draft.id;
+  assert.equal((await b.listDrafts("u", 1))[0].id, id);
+  assert.equal((await b.saveDraft("u", input)).draft.id, id);
+  await assert.rejects(b.saveDraft("u", { ...input, title: "Another" }));
+  assert.equal(await a.updateDraft("other", id, { text: "No" }), null);
+  assert.deepEqual((await b.updateDraft("u", id, { text: "New" }))?.threadParts, ["New", "Reply"]);
+  const ref = db.collection("posts").doc(id);
+  for (const status of ["Scheduled", "Publishing", "Published", "Canceled", "Unknown"]) {
+    await ref.update({ status });
+    assert.equal(await a.updateDraft("u", id, { text: "No" }), null);
+    await assert.rejects(b.saveDraft("u", input));
+  }
+  await ref.update({ status: "Draft", scheduledFor: "2030-01-01T12:00:00Z" });
+  assert.equal(await a.updateDraft("u", id, { text: "No" }), null);
+  assert.equal((await ref.get()).data().singlePost, "New");
 });

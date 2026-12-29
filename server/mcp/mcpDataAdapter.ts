@@ -158,6 +158,11 @@ function normalizeParts(text: string, threadParts?: string[]): string[] {
   return parts.map((p) => String(p || "").trim()).filter(Boolean);
 }
 
+function editableDraft(data: Record<string, any>, uid: string): boolean {
+  return data.userId === uid && data.status === "Draft" && !data.isPublished &&
+    !data.scheduledFor && !data.scheduledAt && !data.publishedAt;
+}
+
 function normalizeStatusFromDoc(data: Record<string, any>): McpDraftRecord["status"] {
   const raw = String(data.status || data.stage || "draft").trim().toLowerCase();
   if (raw === "scheduled" || raw === "publishing") return "scheduled";
@@ -265,9 +270,12 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     const snap = await this.db
       .collection("posts")
       .where("userId", "==", uid)
-      .limit(100)
+      .where("status", "==", "Draft")
+      .orderBy("updatedAt", "desc")
+      .limit(Math.min(50, Math.max(1, limit)))
       .get();
     return snap.docs
+      .filter(d => editableDraft(d.data(), uid))
       .map((d) => mapFirestorePostDoc(d.id, d.data() || {}))
       .filter((p) => p.status === "draft")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -289,18 +297,6 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     const parts = normalizeParts(input.text, input.threadParts);
     if (parts.length === 0 || parts.some((p) => p.length > 500)) {
       throw new Error("Each Threads post part must be between 1 and 500 characters.");
-    }
-
-    if (input.idempotencyKey) {
-      const idemRef = this.db.collection("mcp_idempotency").doc(hashIdempotencyKey(uid, "save_draft", input.idempotencyKey));
-      const existingIdem = await idemRef.get();
-      if (existingIdem.exists) {
-        const postId = String(existingIdem.data()?.postId || "");
-        if (postId) {
-          const existingDraft = await this.getPostById(uid, postId);
-          if (existingDraft) return { draft: existingDraft, deduplicated: true };
-        }
-      }
     }
 
     const now = new Date().toISOString();
@@ -326,23 +322,29 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
       updatedAt: now,
     };
 
-    if (input.idempotencyKey) {
-      const idemRef = this.db.collection("mcp_idempotency").doc(hashIdempotencyKey(uid, "save_draft", input.idempotencyKey));
-      await this.db.runTransaction(async (tx) => {
-        const snap = await tx.get(idemRef);
-        if (snap.exists) return;
-        tx.set(postRef, docPayload);
-        tx.set(idemRef, { uid, scope: "save_draft", postId: postRef.id, createdAt: now });
-      });
-    } else {
+    if (!input.idempotencyKey) {
       await postRef.set(docPayload);
+      return { draft: mapFirestorePostDoc(postRef.id, docPayload), deduplicated: false };
     }
-
-    const saved = await this.getPostById(uid, postRef.id);
-    if (!saved) {
-      throw new Error("Failed to verify persisted draft in Content Library.");
-    }
-    return { draft: saved, deduplicated: false };
+    const idemRef = this.db.collection("mcp_idempotency").doc(hashIdempotencyKey(uid, "save_draft", input.idempotencyKey));
+    const payloadHash = crypto.createHash("sha256").update(JSON.stringify([cleanTitle, parts, cleanTopic || ""])).digest("hex");
+    // A retried transaction must return the winning document, never its unused local ID.
+    return this.db.runTransaction(async tx => {
+      const snap = await tx.get(idemRef);
+      if (snap.exists) {
+        const prior = snap.data();
+        if (!prior || prior.uid !== uid || !prior.postId || prior.payloadHash !== payloadHash) {
+          throw new Error("Draft retry key conflict.");
+        }
+        const doc = await tx.get(this.db.collection("posts").doc(prior.postId));
+        const row = doc.data();
+        if (!row || !editableDraft(row, uid)) throw new Error("Original draft unavailable.");
+        return { draft: mapFirestorePostDoc(doc.id, row), deduplicated: true };
+      }
+      tx.set(postRef, docPayload);
+      tx.set(idemRef, { uid, scope: "save_draft", postId: postRef.id, payloadHash, createdAt: now });
+      return { draft: mapFirestorePostDoc(postRef.id, docPayload), deduplicated: false };
+    });
   }
 
   async updateDraft(
@@ -355,17 +357,14 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
       const snap = await tx.get(ref);
       if (!snap.exists) return null;
       const data = snap.data() || {};
-      if (String(data.userId || "") !== uid) return null;
-      if (data.isPublished === true || String(data.status || "").toLowerCase() === "published") {
-        throw new Error("Published posts cannot be edited.");
-      }
+      if (!editableDraft(data, uid)) return null;
 
       const existingParts = Array.isArray(data.threadParts) && data.threadParts.length > 0
         ? data.threadParts.map((p: any) => String(p || ""))
         : [String(data.singlePost || data.content || "")];
       const nextParts =
         patch.text !== undefined || patch.threadParts !== undefined
-          ? normalizeParts(patch.text ?? existingParts[0] ?? "", patch.threadParts)
+          ? normalizeParts(patch.text ?? existingParts[0] ?? "", patch.threadParts ?? [patch.text ?? existingParts[0], ...existingParts.slice(1)])
           : existingParts;
       if (nextParts.length === 0 || nextParts.some((p) => p.length > 500)) {
         throw new Error("Each Threads post part must stay within 500 characters.");

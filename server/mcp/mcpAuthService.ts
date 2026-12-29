@@ -120,7 +120,7 @@ export function parseRequestedScopes(rawScope: string | string[] | undefined): M
   const valid = tokens.filter((t): t is McpScope =>
     (ALL_MCP_SCOPES as readonly string[]).includes(t)
   );
-  return valid.length > 0 ? Array.from(new Set(valid)) : ["profile:read", "drafts:read", "calendar:read"];
+  return tokens.length > 0 ? Array.from(new Set(valid)) : ["profile:read", "drafts:read", "calendar:read"];
 }
 
 function inferPlatform(clientName: string, redirectUris: string[]): McpConnectionSummary["platform"] {
@@ -372,13 +372,15 @@ export class McpOAuthService {
       return { ok: false, error: "Only PKCE code_challenge_method=S256 is supported." };
     }
 
+    const scopes = parseRequestedScopes(params.scope);
+    if (!scopes.length) return { ok: false, error: "No supported scopes requested." };
     const requestId = `req_${crypto.randomBytes(14).toString("base64url")}`;
     const request: PendingOAuthRequest = {
       requestId,
       clientId: client.clientId,
       clientName: client.clientName,
       redirectUri: params.redirectUri,
-      scopes: parseRequestedScopes(params.scope),
+      scopes,
       state: String(params.state || "").slice(0, 200),
       codeChallenge: params.codeChallenge,
       codeChallengeMethod: "S256",
@@ -405,9 +407,10 @@ export class McpOAuthService {
       return { ok: false, error: "Authorization request expired or not found." };
     }
 
-    const grantedScopes = params.approvedScopes?.length
-      ? parseRequestedScopes(params.approvedScopes)
-      : req.scopes;
+    const grantedScopes = Array.from(new Set(params.approvedScopes ?? []));
+    if (!grantedScopes.length || grantedScopes.some(scope => !req.scopes.includes(scope))) {
+      return { ok: false, error: "Select at least one permission from the requested scopes." };
+    }
 
     const code = `tw_code_${crypto.randomBytes(20).toString("base64url")}`;
     await this.store.saveAuthCode({

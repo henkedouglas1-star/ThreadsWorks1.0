@@ -46,7 +46,12 @@ npx @modelcontextprotocol/inspector https://<PREVIEW_URL>/mcp
 Verify:
 1. `GET /.well-known/oauth-protected-resource` returns `resource: https://<PREVIEW_URL>/mcp`.
 2. Complete OAuth 2.1 PKCE login via `/connect`.
-3. Confirm `tools/list` returns all 12 tools.
+3. Confirm `tools/list` returns 12 tools with full consent. Reconnect granting only `drafts:read` and verify only `list_drafts` is visible. Restore full consent for the following steps.
 4. Call `save_draft` and verify the draft appears immediately in the ThreadsWorks website Content Library.
 5. Call `preview_schedule` → confirm `schedule_posts` fails with `APPROVAL_NOT_CONFIRMED_BY_USER` before clicking Confirm on `/connect` → confirm on `/connect` → call `schedule_posts` and verify the post appears on the Publishing Calendar.
 6. Disconnect on `/connect` and confirm subsequent `/mcp` requests return `401`.
+
+### Draft verification before preview
+Deploy the posts index on userId, status and descending updatedAt from firestore.indexes.json and wait for it to become ready. Only canonical Draft records with an updatedAt value appear in recent results. Check legacy data for missing timestamps before rollout.
+
+Use a new idempotency key for each distinct save and reuse it for retries. Older keys without a payload hash are rejected. Check the library before retrying an older save. Confirm the same ID returns from two instances, changing content with the same key fails, and a scheduled post cannot be edited via update_draft. Run THREADSWORKS_TEST_OFFLINE=1 npx tsx --test tests/chatgptMcpServer.test.ts before preview. The in-process Firestore fake does not establish real transaction contention behavior.
