@@ -262,9 +262,9 @@ test("articleToAudioService: multi-segment generation, failure recovery, idempot
   });
 
   // 1. Voice preview caches repeated calls
-  const preview1 = await service.generateVoicePreview({ voiceId: GEMINI_TTS_VOICES[0].id });
+  const preview1 = await service.generateVoicePreview({ userId: "user_1", voiceId: GEMINI_TTS_VOICES[0].id });
   const callsAfterFirstPreview = synthCalls;
-  const preview2 = await service.generateVoicePreview({ voiceId: GEMINI_TTS_VOICES[0].id });
+  const preview2 = await service.generateVoicePreview({ userId: "user_1", voiceId: GEMINI_TTS_VOICES[0].id });
   assert.equal(synthCalls, callsAfterFirstPreview, "Repeated voice preview should hit cache");
   assert.equal(preview1.subarray(0, 3).toString("ascii"), "ID3");
   assert.equal(preview1.length, preview2.length);
@@ -324,6 +324,124 @@ test("articleToAudioService: multi-segment generation, failure recovery, idempot
   assert.ok(binaryStore.objects.size > 0);
   await service.deleteEpisode("user_1", draft.id);
   assert.equal(binaryStore.objects.size, 0, "All episode audio objects should be deleted from storage");
+});
+
+
+test("articleToAudio quota: full final script must fit before any synthesis, including show templates", async () => {
+  const dataStore = createInMemoryArticleToAudioStore();
+  let calls = 0;
+  const service = new ArticleToAudioService({
+    dataStore, binaryStore: new InMemoryAudioBinaryStore(),
+    resolveUserTier: async () => "free",
+    env: { AUDIO_FREE_MONTHLY_MINUTES: "1" },
+    ttsSynthesizer: async () => {
+      calls++;
+      return { audioBuffer: makeSyntheticWav(0.3), mimeType: "audio/wav", modelUsed: "mock" };
+    }
+  });
+  const long = await service.saveDraftEpisode("quota", { preparedScript: "Long sentence for quota enforcement. ".repeat(70) });
+  await assert.rejects(service.startGeneration("quota", long.id, { awaitCompletion: true }), { code: "ALLOWANCE_EXCEEDED" });
+  const show = await service.createOrUpdateShow("quota", {
+    showName: "Long intro", introTemplate: "Welcome to the conversation. ".repeat(17),
+    closingTemplate: "Thank you for listening to us today. ".repeat(13)
+  });
+  const wrapped = await service.saveDraftEpisode("quota", { showId: show.id, preparedScript: "A brief article about empathy." });
+  await assert.rejects(service.startGeneration("quota", wrapped.id, { awaitCompletion: true }), { code: "ALLOWANCE_EXCEEDED" });
+  assert.equal(calls, 0, "Oversized scripts must not reach the provider");
+});
+
+test("articleToAudio quota: concurrent instances share atomic usage, duplicate episode leases, and measured actual minutes", async () => {
+  const dataStore = createInMemoryArticleToAudioStore();
+  const binaryStore = new InMemoryAudioBinaryStore();
+  let calls = 0;
+  let signalEntered!: () => void;
+  let releaseProvider!: () => void;
+  const entered = new Promise<void>(resolve => { signalEntered = resolve; });
+  const gate = new Promise<void>(resolve => { releaseProvider = resolve; });
+  const opts = {
+    dataStore, binaryStore,
+    resolveUserTier: async () => "free" as const,
+    env: { AUDIO_FREE_MONTHLY_MINUTES: "1" },
+    ttsSynthesizer: async () => {
+      calls++;
+      signalEntered();
+      await gate;
+      return { audioBuffer: makeSyntheticWav(0.6), mimeType: "audio/wav", modelUsed: "mock" };
+    }
+  };
+  const first = new ArticleToAudioService(opts);
+  const second = new ArticleToAudioService(opts);
+  const text = "Narration sentence. ".repeat(32);
+  const one = await first.saveDraftEpisode("concurrent", { preparedScript: text });
+  const two = await first.saveDraftEpisode("concurrent", { preparedScript: text });
+  const inFlight = first.startGeneration("concurrent", one.id, { awaitCompletion: true });
+  await entered;
+  try {
+    const duplicate = await second.startGeneration("concurrent", one.id, { awaitCompletion: true });
+    assert.equal(duplicate.deduplicated, true);
+    await assert.rejects(second.startGeneration("concurrent", two.id, { awaitCompletion: true }), { code: "ALLOWANCE_EXCEEDED" });
+    assert.equal(calls, 1, "Second instance must not spend the reserved minutes");
+  } finally {
+    releaseProvider();
+  }
+  const result = await inFlight;
+  assert.equal(result.episode.status, "ready");
+  const usage = await dataStore.getUsage("concurrent", new Date().toISOString().slice(0, 7));
+  assert.ok(usage && Math.abs(usage.minutesUsed - 0.01) < 0.003, "Successful attempt reconciles to measured provider duration");
+  assert.equal(Object.keys(usage?.pendingReservations ?? {}).length, 0);
+});
+
+test("articleToAudio quota: ambiguous failures retain admission charge; resume, regeneration, and voice previews cannot bypass quota", async () => {
+  const dataStore = createInMemoryArticleToAudioStore();
+  const binaryStore = new InMemoryAudioBinaryStore();
+  let calls = 0;
+  let fail = true;
+  const opts = {
+    dataStore, binaryStore,
+    resolveUserTier: async () => "free" as const,
+    env: { AUDIO_FREE_MONTHLY_MINUTES: "1" },
+    ttsSynthesizer: async () => {
+      calls++;
+      if (fail) throw new Error("Ambiguous provider failure");
+      return { audioBuffer: makeSyntheticWav(0.3), mimeType: "audio/wav", modelUsed: "mock" };
+    }
+  };
+  const first = new ArticleToAudioService(opts);
+  const draft = await first.saveDraftEpisode("retry", { preparedScript: "Narration sentence. ".repeat(32) });
+  const failed = await first.startGeneration("retry", draft.id, { awaitCompletion: true });
+  assert.equal(failed.episode.status, "failed");
+  assert.equal(calls, 1, "Internal retry must stop rather than exceed allowance");
+  const snapshot = await first.getAllowanceSnapshot("retry");
+  assert.ok(snapshot.minutesUsed > 0.5);
+  const restarted = new ArticleToAudioService(opts);
+  await assert.rejects(restarted.resumeGeneration("retry", draft.id, { awaitCompletion: true }), { code: "ALLOWANCE_EXCEEDED" });
+  assert.equal(calls, 1);
+
+  fail = false;
+  const readyDraft = await first.saveDraftEpisode("regen", { preparedScript: "A concise spoken lesson." });
+  const ready = await first.startGeneration("regen", readyDraft.id, { awaitCompletion: true });
+  assert.equal(ready.episode.status, "ready");
+  const monthKey = new Date().toISOString().slice(0, 7);
+  const record = await dataStore.getUsage("regen", monthKey);
+  assert.ok(record);
+  await dataStore.saveUsage({ ...record!, minutesUsed: 1 });
+  const before = calls;
+  await assert.rejects(restarted.regenerateSegment("regen", readyDraft.id, 0, "New paragraph."), { code: "ALLOWANCE_EXCEEDED" });
+  await assert.rejects(restarted.generateVoicePreview({ userId: "regen", voiceId: "Orus", customText: "A unique sample." }), { code: "ALLOWANCE_EXCEEDED" });
+  assert.equal(calls, before);
+  assert.equal((await restarted.getEpisodeForOwner("regen", readyDraft.id)).audioStorageRef, ready.episode.audioStorageRef);
+});
+
+test("articleToAudio quota: expired durable lease cannot be renewed or release a replacement worker", async () => {
+  const store = createInMemoryArticleToAudioStore();
+  assert.equal(await store.claimEpisodeWork("ep", "old", 0), true);
+  assert.equal(await store.claimEpisodeWork("ep", "other", 1000), false);
+  const expired = 3 * 60 * 60 * 1000;
+  assert.equal(await store.renewEpisodeWork("ep", "old", expired), false);
+  assert.equal(await store.claimEpisodeWork("ep", "new", expired), true);
+  await store.releaseEpisodeWork("ep", "old");
+  assert.equal(await store.claimEpisodeWork("ep", "other", expired + 1), false);
+  assert.equal(await store.renewEpisodeWork("ep", "new", expired + 1), true);
 });
 
 test("articleToAudioRoutes + Public Blog Audio: auth, owner isolation, Safari Range streaming, allowance 429, and public article audio privacy", async () => {
