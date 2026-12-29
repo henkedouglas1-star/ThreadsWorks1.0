@@ -1,4 +1,8 @@
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import PublicMarketingPage from "../src/components/PublicMarketingPage";
+import { getPublicMarketingRoute } from "../src/marketing/marketingRoutes";
 import assert from "node:assert/strict";
 import http from "node:http";
 import express from "express";
@@ -296,4 +300,17 @@ test("Billing API: missing Stripe price config fails closed, unauthorized API bl
   } finally {
     server.close();
   }
+});
+
+
+test("Public pricing: SSR exposes all three plans, shared availability and expandable comparison without authentication", () => {
+  const route = getPublicMarketingRoute("/pricing");
+  assert.ok(route);
+  const html = renderToStaticMarkup(React.createElement(PublicMarketingPage, { route }));
+  for (const expected of [
+    "$0/month", "15 generated posts per month", "$7/month", "$59/year",
+    "Start your 7-day Pro trial", "ContentPaysBundle", "$100/month",
+    "Create &amp; Sell", "Connect &amp; Grow", "Automate &amp; Scale",
+    "Available", "In Development", "Compare Free", 'aria-expanded="false"'
+  ]) assert.ok(html.includes(expected), `Missing public pricing content: ${expected}`);
 });
