@@ -59,7 +59,7 @@ def qualified_secret(name):
 
 
 def secret_aliases(revision):
-    annotations = revision.get("metadata", {}).get("annotations", {}) or {}
+    annotations = revision.get("metadata", {}).get("annotations", revision.get("annotations", {})) or {}
     result = {}
     for part in (annotations.get("run.googleapis.com/secrets", "") or "").split(","):
         name, sep, resource = part.partition(":")
@@ -70,7 +70,10 @@ def secret_aliases(revision):
 
 def classify_revision(data, inspect_ref):
     """Return ONLY fixed keys, enumerated statuses, and public inventory-match flags."""
-    containers = data.get("spec", {}).get("containers", [])
+    # Full Cloud Run v1 Revision JSON is intentionally retained only in
+    # private subprocess memory. Repeated-field projections can lose the
+    # containers array. Support the v2 representation as a safe fallback.
+    containers = data.get("spec", {}).get("containers", data.get("containers", []))
     if len(containers) != 1:
         return {"containerStatus": "unexpected_container_count"}
     entries = containers[0].get("env", []) or []
@@ -83,6 +86,10 @@ def classify_revision(data, inspect_ref):
             continue
         entry = matches[0]
         ref = (entry.get("valueFrom") or {}).get("secretKeyRef")
+        if not ref:
+            v2_ref = (entry.get("valueSource") or {}).get("secretKeyRef")
+            if v2_ref:
+                ref = {"name": v2_ref.get("secret"), "key": v2_ref.get("version")}
         if ref:
             name = ref.get("name")
             identity = qualified_secret(aliases.get(name, name))
@@ -138,7 +145,7 @@ def inventory(command_fn=command):
 
     def examine(name):
         result = read(command_fn, ["run", "revisions", "describe", name, *base,
-                                   "--format=json(metadata.annotations,spec.containers.env)"])
+                                   "--format=json"])
         roles = []
         if name in live:
             roles.append("production_100_percent")
@@ -165,10 +172,28 @@ def inventory(command_fn=command):
                               and n.lower().replace("-", "_") == key.lower()})
             known[key] = [{"referenceName": name, "latestVersionMetadata": version_metadata(name, "latest")}
                           for name in matches]
+    else:
+        # Listing requires project-wide permission that the deployer may not
+        # have. Try only deterministic canonical IDs for the three credential
+        # keys, using secret/version metadata APIs (never payload access).
+        for key in sorted(CREDENTIALS):
+            matches = []
+            for name in sorted({key, key.lower(), key.lower().replace("_", "-")}):
+                metadata = read(command_fn, ["secrets", "describe", name, "--project", PROJECT, "--format=json(name)"])
+                state = version_metadata(name, "latest")
+                present = isinstance(metadata, dict) and qualified_secret(metadata.get("name")) == name
+                if present or state in ("ENABLED", "DISABLED", "DESTROYED"):
+                    matches.append({"referenceName": name, "latestVersionMetadata": state})
+            known[key] = matches
+
+    classified = sum("configuration" in item for item in reports)
     return {"scope": "read_only_metadata_no_secret_payloads_no_deployment",
             "revisionInventory": "available" if isinstance(revisions, list) else "unavailable",
-            "secretNameInventory": "available" if isinstance(secrets, list) else "unavailable",
+            "revisionConfigurationInventory": ("available" if classified and classified == len(reports)
+                                               else "partial" if classified else "unavailable"),
+            "secretNameInventory": "available" if isinstance(secrets, list) else "unavailable_exact_credential_probes_attempted",
             "revisionsInspected": len(reports),
+            "revisionConfigurationsClassified": classified,
             "revisionReports": reports,
             "canonicalSecretMatches": known,
             "articlesInIntendedInventory": len(ARTICLE_URLS),
@@ -177,7 +202,11 @@ def inventory(command_fn=command):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(inventory(), indent=2))
+        report = inventory()
+        print(json.dumps(report, indent=2))
+        # An unreadable revision is NOT evidence of missing configuration.
+        if report["revisionConfigurationInventory"] != "available":
+            raise SystemExit(2)
     except Exception:
         # Never emit exception messages (upstream responses may contain values).
         print(json.dumps({"scope": "read_only_metadata", "status": "inventory_failed"}))

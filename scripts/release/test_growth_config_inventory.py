@@ -51,6 +51,7 @@ class TestGrowthInventory(unittest.TestCase):
                 return [{"metadata": {"name": "threadsworks-historical"}},
                         {"metadata": {"name": "different-service-revision"}}]
             if args[:3] == ["run", "revisions", "describe"]:
+                self.assertIn("--format=json", args)
                 return {"spec": {"containers": [{"env": [
                     {"name": "GROWTH_GOOGLE_REFRESH_TOKEN", "value": "TOKEN_NOT_PRINTED"}
                 ]}]}}
@@ -70,12 +71,39 @@ class TestGrowthInventory(unittest.TestCase):
         self.assertEqual(result["canonicalSecretMatches"]["GROWTH_GOOGLE_CLIENT_SECRET"][0]["latestVersionMetadata"], "ENABLED")
         self.assertFalse(any("access" in x or "update" in x or "deploy" in x for x in commands))
 
+    def test_v2_full_revision_and_no_secret_values(self):
+        data = {"containers": [{"env": [
+            {"name": "GROWTH_BING_API_KEY", "valueSource": {"secretKeyRef": {"secret": "projects/" + PROJECT + "/secrets/growth-bing-api-key", "version": "1"}}},
+            {"name": "GROWTH_GOOGLE_REFRESH_TOKEN", "value": "V2_SECRET_NOT_PRINTED"}
+        ]}]}
+        report = classify_revision(data, lambda name, version: "ENABLED")
+        self.assertEqual(report["configuration"]["GROWTH_BING_API_KEY"]["versionMetadata"], "ENABLED")
+        self.assertNotIn("V2_SECRET_NOT_PRINTED", json.dumps(report))
+
+    def test_direct_exact_metadata_probe_when_listing_denied(self):
+        calls = []
+        def fake(args):
+            calls.append(args)
+            if args[:2] == ["secrets", "list"]:
+                raise PermissionError()
+            if args[:2] == ["secrets", "describe"] and args[2] == "growth-google-refresh-token":
+                return {"name": "projects/" + PROJECT + "/secrets/growth-google-refresh-token"}
+            if args[:3] == ["secrets", "versions", "describe"] and "growth-google-refresh-token" in args:
+                return {"state": "ENABLED"}
+            raise PermissionError()
+        report = inventory(fake)
+        self.assertEqual(report["canonicalSecretMatches"]["GROWTH_GOOGLE_REFRESH_TOKEN"],
+                         [{"referenceName": "growth-google-refresh-token", "latestVersionMetadata": "ENABLED"}])
+        self.assertEqual(report["secretNameInventory"], "unavailable_exact_credential_probes_attempted")
+        self.assertFalse(any("access" in x for x in calls))
+
     def test_permissions_fail_closed(self):
         def denied(_):
             raise RuntimeError("SECRET_MUST_NOT_BE_PRINTED")
         report = inventory(denied)
         self.assertEqual(report["revisionsInspected"], 0)
-        self.assertEqual(report["secretNameInventory"], "unavailable")
+        self.assertEqual(report["secretNameInventory"], "unavailable_exact_credential_probes_attempted")
+        self.assertEqual(report["revisionConfigurationInventory"], "unavailable")
         self.assertNotIn("SECRET_MUST_NOT_BE_PRINTED", json.dumps(report))
 
 
