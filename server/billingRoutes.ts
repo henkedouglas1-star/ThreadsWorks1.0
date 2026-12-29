@@ -19,7 +19,12 @@ import {
   createBillingCustomerPortalSession,
   getCheckoutSessionStatus,
 } from "./billingCheckoutService";
-import type { CommercePlanDefinition } from "../src/types/commerce";
+import {
+  FREE_MONTHLY_GENERATION_LIMIT,
+  getCurrentMonthPeriodKey,
+  getGenerationUsage,
+} from "./generationLimitService";
+import type { CommercePlanDefinition, CommerceUsageSnapshot } from "../src/types/commerce";
 
 export interface BillingRouterOptions {
   verifyToken?: (token: string) => Promise<{ uid: string; email?: string; email_verified?: boolean }>;
@@ -129,7 +134,43 @@ export function createBillingRouter(
         extraPlans,
         includeComingSoon,
       });
-      res.json({ success: true, summary });
+
+      // Attach server-authoritative monthly usage snapshot (non-blocking if Firestore mock lacks usage doc)
+      let usageSnapshot: CommerceUsageSnapshot | undefined;
+      try {
+        const callerEmail = res.locals.billingCaller?.email;
+        const rawUsage = await getGenerationUsage(db, String(userId), callerEmail);
+        const now = new Date();
+        const nextMonthReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+        const isUnlimited = Boolean(
+          rawUsage.isPro ||
+          summary.entitlements.isProSubscriber ||
+          summary.entitlements.isBundleSubscriber ||
+          summary.entitlements.isOwner
+        );
+        const limit = FREE_MONTHLY_GENERATION_LIMIT;
+        const used = Math.max(0, Number(rawUsage.used || 0));
+        const remaining = isUnlimited ? limit : Math.max(0, limit - used);
+        const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+        usageSnapshot = {
+          periodKey: rawUsage.period || getCurrentMonthPeriodKey(now),
+          postsUsed: used,
+          postsLimit: limit,
+          postsRemaining: remaining,
+          postsPercentage: pct,
+          isUnlimited,
+          resetDateIso: nextMonthReset.toISOString(),
+          scheduledPostsPerDayLimit: FREE_PLAN_ALLOWANCES.scheduledPostsPerDay,
+          productWorksFreeLimit: FREE_PLAN_ALLOWANCES.productWorksGenerationsPerMonth,
+        };
+      } catch {
+        // Non-blocking fallback
+      }
+
+      res.json({
+        success: true,
+        summary: usageSnapshot ? { ...summary, usage: usageSnapshot } : summary,
+      });
     } catch (err) {
       sendCommerceError(res, err, "Unable to load subscription summary.");
     }

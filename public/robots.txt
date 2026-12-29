@@ -4,7 +4,13 @@ Disallow: /api/
 Disallow: /workspace
 Disallow: /apps
 Disallow: /dashboard
-Disallow: /create
+Disallow: /dashboard/content
+Disallow: /article-generator
+Disallow: /article-to-audio
+Disallow: /growth
+Disallow: /growth-operator
+Disallow: /post-responder
+Disallow: /messenger
 Disallow: /calendar
 Disallow: /content-calendar
 Disallow: /schedule

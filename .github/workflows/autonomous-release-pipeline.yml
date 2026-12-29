@@ -1,0 +1,82 @@
+name: Autonomous release verification and notification
+on:
+  workflow_run:
+    workflows:
+      - Cloud Run preview deploy
+      - Cloud Run production promote and rollback
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "Base URL to verify (defaults to https://threadsworks.com)"
+        required: false
+        default: "https://threadsworks.com"
+        type: string
+      stage:
+        description: "Release stage label for audit log"
+        required: false
+        default: "production"
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cloud-run-threadsworks-release-audit
+  cancel-in-progress: false
+
+jobs:
+  verify-and-notify:
+    if: >-
+      vars.AUTO_RELEASE_EMERGENCY_STOP != 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run automated health and critical smoke checks
+        id: smoke
+        continue-on-error: true
+        env:
+          TARGET_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.target_url || 'https://threadsworks.com' }}
+          WORKFLOW_CONCLUSION: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion || 'success' }}
+        run: |
+          if [[ "$WORKFLOW_CONCLUSION" != "success" ]]; then
+            echo "Upstream release workflow concluded with: $WORKFLOW_CONCLUSION"
+            exit 1
+          fi
+          bash scripts/release/smoke-check.sh "$TARGET_URL"
+      - name: Record release audit log and send authenticated notification
+        if: always()
+        env:
+          RELEASE_STATUS: ${{ steps.smoke.outcome == 'success' && 'success' || 'failure' }}
+          RELEASE_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.event.workflow_run.name }}
+          SOURCE_COMMIT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASE_NOTIFY_TO: henkedouglas1@gmail.com
+          RELEASE_SUMMARY: ${{ steps.smoke.outcome == 'success' && 'Release verification and critical smoke checks passed.' || 'Release workflow or post-deploy smoke verification failed. Inspect audit log and rollback status immediately.' }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RELEASE_NOTIFY_FROM: ${{ vars.RELEASE_NOTIFY_FROM || 'releases@threadsworks.com' }}
+          RELEASE_SMTP_HOST: ${{ secrets.RELEASE_SMTP_HOST }}
+          RELEASE_SMTP_PORT: ${{ secrets.RELEASE_SMTP_PORT }}
+          RELEASE_SMTP_USER: ${{ secrets.RELEASE_SMTP_USER }}
+          RELEASE_SMTP_PASS: ${{ secrets.RELEASE_SMTP_PASS }}
+          RELEASE_AUDIT_FILE: release-audit.json
+        run: python3 scripts/release/notify-release.py
+      - name: Upload release audit artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-audit-${{ github.run_id }}
+          path: release-audit.json
+          retention-days: 30
+      - name: Fail job when smoke or upstream workflow failed
+        if: steps.smoke.outcome != 'success'
+        run: |
+          echo "Autonomous release verification failed. See release-audit.json and workflow logs." >&2
+          exit 1

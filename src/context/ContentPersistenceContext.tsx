@@ -46,6 +46,15 @@ export interface GeneratedPost {
   strategicLens?: string;
   centralThesis?: string;
   contentUnitId?: string;
+  viralMode?: string;
+  hookVariants?: string[];
+  firstReply?: string;
+  replyMagnet?: {
+    score: number;
+    tier: string;
+    signals: string[];
+    tip: string;
+  };
 }
 
 interface ContentPersistenceContextType {

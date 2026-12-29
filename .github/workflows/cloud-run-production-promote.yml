@@ -192,8 +192,17 @@ jobs:
           image = container.get("image", "")
           timeout_s = int(spec.get("timeoutSeconds", 0))
           env_map = {e.get("name"): e.get("value") for e in container.get("env", []) if e.get("name")}
+          missing_threads_oauth = [name for name in ("THREADS_APP_ID", "THREADS_APP_SECRET") if name not in env_map]
+          if missing_threads_oauth:
+              sys.exit(f"Refusing promote: required Threads OAuth env var names are missing: {missing_threads_oauth}")
           workers_disabled = str(env_map.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") or "") == "1"
           commit_sha = str(env_map.get("THREADSWORKS_COMMIT_SHA") or "")
+          if "MCP_SERVER_ENABLED" in env_map and str(env_map["MCP_SERVER_ENABLED"]).strip().lower() != "false":
+              sys.exit("Refusing production traffic shift: MCP must remain disabled until dedicated production activation.")
+          if "MCP_PREVIEW_TEST_UIDS" in env_map and env_map["MCP_PREVIEW_TEST_UIDS"] != "":
+              sys.exit("Refusing production traffic shift: target contains Preview MCP accounts.")
+          if action == "rollback" and workers_disabled:
+              sys.exit("Refusing rollback to a Preview revision.")
 
           direct_digest = action == "promote" and bool(os.environ.get("EXPECTED_IMAGE", "").strip())
           if action == "promote":
@@ -228,7 +237,9 @@ jobs:
               already_serving = (
                   current["image"] in {expected_image, image} and
                   current_env.get("THREADSWORKS_COMMIT_SHA") == commit_sha and
-                  current_env.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") != "1"
+                  current_env.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") != "1" and
+                  current_env.get("MCP_SERVER_ENABLED", "false") == "false" and
+                  current_env.get("MCP_PREVIEW_TEST_UIDS", "") == ""
               )
               if not already_serving and svc.get("status", {}).get("latestReadyRevisionName") != os.environ["TARGET_REVISION"]:
                   sys.exit("The service template changed since preview verification.")
@@ -317,6 +328,9 @@ jobs:
           containers.first["image"] = target_image
           env = Array(containers.first["env"])
           env.reject! { |entry| entry["name"] == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" }
+          env.reject! { |entry| ["MCP_SERVER_ENABLED", "MCP_PUBLIC_BASE_URL", "MCP_PREVIEW_TEST_UIDS"].include?(entry["name"]) }
+          env << {"name" => "MCP_SERVER_ENABLED", "value" => "false"}
+          env << {"name" => "MCP_PUBLIC_BASE_URL", "value" => "https://threadsworks.com"}
           unless source_commit.empty?
             marker = env.find { |entry| entry["name"] == "THREADSWORKS_COMMIT_SHA" }
             if marker
@@ -416,10 +430,13 @@ jobs:
           PY
             candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
-            [[ "$candidate_image" == "$TARGET_IMAGE" ]]
+            if [[ "$candidate_image" != "$TARGET_IMAGE" && ( -z "$VERIFIED_REVISION_IMAGE" || "$candidate_image" != "$VERIFIED_REVISION_IMAGE" ) ]]; then
+              echo "Persisted candidate image mismatch: got=$candidate_image expected=$TARGET_IMAGE verified_revision_image=$VERIFIED_REVISION_IMAGE" >&2
+              exit 1
+            fi
             gcloud run revisions describe "$PROMOTED_REV" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
-            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" python3 - <<'PY'
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" VERIFIED_REVISION_IMAGE="$VERIFIED_REVISION_IMAGE" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
               rev = json.load(f)
@@ -434,9 +451,16 @@ jobs:
           if not ready or ready[0].get("status") != "True":
               sys.exit(f"Candidate revision is not Ready: {ready}")
           image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
-          if image != os.environ["EXPECTED_IMAGE"]:
-              sys.exit(f"Persisted candidate image mismatch: {image}")
-          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image, and has no stale source annotation.")
+          env = {e["name"]: e.get("value") for e in rev["spec"]["containers"][0].get("env", [])}
+          if env.get("MCP_SERVER_ENABLED") != "false" or env.get("MCP_PUBLIC_BASE_URL") != "https://threadsworks.com" or "MCP_PREVIEW_TEST_UIDS" in env or "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" in env:
+              sys.exit("Candidate MCP configuration is not safe for production.")
+          allowed_images = {os.environ["EXPECTED_IMAGE"]}
+          verified_revision_image = os.environ.get("VERIFIED_REVISION_IMAGE", "").strip()
+          if verified_revision_image:
+              allowed_images.add(verified_revision_image)
+          if image not in allowed_images:
+              sys.exit(f"Persisted candidate image mismatch: {image} not in {sorted(allowed_images)}")
+          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image ({image}), and has no stale source annotation.")
           PY
             echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then

@@ -621,6 +621,202 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "article-generator",
+    name: "Article Generator",
+    shortName: "Articles",
+    section: "core-tools",
+    icon: "file-text",
+    accent: "indigo",
+    tagline: "Generate, validate, and publish SEO articles without code",
+    description:
+      "Turn a keyword or idea into a structured SEO article, review quality warnings, preview, publish or schedule to threadsworks.com/blog, and repurpose to Threads.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/article-generator",
+    legacyRoutes: ["/dashboard/content", "/seo-content-studio"],
+    action: { type: "tab", tab: "article-generator" },
+    keywords: [
+      "article generator",
+      "seo content studio",
+      "blog",
+      "seo article",
+      "publish article",
+      "guides",
+      "repurpose to threads"
+    ]
+  },
+  {
+    id: "article-to-audio",
+    name: "Article to Audio",
+    shortName: "Audio Studio",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Turn your written content into natural, professional audio in minutes.",
+    description:
+      "Turn articles, newsletters, lessons, stories, and recurring shows into natural-sounding downloadable MP3 and WAV episodes with AI script optimization and reusable show profiles.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/article-to-audio",
+    legacyRoutes: ["/audio-studio", "/article-audio"],
+    action: { type: "tab", tab: "article-to-audio" },
+    keywords: [
+      "article to audio",
+      "audio studio",
+      "podcast",
+      "text to speech",
+      "narration",
+      "mp3",
+      "voice studio",
+      "audiobook"
+    ]
+  },
+  {
+    id: "creator-toolkit",
+    name: "Creator Toolkit",
+    shortName: "Toolkit",
+    section: "create-and-sell",
+    icon: "sparkles",
+    accent: "teal",
+    tagline: "Share trusted tools, products, and affiliate recommendations",
+    description:
+      "Publish a clean public recommendation page for affiliate tools, products, courses, and resources connected to ThreadsWorks content, first replies, and click analytics.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/creator-toolkit",
+    legacyRoutes: ["/monetize/creator-toolkit", "/my-toolkit"],
+    action: { type: "tab", tab: "creator-toolkit" },
+    keywords: [
+      "creator toolkit",
+      "monetize",
+      "affiliate",
+      "recommendations",
+      "resources",
+      "links",
+      "first reply"
+    ]
+  },
+  {
+    id: "campaign-generator",
+    name: "Campaign Generator",
+    shortName: "Campaigns",
+    section: "core-tools",
+    icon: "layers",
+    accent: "purple",
+    tagline: "Turn one idea into a complete coordinated campaign",
+    description:
+      "Turn one idea into a complete campaign of posts, articles, images, conversations, and scheduled content from a single editable strategy brief.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/campaign-generator",
+    legacyRoutes: ["/campaigns", "/campaign-studio"],
+    action: { type: "tab", tab: "campaign-generator" },
+    keywords: [
+      "campaign generator",
+      "content campaign",
+      "launch campaign",
+      "multi-asset",
+      "schedule campaign"
+    ]
+  },
+  {
+    id: "content-request-generator",
+    name: "Content Request Generator",
+    shortName: "Requests",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Start with one word. Create 30 days of content.",
+    description:
+      "Turn one word or a rough idea into a 30-day content request calendar or a structured ready-to-run request connected directly to every ThreadsWorks generator.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/content-request-generator",
+    legacyRoutes: ["/request-generator", "/one-word-30-days"],
+    action: { type: "tab", tab: "content-request-generator" },
+    keywords: [
+      "content request",
+      "idea generator",
+      "one word",
+      "30 days",
+      "content calendar",
+      "prompt builder"
+    ]
+  },
+  {
+    id: "social-video-maker",
+    name: "Social Video Maker",
+    shortName: "Video Maker",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "teal",
+    tagline: "Free browser-based short social videos—zero paid video credits",
+    description:
+      "Turn one content idea into a short social video with scenes, captions, free browser motion effects, voice, and a call to action.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/social-video-maker",
+    legacyRoutes: ["/video-maker", "/short-video"],
+    action: { type: "tab", tab: "social-video-maker" },
+    keywords: [
+      "social video maker",
+      "free video",
+      "short video",
+      "reels",
+      "captions",
+      "storyboard"
+    ]
+  },
+  {
+    id: "creator-photo-studio",
+    name: "Creator Photo Studio",
+    shortName: "Photo Studio",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "purple",
+    tagline: "Upload one photo. Turn it into something worth posting.",
+    description:
+      "Turn one selfie or creator photo into a branded visual, deterministic editable text overlay, and platform-ready social content while preserving your identity.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/creator-photo-studio",
+    legacyRoutes: ["/photo-studio", "/selfie-studio"],
+    action: { type: "tab", tab: "creator-photo-studio" },
+    keywords: [
+      "creator photo studio",
+      "selfie",
+      "photo",
+      "branded visual",
+      "quote card",
+      "instagram",
+      "threads"
+    ]
+  },
+  {
+    id: "thumbnail-studio",
+    name: "Thumbnail Studio",
+    shortName: "Thumbnails",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Turn any photo and video idea into a high-click YouTube thumbnail",
+    description:
+      "Image-first YouTube Thumbnail Studio: transform your photo across 4 truthful curiosity concepts with deterministic 16:9 typography, mobile feed previews, and alignment checks.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/thumbnail-studio",
+    legacyRoutes: ["/youtube-thumbnails", "/thumbnails"],
+    action: { type: "tab", tab: "thumbnail-studio" },
+    keywords: [
+      "thumbnail studio",
+      "youtube thumbnail",
+      "16:9",
+      "ctr",
+      "video thumbnail",
+      "youtube"
+    ]
+  },
+  {
     id: "create-best-post",
     name: "Create Best Post",
     shortName: "Best Post",

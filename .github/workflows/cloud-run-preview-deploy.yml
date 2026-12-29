@@ -46,6 +46,7 @@ jobs:
       revision: ${{ steps.verify_config.outputs.preview_revision }}
       image: ${{ steps.publish.outputs.image }}
       revision_image: ${{ steps.verify_config.outputs.resolved_image }}
+      mcp_enabled: ${{ steps.mcp_config.outputs.enabled }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -369,9 +370,29 @@ jobs:
           print(f"Founder UID lookup status: {founder_uid_status}")
           PY
 
+      - name: Configure restricted Preview MCP
+        id: mcp_config
+        shell: bash
+        env:
+          MCP_PREVIEW_TEST_UIDS: ${{ secrets.MCP_PREVIEW_TEST_UIDS }}
+          PREVIEW_HOST: ${{ steps.firebase_auth.outputs.expected_preview_host }}
+        run: |
+          set -euo pipefail
+          [[ "$PREVIEW_HOST" =~ ^[a-z0-9-]+---[a-z0-9-]+(\.[a-z0-9-]+)*\.run\.app$ ]] || { echo "Invalid tagged Preview host"; exit 1; }
+          enabled=false
+          if [[ -n "$MCP_PREVIEW_TEST_UIDS" ]]; then
+            [[ "$MCP_PREVIEW_TEST_UIDS" =~ ^[A-Za-z0-9_-]{1,128}(:[A-Za-z0-9_-]{1,128})*$ ]] || { echo "Invalid Preview test UID configuration"; exit 1; }
+            enabled=true
+          fi
+          printf 'enabled=%s\nbase_url=https://%s\n' "$enabled" "$PREVIEW_HOST" >> "$GITHUB_OUTPUT"
+
       - name: Deploy zero-traffic tagged preview revision (timeout=1800s, background workers disabled)
         id: deploy
         shell: bash
+        env:
+          MCP_PREVIEW_TEST_UIDS: ${{ secrets.MCP_PREVIEW_TEST_UIDS }}
+          MCP_ENABLED: ${{ steps.mcp_config.outputs.enabled }}
+          MCP_BASE_URL: ${{ steps.mcp_config.outputs.base_url }}
         run: |
           # shellcheck disable=SC1009,SC1072,SC1073,SC1078,SC1079,SC1083
           set -euo pipefail
@@ -385,10 +406,13 @@ jobs:
             ' <<< "$current")
             if [[ -n "$existing" ]]; then
               revision=$(gcloud run revisions describe "$existing" --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
-              if jq -e --arg image "$IMAGE_DIGEST" --arg sha "$SOURCE_COMMIT" '
+              if jq -e --arg image "$IMAGE_DIGEST" --arg sha "$SOURCE_COMMIT" --arg enabled "$MCP_ENABLED" --arg url "$MCP_BASE_URL" --arg uids "$MCP_PREVIEW_TEST_UIDS" '
                 .spec.containers[0] | (.image | startswith(($image | split("@")[0]) + "@sha256:")) and
                 any(.env[]?; .name == "THREADSWORKS_COMMIT_SHA" and .value == $sha) and
-                any(.env[]?; .name == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" and .value == "1")
+                any(.env[]?; .name == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" and .value == "1") and
+                any(.env[]?; .name == "MCP_SERVER_ENABLED" and .value == $enabled) and
+                any(.env[]?; .name == "MCP_PUBLIC_BASE_URL" and .value == $url) and
+                any(.env[]?; .name == "MCP_PREVIEW_TEST_UIDS" and (.value // "") == $uids)
               ' <<< "$revision" >/dev/null; then
                 echo "Reusing the zero-traffic revision for this digest. Smoke checks will run again."
                 exit 0
@@ -396,7 +420,7 @@ jobs:
             fi
           fi
 
-          ENV_UPDATES="THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1,THREADSWORKS_COMMIT_SHA=${SOURCE_COMMIT}"
+          ENV_UPDATES="THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1,THREADSWORKS_COMMIT_SHA=${SOURCE_COMMIT},MCP_SERVER_ENABLED=${MCP_ENABLED},MCP_PUBLIC_BASE_URL=${MCP_BASE_URL},MCP_PREVIEW_TEST_UIDS=${MCP_PREVIEW_TEST_UIDS}"
           if [ "${{ steps.firebase_auth.outputs.founder_uid_ready }}" = "true" ] && [ -s /tmp/founder_uid.txt ]; then
             FOUNDER_UID_VAL=$(cat /tmp/founder_uid.txt)
             echo "::add-mask::$FOUNDER_UID_VAL"
@@ -404,7 +428,12 @@ jobs:
             echo "Including verified CONTENTPAYS_FOUNDER_UID in revision update (masked)."
           fi
 
-          # The script preserves the existing --timeout=1800 setting, validates that services\n          # replace rejects --no-traffic and --tag="$PREVIEW_TAG", and uses update-traffic\n          # --set-tags with the exact revision instead.\n          bash scripts/release/replace-preview-service.sh
+          # The script preserves the existing --timeout=1800 setting, validates that services
+          # replace rejects --no-traffic and --tag="$PREVIEW_TAG", and uses update-traffic
+          # --set-tags with the exact revision instead.
+          ENV_UPDATES="$ENV_UPDATES" \
+          PROD_REVISION="${{ steps.baseline.outputs.prod_revision }}" \
+          bash scripts/release/replace-preview-service.sh
 
           rm -f /tmp/founder_uid.txt
 
@@ -413,47 +442,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Cloud Run status can lag briefly after update-traffic sets the preview tag.
-          # Poll for a coherent snapshot before running the strict verification below.
+          # Cloud Run can briefly return a stale snapshot after the tag is set.
+          # Retry only a missing preview tag; never tolerate traffic changes.
           for attempt in {1..12}; do
             gcloud run services describe "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json \
               > /tmp/service_after.json
-
-            if PREVIEW_TAG="$PREVIEW_TAG" PROD_REVISION="$PROD_REVISION" python3 - <<'PY'
+            if python3 - <<'PY'
           import json, os, sys
 
-          with open("/tmp/service_after.json", "r", encoding="utf-8") as f:
-              svc = json.load(f)
-
-          traffic = svc.get("status", {}).get("traffic", [])
+          with open("/tmp/service_after.json", encoding="utf-8") as f:
+              traffic = json.load(f).get("status", {}).get("traffic", [])
           prod_rev = os.environ["PROD_REVISION"]
           prod_pct = sum(int(t.get("percent", 0)) for t in traffic if t.get("revisionName") == prod_rev)
-          if prod_pct != 100:
-              print(
-                  f"CRITICAL: Production revision {prod_rev} traffic changed to {prod_pct}%! Traffic={traffic}",
-                  file=sys.stderr,
-              )
-              raise SystemExit(2)
-
-          tag = os.environ["PREVIEW_TAG"]
-          tagged = [t for t in traffic if t.get("tag") == tag]
-          if len(tagged) == 1 and int(tagged[0].get("percent", 0)) == 0:
-              raise SystemExit(0)
-          raise SystemExit(1)
+          if prod_pct != 100 or any(int(t.get("percent", 0)) != 0 for t in traffic if t.get("revisionName") != prod_rev):
+              print("CRITICAL: Production traffic isolation changed during Preview verification.", file=sys.stderr)
+              sys.exit(2)
+          tagged = [t for t in traffic if t.get("tag") == os.environ["PREVIEW_TAG"]]
+          if not tagged:
+              sys.exit(1)
+          if len(tagged) != 1 or int(tagged[0].get("percent", 0)) != 0 or tagged[0].get("revisionName") == prod_rev:
+              print("CRITICAL: Preview tag is ambiguous, points to production, or receives traffic.", file=sys.stderr)
+              sys.exit(2)
+          sys.exit(0)
           PY
             then
               break
             else
               check_rc=$?
             fi
-
-            if [[ "$check_rc" -eq 2 ]]; then
+            if [[ "$check_rc" -ne 1 ]]; then
               exit 1
             fi
             if [[ "$attempt" == "12" ]]; then
-              echo "::error::Preview tag '$PREVIEW_TAG' was not visible in a zero-traffic status snapshot after 60 seconds." >&2
-              cat /tmp/service_after.json >&2
+              echo "::error::Preview tag not visible after bounded verification polling." >&2
               exit 1
             fi
             sleep 5
@@ -565,6 +587,9 @@ jobs:
               sys.exit("THREADSWORKS_DISABLE_BACKGROUND_WORKERS missing on preview revision!")
           if "THREADSWORKS_COMMIT_SHA" not in env_set:
               sys.exit("THREADSWORKS_COMMIT_SHA missing on preview revision!")
+          missing_threads_oauth = sorted({"THREADS_APP_ID", "THREADS_APP_SECRET"} - env_set)
+          if missing_threads_oauth:
+              sys.exit(f"Threads OAuth env var names missing on preview revision: {missing_threads_oauth}")
 
           pw_vars = [
               "PRODUCTWORKS_TASKS_PROJECT",
@@ -603,6 +628,27 @@ jobs:
             --expected-revision "${{ steps.verify_config.outputs.preview_revision }}" \
             --expected-commit "$SOURCE_COMMIT" \
             --production-revision "${{ steps.baseline.outputs.prod_revision }}"
+
+      - name: Verify Preview MCP discovery and fail-closed status
+        shell: bash
+        env:
+          MCP_ENABLED: ${{ steps.mcp_config.outputs.enabled }}
+          MCP_BASE_URL: ${{ steps.mcp_config.outputs.base_url }}
+          PREVIEW_URL: ${{ steps.verify_config.outputs.preview_url }}
+        run: |
+          set -euo pipefail
+          [[ "$PREVIEW_URL" == "$MCP_BASE_URL" ]] || { echo "Preview issuer does not match tagged URL"; exit 1; }
+          curl --retry 3 --max-time 30 -fsS "$PREVIEW_URL/api/mcp/status" | jq -e --arg enabled "$MCP_ENABLED" --arg endpoint "$PREVIEW_URL/mcp" '
+            .enabled == ($enabled == "true") and .persistenceReady == true and .endpoint == $endpoint and .authenticated == false
+          ' >/dev/null
+          if [[ "$MCP_ENABLED" == true ]]; then
+            curl --retry 3 --max-time 30 -fsS "$PREVIEW_URL/.well-known/oauth-protected-resource/mcp" | jq -e --arg issuer "$PREVIEW_URL" '
+              .resource == ($issuer + "/mcp") and .authorization_servers == [$issuer]
+            ' >/dev/null
+            curl --retry 3 --max-time 30 -fsS "$PREVIEW_URL/.well-known/oauth-authorization-server" | jq -e --arg issuer "$PREVIEW_URL" '.issuer == $issuer' >/dev/null
+          else
+            [[ "$(curl --max-time 30 -sS -o /dev/null -w '%{http_code}' "$PREVIEW_URL/.well-known/oauth-protected-resource/mcp")" == 503 ]]
+          fi
 
       - name: Check Cloud Logging startup worker guard (read-only, best-effort)
         id: logs_check
@@ -650,7 +696,7 @@ jobs:
           EOF
 
   promote:
-    if: github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true'
+    if: github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true' && needs.deploy-preview.outputs.mcp_enabled == 'false'
     needs: deploy-preview
     uses: ./.github/workflows/cloud-run-production-promote.yml
     with:

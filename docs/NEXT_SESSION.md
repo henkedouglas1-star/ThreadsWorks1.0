@@ -1,13 +1,21 @@
 # Next Session Entry Point
 
-**Updated:** 2026-12-23  
-**Branch:** `fix/preview-tag-verification-race` (PR #156, based on `main` `1e5ae8334c5d832e3d73ec1c230771ab39202d46`)  
-**Current release status:** Preview deploy run #37 reached Cloud Run deployment but failed verification because the `preview` tag was temporarily absent from the status response. PR #156 adds bounded verification retry.
+## Interactive creator guides · 2026-12-28
 
-## Immediate Next Actions
-1. Obtain independent approval and merge [PR #156](https://github.com/henkedouglas1-star/ThreadsWorks1.0/pull/156).
-2. Re-run Cloud Run preview deploy with the published image digest and source commit from release run #24.
-3. Verify the preview revision and smoke checks, then use the production promotion workflow only after preview approval.
+Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
+
+## Discovery phase 1 · 2026-12-28 · PR #179
+
+Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.py. Production baseline found 39 public pages with readable HTML after redirects, three directory redirects and missing pricing offers. Simulated four crawler agents on three core pages. Generated offers passed a local comparison with production HTML and a wrong amount was detected. Level 1 full build and Level 2 full suite pending CI. Levels 3–6 unverified for this patch. No deployment. Next verify /tools, /academy and /guides directly return 200 on preview, then rerun python3 scripts/check_discovery.py after approved rollout. Check actual Google and Bing URL inspection reports separately.
+
+
+**Updated:** 2026-12-12  
+**Branch:** `roadmap/v2.1-integration` (reconciled with `main` `140b970`)  
+**Continuous Roadmap Status:** **Prompts 14–31 ALL `engineering_complete`** (`544/544` tests PASS, `56/56` layout PASS). Remote execution lock released cleanly.
+
+## Calendar and scheduling pages · 2026-12-28
+
+Updated four existing URLs for the planner, scheduler, automation guide and Buffer comparison. Fixed the planner link and clarified the seven-idea signup limit. Calendar render and nine frequency checks passed locally. Verify signup and copying in preview.
 
 ## Frozen Milestone Review PRs
 - **Milestone 14–15 (PR #132):** MERGED on `main`
@@ -15,6 +23,10 @@
 - **Milestone 18–23 (PR #142):** OPEN — awaiting founder review & approval
 - **Milestone 24–28 (PR #143):** OPEN — awaiting founder review & approval
 - **Milestone 29–31:** OPEN (see `docs/roadmap-v2.1/PROGRESS.md`) — awaiting founder review & approval
+
+## ChatGPT guides · 2026-12-28
+
+Two guides cover Windsor.ai account linking and manual transfer of ChatGPT drafts to the ThreadsWorks calendar. Keep the distinction until native account linking and scheduling are verified. Check both guide URLs and setup links at preview.
 
 ## Live Verification & Founder Actions Still Required (Not Claimed Verified by Offline CI)
 1. Review and merge open Milestone PRs (#142, #143, and Milestone 29–31 PR) into protected `main` via independent founder approval.
@@ -24,3 +36,12 @@
    - Live GCP Cloud Tasks OIDC worker execution for ProductWorks (remains in honest client-driven advance fallback until verified).
    - Live physical iOS Safari / Android Chrome installed-PWA Google OAuth verification (Prompt 27).
    - Meta App Review live approval & post-approval OAuth verification.
+
+
+## Creator acquisition pages · 2026-12-28
+
+Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.
+
+## Preview verification race (PR #156)
+
+Reconciled the bounded missing-tag retry with current main. Required CI and protected live deployment are still pending. Existing protected Preview/Production gates remain unchanged.

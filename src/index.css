@@ -1,17 +1,33 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
+/* ============================================================================
+ * THREADSWORKS PREMIUM BRAND SYSTEM V2 — VISUAL FOUNDATION
+ * Electric Indigo (#635BFF) · Creative Violet (#8B5CF6) · Luminous Blue (#3B82F6) · Digital Cyan (#22D3EE)
+ * 70% Neutral Surfaces · 20% Supporting Tones · 10% Signature Brand Accents
+ * ============================================================================ */
+
 @theme {
-  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-brand-purple: #8b5cf6;
-  --color-brand-purple-hover: #7c3aed;
-  --color-brand-cyan: #06b6d4;
+  --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Signature Brand Palette */
+  --color-electric-indigo: #635bff;
+  --color-deep-indigo: #4f46e5;
+  --color-creative-violet: #8b5cf6;
+  --color-luminous-blue: #3b82f6;
+  --color-digital-cyan: #22d3ee;
+
+  --color-brand-purple: #635bff;
+  --color-brand-purple-hover: #4f46e5;
+  --color-brand-cyan: #22d3ee;
 
   /* Centralized Theme Tokens mapped to CSS variables */
   --color-bg-app: var(--bg-app);
   --color-bg-card: var(--bg-card);
   --color-bg-card-hover: var(--bg-card-hover);
+  --color-bg-elevated: var(--bg-elevated);
   --color-bg-sidebar: var(--bg-sidebar);
   --color-bg-input: var(--bg-input);
 
@@ -50,7 +66,7 @@
   --color-status-info-text: var(--status-info-text);
   --color-status-info-border: var(--status-info-border);
 
-  /* Dynamically mapped tailwind zinc colors to resolve contrast issues */
+  /* Dynamically mapped tailwind zinc colors for light/dark theme harmony */
   --color-zinc-50: var(--zinc-50);
   --color-zinc-100: var(--zinc-100);
   --color-zinc-200: var(--zinc-200);
@@ -68,171 +84,225 @@
 }
 
 :root {
-  /* Light Mode Surfaces — crisp visual separation between canvas, cards, and inputs */
-  --bg-app: #f1f5f9; /* Slate 100 canvas */
-  --bg-card: #ffffff; /* Pure white cards */
-  --bg-card-hover: #f8fafc; /* Slate 50 elevated hover */
-  --bg-sidebar: #f8fafc; /* Slate 50 navigation chrome */
+  /* Motion & Radius Tokens */
+  --motion-instant: 100ms;
+  --motion-standard: 180ms;
+  --motion-modal: 240ms;
+  --motion-large: 300ms;
+  --ease-premium: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --radius-control: 8px;
+  --radius-button: 11px;
+  --radius-card: 16px;
+  --radius-container: 20px;
+  --radius-modal: 22px;
+
+  /* Signature Gradients (every stop meets WCAG AA >= 4.5:1 with #ffffff text) */
+  --gradient-signature: linear-gradient(135deg, #635bff 0%, #7c3aed 52%, #2563eb 100%);
+  --gradient-ai: linear-gradient(135deg, #6d28d9 0%, #4f46e5 55%, #0e7490 100%);
+  --gradient-pro: linear-gradient(135deg, #4338ca 0%, #4f46e5 52%, #7c3aed 100%);
+  --gradient-creative: linear-gradient(135deg, #2563eb 0%, #635bff 55%, #9333ea 100%);
+
+  /* Light Mode Surfaces — soft off-white canvas, crisp pure-white cards */
+  --bg-app: #f8f9fc;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f1f4fa;
+  --bg-elevated: #ffffff;
+  --bg-sidebar: #f1f4fa;
   --bg-input: #ffffff;
 
-  --border-primary: #cbd5e1; /* Slate 300 distinct card/input borders */
-  --border-secondary: #e2e8f0; /* Slate 200 subtle dividers */
+  --border-primary: #dce3ee;
+  --border-secondary: #e2e8f0;
 
-  /* Light Mode Typography — WCAG AA/AAA compliant on #ffffff and #f1f5f9 */
-  --text-primary: #0f172a; /* Slate 900 (>= 16:1 contrast) */
-  --text-secondary: #334155; /* Slate 700 (>= 9.2:1 contrast) */
-  --text-muted: #475569; /* Slate 600 (>= 6.7:1 contrast) */
+  /* Light Mode Typography — WCAG 2.2 AA/AAA (>= 5.8:1 on #f1f4fa, >= 6.4:1 on #ffffff) */
+  --text-primary: #111827;
+  --text-secondary: #475569;
+  --text-muted: #526071;
 
-  /* Centralized Light Mode Brand & Semantic Status Tokens (WCAG AA >= 4.5:1) */
-  --brand-text: #6d28d9; /* Violet 700 (7.46:1 on white) */
-  --brand-text-strong: #5b21b6; /* Violet 800 (7.8:1 on #ede9fe) */
-  --brand-surface: #f3e8ff; /* Purple 100 */
-  --brand-surface-hover: #e9d5ff; /* Purple 200 */
-  --brand-border: #c4b5fd; /* Violet 300 */
+  /* Light Mode Brand & Semantic Tokens */
+  --brand-text: #4f46e5;
+  --brand-text-strong: #4338ca;
+  --brand-surface: #eef2ff;
+  --brand-surface-hover: #e0e7ff;
+  --brand-border: #c7d2fe;
 
-  --status-active-bg: #ecfdf5; /* Emerald 50 */
-  --status-active-text: #065f46; /* Emerald 800 (7.36:1 on Emerald 50) */
-  --status-active-border: #34d399; /* Emerald 400 */
-  --status-active-dot: #059669; /* Emerald 600 */
+  --status-active-bg: #ecfdf5;
+  --status-active-text: #065f46;
+  --status-active-border: #34d399;
+  --status-active-dot: #10b981;
 
   --status-success-bg: #ecfdf5;
   --status-success-text: #065f46;
   --status-success-border: #6ee7b7;
 
   --status-warning-bg: #fffbeb;
-  --status-warning-text: #92400e; /* Amber 800 (6.75:1 on Amber 50) */
+  --status-warning-text: #92400e;
   --status-warning-border: #f59e0b;
 
   --status-danger-bg: #fef2f2;
-  --status-danger-text: #991b1b; /* Red 800 (7.45:1 on Red 50) */
+  --status-danger-text: #991b1b;
   --status-danger-border: #fca5a5;
 
   --status-info-bg: #eff6ff;
-  --status-info-text: #1e40af; /* Blue 800 (8.1:1 on Blue 50) */
+  --status-info-text: #1e40af;
   --status-info-border: #93c5fd;
 
-  /* Light Mode Logo Vector Stops */
-  --logo-primary-0: #4c1d95;
-  --logo-primary-1: #6d28d9;
-  --logo-primary-2: #7c3aed;
-  --logo-primary-3: #a855f7;
-  --logo-secondary-0: #6d28d9;
-  --logo-secondary-1: #4c1d95;
-  --logo-secondary-2: #2e1065;
-  --logo-core-0: #f5f3ff;
-  --logo-core-1: #9333ea;
-  --logo-core-2: #7c3aed;
-  --logo-core-3: #5b21b6;
-  --logo-spark: #ffffff;
-  --logo-node-2: #6d28d9;
+  /* Light Mode Elevation Shadows */
+  --shadow-level-1: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --shadow-level-2: 0 4px 14px -2px rgba(15, 23, 42, 0.07), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+  --shadow-level-3: 0 12px 28px -6px rgba(15, 23, 42, 0.11), 0 4px 10px -4px rgba(15, 23, 42, 0.05);
+  --shadow-level-4: 0 24px 48px -12px rgba(15, 23, 42, 0.18), 0 8px 18px -6px rgba(15, 23, 42, 0.08);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  /* Light Theme Zinc Colors with high-contrast accessibility */
-  --zinc-950: #ffffff; /* Page/Card white */
-  --zinc-900: #f1f5f9; /* Soft light panel surface */
-  --zinc-850: #e2e8f0; /* Secondary light panel bg */
-  --zinc-800: #cbd5e1; /* Crisp visible borders */
-  --zinc-805: #94a3b8; /* Hover borders */
-  --zinc-700: #94a3b8; /* Strong borders / inactive strokes */
-  --zinc-600: #52525b; /* Muted labels & icons (>= 6.7:1) */
-  --zinc-550: #475569; /* Secondary text */
-  --zinc-500: #475569; /* Highly readable secondary text (>= 6.7:1) */
-  --zinc-400: #334155; /* Bold readable secondary text (>= 9.2:1) */
-  --zinc-300: #1e293b; /* Clean primary charcoal text */
-  --zinc-200: #0f172a; /* High-contrast slate-900 text */
-  --zinc-100: #09090b; /* Pitch-black bold text */
+  /* Light Mode Logo Vector Stops (Electric Indigo -> Creative Violet -> Luminous Blue) */
+  --logo-primary-0: #4338ca;
+  --logo-primary-1: #4f46e5;
+  --logo-primary-2: #635bff;
+  --logo-primary-3: #8b5cf6;
+  --logo-secondary-0: #3b82f6;
+  --logo-secondary-1: #4f46e5;
+  --logo-secondary-2: #312e81;
+  --logo-core-0: #eef2ff;
+  --logo-core-1: #635bff;
+  --logo-core-2: #8b5cf6;
+  --logo-core-3: #4f46e5;
+  --logo-spark: #ffffff;
+  --logo-node-2: #4f46e5;
+
+  /* Light Theme Zinc Compatibility Map */
+  --zinc-950: #ffffff;
+  --zinc-900: #f1f4fa;
+  --zinc-850: #e6ebf3;
+  --zinc-800: #dce3ee;
+  --zinc-805: #cbd5e1;
+  --zinc-700: #94a3b8;
+  --zinc-600: #526071;
+  --zinc-550: #475569;
+  --zinc-500: #475569;
+  --zinc-400: #334155;
+  --zinc-300: #1e293b;
+  --zinc-200: #111827;
+  --zinc-100: #0b0f19;
   --zinc-50: #030712;
 }
 
 .dark, [data-theme="dark"] {
-  --bg-app: #09090b; /* Deep charcoal/black, not pure black */
-  --bg-card: #18181b; /* Slightly lighter dark card surfaces with depth */
-  --bg-card-hover: #27272a; /* Zinc 800 */
-  --bg-sidebar: #09090b; /* Dark sidebar */
-  --bg-input: #09090b;
+  /* Dark Mode Surfaces — Deep ink canvas + layered charcoal surfaces */
+  --bg-app: #080a10;
+  --bg-card: #10131c;
+  --bg-card-hover: #171b27;
+  --bg-elevated: #171b27;
+  --bg-sidebar: #0b0e16;
+  --bg-input: #0c0f18;
 
-  --border-primary: #18181b; /* Zinc 900 border */
-  --border-secondary: #27272a; /* Zinc 800 border */
+  --border-primary: #232a3b;
+  --border-secondary: #293143;
 
-  --text-primary: #f4f4f5; /* Soft white text */
-  --text-secondary: #d4d4d8; /* Zinc 300 */
-  --text-muted: #a1a1aa; /* Zinc 400 */
+  /* Dark Mode Typography — crisp high contrast, minimal fatigue */
+  --text-primary: #f8fafc;
+  --text-secondary: #a7b0c0;
+  --text-muted: #8994a8;
 
-  /* Dark Mode Brand & Semantic Status Tokens (preserves original Dark Mode palette) */
-  --brand-text: #c084fc;
-  --brand-text-strong: #d8b4fe;
-  --brand-surface: rgba(147, 51, 234, 0.2);
-  --brand-surface-hover: rgba(147, 51, 234, 0.3);
-  --brand-border: rgba(168, 85, 247, 0.4);
+  /* Dark Mode Brand & Semantic Tokens */
+  --brand-text: #a5b4fc;
+  --brand-text-strong: #c7d2fe;
+  --brand-surface: rgba(99, 91, 255, 0.16);
+  --brand-surface-hover: rgba(99, 91, 255, 0.24);
+  --brand-border: rgba(139, 92, 246, 0.38);
 
-  --status-active-bg: rgba(59, 7, 100, 0.4);
+  --status-active-bg: rgba(16, 185, 129, 0.14);
   --status-active-text: #6ee7b7;
-  --status-active-border: rgba(168, 85, 247, 0.3);
-  --status-active-dot: #34d399;
+  --status-active-border: rgba(16, 185, 129, 0.34);
+  --status-active-dot: #10b981;
 
-  --status-success-bg: rgba(6, 78, 59, 0.3);
+  --status-success-bg: rgba(6, 78, 59, 0.32);
   --status-success-text: #6ee7b7;
-  --status-success-border: rgba(16, 185, 129, 0.35);
+  --status-success-border: rgba(16, 185, 129, 0.36);
 
-  --status-warning-bg: rgba(120, 53, 15, 0.25);
+  --status-warning-bg: rgba(120, 53, 15, 0.28);
   --status-warning-text: #fcd34d;
-  --status-warning-border: rgba(245, 158, 11, 0.35);
+  --status-warning-border: rgba(245, 158, 11, 0.38);
 
-  --status-danger-bg: rgba(127, 29, 29, 0.3);
+  --status-danger-bg: rgba(127, 29, 29, 0.32);
   --status-danger-text: #fca5a5;
-  --status-danger-border: rgba(239, 68, 68, 0.35);
+  --status-danger-border: rgba(239, 68, 68, 0.38);
 
-  --status-info-bg: rgba(30, 58, 138, 0.3);
+  --status-info-bg: rgba(30, 58, 138, 0.32);
   --status-info-text: #93c5fd;
-  --status-info-border: rgba(59, 130, 246, 0.35);
+  --status-info-border: rgba(59, 130, 246, 0.38);
 
-  /* Dark Mode Logo Vector Stops (exact original luminous palette) */
-  --logo-primary-0: #FFFFFF;
-  --logo-primary-1: #E9D5FF;
-  --logo-primary-2: #C084FC;
-  --logo-primary-3: #7E22CE;
-  --logo-secondary-0: #A855F7;
-  --logo-secondary-1: #6B21A8;
-  --logo-secondary-2: #311042;
-  --logo-core-0: #FFFFFF;
-  --logo-core-1: #F3E8FF;
-  --logo-core-2: #C084FC;
-  --logo-core-3: #9333EA;
-  --logo-spark: #FFFFFF;
-  --logo-node-2: #E9D5FF;
+  /* Dark Mode Elevation Shadows + subtle top edge highlights */
+  --shadow-level-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-level-2: 0 8px 24px -6px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  --shadow-level-3: 0 16px 36px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-level-4: 0 28px 60px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(139, 92, 246, 0.14);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
-  /* Dark Theme Standard Zinc Colors */
-  --zinc-950: #09090b;
-  --zinc-900: #18181b;
-  --zinc-850: #202024;
-  --zinc-800: #27272a;
-  --zinc-805: #2e2e33;
-  --zinc-700: #3f3f46;
-  --zinc-600: #52525b;
-  --zinc-550: #71717a;
-  --zinc-500: #71717a;
-  --zinc-400: #a1a1aa;
-  --zinc-300: #d4d4d8;
-  --zinc-200: #e4e4e7;
-  --zinc-100: #f4f4f5;
-  --zinc-50: #fafafa;
+  /* Dark Mode Logo Vector Stops (Luminous Electric Indigo + Violet + Cyan spark) */
+  --logo-primary-0: #ffffff;
+  --logo-primary-1: #c7d2fe;
+  --logo-primary-2: #8b5cf6;
+  --logo-primary-3: #635bff;
+  --logo-secondary-0: #22d3ee;
+  --logo-secondary-1: #3b82f6;
+  --logo-secondary-2: #4f46e5;
+  --logo-core-0: #ffffff;
+  --logo-core-1: #e0e7ff;
+  --logo-core-2: #8b5cf6;
+  --logo-core-3: #635bff;
+  --logo-spark: #ffffff;
+  --logo-node-2: #a5b4fc;
+
+  /* Dark Theme Refined Charcoal-Slate Zinc Map */
+  --zinc-950: #080a10;
+  --zinc-900: #10131c;
+  --zinc-850: #171b27;
+  --zinc-800: #202637;
+  --zinc-805: #293143;
+  --zinc-700: #364057;
+  --zinc-600: #52607a;
+  --zinc-550: #738099;
+  --zinc-500: #8994a8;
+  --zinc-400: #a7b0c0;
+  --zinc-300: #cbd5e1;
+  --zinc-200: #e2e8f0;
+  --zinc-100: #f1f5f9;
+  --zinc-50: #f8fafc;
 }
+
+/* ============================================================================
+ * BASE TYPOGRAPHY & ACCESSIBILITY
+ * ============================================================================ */
 
 body {
   background-color: var(--bg-app);
   color: var(--text-primary);
   font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+  transition:
+    background-color var(--motion-standard) ease,
+    color var(--motion-standard) ease,
+    border-color var(--motion-standard) ease;
 }
 
-/* Accessible focus rings and readable placeholders across Light and Dark themes */
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accessible focus rings across Light and Dark themes */
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid #7c3aed;
+  outline: 2px solid #635bff;
   outline-offset: 2px;
 }
 
@@ -240,6 +310,187 @@ input::placeholder,
 textarea::placeholder {
   color: var(--text-muted);
   opacity: 0.9;
+}
+
+/* Prevent iOS Safari auto-zoom on mobile inputs (minimum 16px) */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* ============================================================================
+ * SIGNATURE GRADIENTS
+ * ============================================================================ */
+
+.tw-gradient-signature {
+  background-image: var(--gradient-signature);
+}
+
+.tw-gradient-ai {
+  background-image: var(--gradient-ai);
+}
+
+.tw-gradient-pro {
+  background-image: var(--gradient-pro);
+}
+
+.tw-gradient-creative {
+  background-image: var(--gradient-creative);
+}
+
+.tw-text-gradient-signature {
+  background-image: var(--gradient-signature);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ============================================================================
+ * 10 LIGHTWEIGHT PREMIUM TEXTURES & MATERIALS
+ * ============================================================================ */
+
+/* 01. Matte Surface */
+.tw-surface-matte {
+  background-color: var(--bg-app);
+}
+
+/* 02. Fine Grain (subtle 1.5% inline SVG noise, zero network request) */
+.tw-texture-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.022'/%3E%3C/svg%3E");
+}
+
+/* 03. Precision Grid */
+.tw-texture-grid {
+  background-image:
+    linear-gradient(to right, rgba(99, 91, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(99, 91, 255, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.dark .tw-texture-grid,
+[data-theme="dark"] .tw-texture-grid {
+  background-image:
+    linear-gradient(to right, rgba(139, 92, 246, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(139, 92, 246, 0.07) 1px, transparent 1px);
+}
+
+/* 04. Dot Matrix */
+.tw-texture-dots {
+  background-image: radial-gradient(rgba(99, 91, 255, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.dark .tw-texture-dots,
+[data-theme="dark"] .tw-texture-dots {
+  background-image: radial-gradient(rgba(167, 139, 250, 0.14) 1px, transparent 1px);
+}
+
+/* 05. Frosted Glass */
+.tw-surface-glass {
+  background-color: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.dark .tw-surface-glass,
+[data-theme="dark"] .tw-surface-glass {
+  background-color: rgba(8, 10, 16, 0.82);
+}
+
+/* 06. Ambient Mesh */
+.tw-surface-mesh {
+  background-image:
+    radial-gradient(ellipse 68% 54% at 50% -12%, rgba(99, 91, 255, 0.15), transparent 68%),
+    radial-gradient(ellipse 46% 42% at 88% 8%, rgba(34, 211, 238, 0.09), transparent 64%),
+    radial-gradient(ellipse 42% 38% at 12% 16%, rgba(139, 92, 246, 0.10), transparent 62%);
+}
+
+.dark .tw-surface-mesh,
+[data-theme="dark"] .tw-surface-mesh {
+  background-image:
+    radial-gradient(ellipse 68% 54% at 50% -12%, rgba(99, 91, 255, 0.28), transparent 68%),
+    radial-gradient(ellipse 46% 42% at 88% 8%, rgba(34, 211, 238, 0.12), transparent 64%),
+    radial-gradient(ellipse 42% 38% at 12% 16%, rgba(139, 92, 246, 0.18), transparent 62%);
+}
+
+/* 07. Elevated Surface */
+.tw-surface-elevated {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-primary);
+  box-shadow: var(--shadow-level-2), var(--edge-highlight);
+}
+
+/* 08. Satin Gradient Button */
+.tw-surface-satin {
+  background-image: var(--gradient-signature);
+  box-shadow:
+    0 6px 20px -6px rgba(99, 91, 255, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform var(--motion-instant) var(--ease-premium),
+    filter var(--motion-standard) ease,
+    box-shadow var(--motion-standard) ease;
+}
+
+.tw-surface-satin:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    0 10px 26px -6px rgba(99, 91, 255, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.tw-surface-satin:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
+}
+
+/* 09. AI Generation Surface */
+.tw-surface-ai {
+  background-color: var(--bg-card);
+  background-image: linear-gradient(
+    135deg,
+    rgba(99, 91, 255, 0.06) 0%,
+    rgba(139, 92, 246, 0.05) 55%,
+    rgba(34, 211, 238, 0.05) 100%
+  );
+  border: 1px solid var(--brand-border);
+  box-shadow: var(--shadow-level-2), var(--edge-highlight);
+}
+
+/* 10. Editorial Surface (calm, distraction-free writing canvas) */
+.tw-surface-editorial {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-primary);
+  box-shadow: var(--shadow-level-1);
+}
+
+/* ============================================================================
+ * MOTION & REDUCED MOTION ACCESSIBILITY
+ * ============================================================================ */
+
+@keyframes twFadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: twFadeInUp var(--motion-modal) var(--ease-premium) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Custom scrollbar matching themes */
@@ -312,7 +563,6 @@ button { text-align: center; }
   margin-left: auto !important;
   margin-right: auto !important;
 }
-
 
 .cpu-public-site .cpu-center h1,
 .cpu-public-site .cpu-center h2 { text-wrap: balance; }
