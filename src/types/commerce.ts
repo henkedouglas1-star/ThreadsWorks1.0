@@ -108,6 +108,18 @@ export interface CommerceEntitlementsSummary {
   mode: "live" | "test" | "free";
 }
 
+export interface CommerceUsageSnapshot {
+  periodKey: string;
+  postsUsed: number;
+  postsLimit: number;
+  postsRemaining: number;
+  postsPercentage: number;
+  isUnlimited: boolean;
+  resetDateIso: string;
+  scheduledPostsPerDayLimit: number;
+  productWorksFreeLimit: number;
+}
+
 export interface CommerceAccountSnapshot {
   mode: "live" | "test";
   plans: CommercePlanDefinition[];
@@ -117,6 +129,7 @@ export interface CommerceAccountSnapshot {
   freeAllowances: FreePlanAllowances;
   overlapWarning: CommerceOverlapWarning | null;
   hasBillingPortal: boolean;
+  usage?: CommerceUsageSnapshot;
 }
 
 export interface CheckoutSessionStatusResponse {

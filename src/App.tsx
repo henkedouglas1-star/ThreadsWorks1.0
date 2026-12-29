@@ -8,6 +8,8 @@ import Sidebar from "./components/Sidebar";
 import TopNav from "./components/TopNav";
 import { Sparkles, CircleIcon } from "lucide-react";
 import { ContentPersistenceProvider } from "./context/ContentPersistenceContext";
+import { AppEntitlementProvider } from "./context/AppEntitlementContext";
+import { UpgradeModal } from "./components/upgrade/UpgradeModal";
 import { PrivacyPolicyModal, TermsOfServiceModal } from "./components/LegalModals";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ThreadsConnectionProvider } from "./context/ThreadsConnectionContext";
@@ -1766,6 +1768,14 @@ function MainApp() {
         </div>
       </main>
       <MobileBottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      <UpgradeModal
+        onNavigateToPricing={(appId) => {
+          if (appId && typeof window !== "undefined") {
+            window.history.pushState(null, "", `/pricing?app=${encodeURIComponent(appId)}`);
+          }
+          setActiveTab("pricing");
+        }}
+      />
       <PrivacyPolicyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
       <TermsOfServiceModal isOpen={termsOpen} onClose={() => setTermsOpen(false)} />
     </div>
@@ -1781,9 +1791,11 @@ export default function App() {
   return (
     <ThemeProvider>
       <ThreadsConnectionProvider>
-        <ContentPersistenceProvider>
-          <AppContent />
-        </ContentPersistenceProvider>
+        <AppEntitlementProvider>
+          <ContentPersistenceProvider>
+            <AppContent />
+          </ContentPersistenceProvider>
+        </AppEntitlementProvider>
       </ThreadsConnectionProvider>
     </ThemeProvider>
   );
