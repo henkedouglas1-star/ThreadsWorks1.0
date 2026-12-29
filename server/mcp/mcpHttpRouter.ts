@@ -44,6 +44,7 @@ export interface McpRouterOptions {
   verifyFirebaseToken?: (token: string) => Promise<{ uid: string; email?: string } | null>;
   forceEnabled?: boolean;
   baseUrl?: string;
+  previewTestUids?: readonly string[];
 }
 
 export function createThreadsWorksMcpRouter(
@@ -58,14 +59,27 @@ export function createThreadsWorksMcpRouter(
     serverDb || (options.oauthService && options.adapter && options.approvals && options.rateLimiter && options.activityLogger)
   );
 
-  const oauth = options.oauthService || (serverDb ? new McpOAuthService(new FirestoreMcpOAuthPersistence(serverDb)) : null);
-  const adapter = options.adapter || (serverDb ? new FirestoreMcpDataAdapter(serverDb) : null);
-  const approvals = options.approvals || (serverDb ? new FirestoreMcpApprovalStore(serverDb) : null);
-  const rateLimiter = options.rateLimiter || (serverDb ? new FirestoreMcpRateLimiter(serverDb, 60, 60_000) : null);
-  const activityLogger = options.activityLogger || (serverDb ? new FirestoreMcpActivityLogger(serverDb) : null);
-
-  const checkEnabled = () => Boolean((options.forceEnabled || isMcpEnabled()) && persistenceReady && oauth && adapter && approvals && rateLimiter && activityLogger);
+  // Tagged preview revisions share production infrastructure. Never allow customer
+  // accounts, production MCP credentials, or actual scheduling mutations there.
+  const previewMode = options.previewTestUids !== undefined || process.env.THREADSWORKS_DISABLE_BACKGROUND_WORKERS === "1" || Boolean(process.env.MCP_PREVIEW_TEST_UIDS);
+  const previewUids = options.previewTestUids ?? (process.env.MCP_PREVIEW_TEST_UIDS || "").split(":").filter(Boolean);
+  const previewUidSet = new Set(previewUids);
+  const allowedUid = (uid: string) => !previewMode || previewUidSet.has(uid);
+  const namespace = previewMode ? "mcp_preview" : "mcp";
   const resolveBaseUrl = () => options.baseUrl || getMcpBaseUrl();
+  const previewReady = !previewMode || (
+    previewUids.length > 0 &&
+    previewUids.every(uid => /^[A-Za-z0-9_-]{1,128}$/.test(uid)) &&
+    /^https:\/\/[a-z0-9-]+---[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/.test(resolveBaseUrl())
+  );
+
+  const oauth = options.oauthService || (serverDb ? new McpOAuthService(new FirestoreMcpOAuthPersistence(serverDb, namespace), allowedUid) : null);
+  const adapter = options.adapter || (serverDb ? new FirestoreMcpDataAdapter(serverDb, namespace) : null);
+  const approvals = options.approvals || (serverDb ? new FirestoreMcpApprovalStore(serverDb, namespace) : null);
+  const rateLimiter = options.rateLimiter || (serverDb ? new FirestoreMcpRateLimiter(serverDb, 60, 60_000, namespace) : null);
+  const activityLogger = options.activityLogger || (serverDb ? new FirestoreMcpActivityLogger(serverDb, namespace) : null);
+
+  const checkEnabled = () => Boolean((options.forceEnabled || isMcpEnabled()) && previewReady && persistenceReady && oauth && adapter && approvals && rateLimiter && activityLogger);
 
   async function resolveFirebaseCaller(req: Request): Promise<{ uid: string; email?: string } | null> {
     const authHeader = String(req.headers.authorization || "");
@@ -73,10 +87,10 @@ export function createThreadsWorksMcpRouter(
     const token = authHeader.slice(7).trim();
     if (!token) return null;
     try {
-      if (options.verifyFirebaseToken) return await options.verifyFirebaseToken(token);
-      if (!serverAuth) return null;
-      const decoded = await serverAuth.verifyIdToken(token);
-      return { uid: decoded.uid, email: decoded.email };
+      const decoded = options.verifyFirebaseToken
+        ? await options.verifyFirebaseToken(token)
+        : await serverAuth?.verifyIdToken(token);
+      return decoded && allowedUid(decoded.uid) ? { uid: decoded.uid, email: decoded.email } : null;
     } catch {
       return null;
     }
@@ -170,7 +184,7 @@ export function createThreadsWorksMcpRouter(
     const enabled = checkEnabled();
     const caller = await resolveFirebaseCaller(req);
     const pendingId = String(req.query.oauth_request || "").trim();
-    const pendingRequest = enabled && pendingId ? await oauth!.getPendingAuthorization(pendingId) : null;
+    const pendingRequest = enabled && pendingId && (!previewMode || caller) ? await oauth!.getPendingAuthorization(pendingId) : null;
     const approveActionToken = String(req.query.approve_action || "").trim();
     const pendingApproval =
       enabled && caller && approveActionToken
@@ -243,7 +257,7 @@ export function createThreadsWorksMcpRouter(
     const authHeader = String(req.headers.authorization || "");
     const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     const verified = await oauth!.verifyAccessToken(rawToken);
-    if (!verified.ok || !verified.principal) {
+    if (!verified.ok || !verified.principal || !allowedUid(verified.principal.uid)) {
       res.setHeader(
         "WWW-Authenticate",
         `Bearer realm="threadsworks-mcp", resource_metadata="${resolveBaseUrl()}/.well-known/oauth-protected-resource/mcp"`
@@ -261,6 +275,7 @@ export function createThreadsWorksMcpRouter(
       rateLimiter: rateLimiter!,
       activityLogger: activityLogger!,
       baseUrl: resolveBaseUrl(),
+      disableSchedulingMutations: previewMode,
     });
 
     const transport = new StreamableHTTPServerTransport({

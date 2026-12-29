@@ -33,11 +33,12 @@ export class FirestoreMcpRateLimiter implements McpRateLimiter {
   constructor(
     private db: Firestore,
     private maxRequestsPerMinute = 60,
-    private windowMs = 60_000
+    private windowMs = 60_000,
+    private namespace = "mcp"
   ) {}
 
   async check(key: string): Promise<RateLimitCheckResult> {
-    const ref = this.db.collection("mcp_rate_limits").doc(hashKey(key));
+    const ref = this.db.collection(`${this.namespace}_rate_limits`).doc(hashKey(key));
     const now = Date.now();
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
@@ -69,7 +70,7 @@ export class FirestoreMcpRateLimiter implements McpRateLimiter {
 }
 
 export class FirestoreMcpActivityLogger implements McpActivityLogger {
-  constructor(private db: Firestore) {}
+  constructor(private db: Firestore, private namespace = "mcp") {}
 
   async record(input: Omit<McpActivityLogEntry, "id" | "timestamp">): Promise<McpActivityLogEntry> {
     const entry: McpActivityLogEntry = {
@@ -82,13 +83,13 @@ export class FirestoreMcpActivityLogger implements McpActivityLogger {
       summary: String(input.summary || "").slice(0, 180),
       timestamp: new Date().toISOString(),
     };
-    await this.db.collection("mcp_activity_logs").doc(entry.id).set(entry);
+    await this.db.collection(`${this.namespace}_activity_logs`).doc(entry.id).set(entry);
     return entry;
   }
 
   async listForUser(uid: string, limit = 30): Promise<McpActivityLogEntry[]> {
     const snap = await this.db
-      .collection("mcp_activity_logs")
+      .collection(`${this.namespace}_activity_logs`)
       .where("uid", "==", uid)
       .limit(Math.min(100, Math.max(1, limit)))
       .get();
