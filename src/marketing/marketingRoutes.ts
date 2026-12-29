@@ -1710,7 +1710,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       },
       {
         heading: "Compare results across channels",
-        body: "Windsor.ai is a good fit if your weekly review combines Threads with Instagram or other marketing data. Check which sources your plan covers before connecting accounts."
+        body: "Windsor.ai is a good fit if your weekly review combines Threads with other marketing data. Check which sources your plan covers before connecting accounts."
       },
       {
         heading: "Turn results into next week’s drafts",

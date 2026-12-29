@@ -49,9 +49,8 @@ test("all public marketing routes have unique SEO titles, descriptions, and cano
   const descriptions = new Set<string>();
   const paths = new Set<string>();
 
-  // 23 intended public indexable marketing, free-tool, comparison & legal routes
-  // (14 existing + /create, /tools, 5 /tools/* utilities, /threads-content-planner, /compare/threadsworks-vs-buffer)
-  assert.equal(PUBLIC_MARKETING_ROUTES.length, 23);
+  // 23 original routes plus the writing challenge and Windsor.ai comparison.
+  assert.equal(PUBLIC_MARKETING_ROUTES.length, 25);
 
   for (const route of PUBLIC_MARKETING_ROUTES) {
     assert.ok(!paths.has(route.path), `Duplicate route path: ${route.path}`);
