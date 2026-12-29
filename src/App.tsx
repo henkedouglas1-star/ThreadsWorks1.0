@@ -1856,6 +1856,22 @@ function AppContent() {
     }
   }
 
+  if (legalPath === "/connect") {
+    return (
+      <Suspense fallback={null}>
+        <LazyConnectIntegrationsPage
+          onNavigate={(targetPath) => {
+            if (window.location.pathname !== targetPath) {
+              window.history.pushState(null, "", targetPath);
+            }
+            setLegalPath(normalizeMarketingPath(targetPath));
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   const navigateRoot = (targetPath: string) => {
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, "", targetPath);
@@ -1900,6 +1916,7 @@ function AppContent() {
   );
 }
 
+const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connect/ConnectIntegrationsPage"));
 const LazyPublicSharePreviewPage = React.lazy(() => import("./components/sharing/PublicSharePreviewPage"));
 const LazySupportPortalView = React.lazy(() => import("./components/support/SupportPortalView"));
 const LazyAskThreadsWorksWidget = React.lazy(() => import("./components/assistant/AskThreadsWorksWidget"));

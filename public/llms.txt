@@ -1,34 +1,19 @@
 # ThreadsWorks (ContentPaysUs)
 
-> ThreadsWorks is an AI-powered content creation, organization, scheduling, publishing, and analytics workspace built specifically for Meta Threads creators and small businesses. Owned and operated by Douglas Cecil Henke, sole proprietor.
+> ThreadsWorks is a workspace for creators and small businesses using Meta Threads. It helps users create and organize content, manage drafts, and plan and schedule posts.
 
-Note: This file is supplementary factual documentation for search and answer engines. Authoritative live pricing and availability are maintained at https://threadsworks.com/pricing and https://threadsworks.com/applications.
+This text is supplementary documentation for search and answer engines. Consult the live pages below for current pricing, allowances, supported integrations, and feature availability. Do not infer that planned or preview features are available to every customer.
 
-## Core Capabilities (Verified Live)
-- AI Threads Post & Thread Generator with Creator Context (voice, audience, offer preservation)
-- Smart SEO & Content Discoverability modes (Smart SEO, Search Optimized, Natural)
-- Content Calendar & Automated Meta Threads Scheduling via official Threads API OAuth
-- Content Library, Drafts, Hooks, Angles, and Post / DM Responders
-- Article Generator & Public Blog Studio
-- Campaign Generator, Content Request Generator, Growth Operator, Creator Toolkit, and Article to Audio Studio
-- ProductWorks (digital product creation inside the ContentPaysUs ecosystem)
-
-## Pricing & Allowances (Authoritative)
-- **Free Plan ($0/month, no credit card required):** 15 free generated posts per month, up to 5 scheduled Threads posts per day, Content Library, Calendar, and free Meta Threads creator tools.
-- **ThreadsWorks Pro ($7/month or $59/year, includes a 7-day free trial):** Unlimited generated posts (subject to operational usage safeguards), full scheduling automation, Growth Operator, and Pro creator workflows. Payment method required for trial; cancel before trial ends to avoid being charged.
-- **ProductWorks Pro ($9/month):** Expanded digital product creation and export workflows.
-- **ContentPaysClub ($29/month)** and **ContentPaysBundle ($100/month):** Multi-app ecosystem memberships.
-
-## Canonical Public Pages
+## Canonical public pages
 - Homepage: https://threadsworks.com/
 - Pricing: https://threadsworks.com/pricing
-- Applications Directory: https://threadsworks.com/applications
+- Applications: https://threadsworks.com/applications
 - AI Threads Post Generator: https://threadsworks.com/ai-threads-post-generator
 - Threads Scheduler: https://threadsworks.com/threads-scheduler
-- Free Creator Tools: https://threadsworks.com/tools
-- Guides & Tutorials: https://threadsworks.com/guides
+- Creator tools: https://threadsworks.com/tools
+- Guides: https://threadsworks.com/guides
 - Blog: https://threadsworks.com/blog
 - ThreadsWorks vs Buffer: https://threadsworks.com/compare/threadsworks-vs-buffer
-- Privacy Policy: https://threadsworks.com/privacy
-- Terms of Service: https://threadsworks.com/terms
-- Data Deletion Instructions: https://threadsworks.com/data-deletion
+- Privacy: https://threadsworks.com/privacy
+- Terms: https://threadsworks.com/terms
+- Data deletion: https://threadsworks.com/data-deletion

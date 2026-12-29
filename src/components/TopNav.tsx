@@ -78,7 +78,7 @@ export default function TopNav({
     <>
       <header
         data-testid="global-topnav-header"
-        className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-border-primary dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/90 backdrop-blur-2xl transition-all shadow-xs dark:shadow-none"
+        className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-border-primary tw-surface-glass transition-all shadow-[var(--shadow-level-1)]"
       >
         <div className="max-w-7xl mx-auto px-2.5 sm:px-3 lg:px-6 xl:px-8">
           <div className="flex flex-wrap sm:flex-nowrap min-h-14 sm:min-h-16 py-2 sm:py-0 items-center justify-between gap-x-1.5 gap-y-2 md:gap-2 lg:gap-3">

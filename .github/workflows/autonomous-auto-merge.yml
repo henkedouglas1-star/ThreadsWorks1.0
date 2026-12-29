@@ -1,0 +1,42 @@
+name: Autonomous guarded PR auto-merge
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled, ready_for_review, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  enable-auto-merge:
+    if: >-
+      github.event.pull_request.draft == false &&
+      contains(github.event.pull_request.labels.*.name, 'auto-release') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.AUTO_RELEASE_EMERGENCY_STOP != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify auto-release PR guards
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          AUTO_RELEASE_EMERGENCY_STOP: ${{ vars.AUTO_RELEASE_EMERGENCY_STOP || 'false' }}
+        run: bash scripts/release/check-auto-release-pr.sh
+      - name: Enable GitHub native guarded auto-merge (respects branch protection)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash
+          echo "Guarded auto-merge enabled for PR #$PR_NUMBER (GitHub enforces all required checks & reviews)." >> "$GITHUB_STEP_SUMMARY"
