@@ -18,6 +18,8 @@ import {
 import ThreadsWorksLogo from "../ThreadsWorksLogo";
 import { useOptionalTheme } from "../../context/ThemeContext";
 import { useOptionalThreadsConnection } from "../../context/ThreadsConnectionContext";
+import { useOptionalAppEntitlements } from "../../context/AppEntitlementContext";
+import { resolveAppAccessState } from "../../config/upgradeRegistry";
 import {
   APP_HUB_FIRST_SALE_FEATURE,
   APP_HUB_SECTIONS,
@@ -66,6 +68,7 @@ export function AppHubLauncher({
 }: AppHubLauncherProps) {
   const { theme, toggleTheme } = useOptionalTheme();
   const { connected: threadsConnected } = useOptionalThreadsConnection();
+  const entitlementCtx = useOptionalAppEntitlements();
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectEntry, setInspectEntry] = useState<AppHubEntry | null>(null);
   const searchPlaceholder = useResponsiveViewportPlaceholder(
@@ -114,6 +117,7 @@ export function AppHubLauncher({
         key={entry.id}
         entry={entry}
         membershipState={resolveAppHubMembershipState(entry, entitlements)}
+        accessState={resolveAppAccessState(entry.id, entitlements ?? entitlementCtx?.entitlements, entitlementCtx?.usage)}
         isFavorite={preferences.favoriteIds.includes(entry.id)}
         customAriaLabel={customAriaLabel}
         badgeText={badgeText}

@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowRight, CheckCircle2, Clock, Lock, Sparkles, Star, X } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, Clock, CreditCard, Lock, Sparkles, Star, X } from "lucide-react";
 import {
   getAppHubEntryById,
   type AppHubEntry,
@@ -9,6 +9,12 @@ import {
   getMetadataForAppHubEntry,
   getShareableUrlForEntry
 } from "../../lib/appHubRouting";
+import {
+  getAppUpgradeConfig,
+  getRecommendedActionForApp,
+  resolveAppAccessState
+} from "../../config/upgradeRegistry";
+import { useOptionalAppEntitlements } from "../../context/AppEntitlementContext";
 import PageShareButton from "../PageShareButton";
 import { APP_HUB_ICON_MAP, getAccentContainerClass } from "./AppHubIconTile";
 
@@ -31,8 +37,18 @@ export function AppHubDetailSheet({
   onToggleFavorite,
   onOpenMemberships
 }: AppHubDetailSheetProps) {
+  const entitlementCtx = useOptionalAppEntitlements();
+
   if (!entry) return null;
   const Icon = APP_HUB_ICON_MAP[entry.icon] || Sparkles;
+  const upgradeCfg = getAppUpgradeConfig(entry.id, entitlementCtx?.plans);
+  const accessState = resolveAppAccessState(
+    entry.id,
+    entitlementCtx?.entitlements,
+    entitlementCtx?.usage
+  );
+  const recommendedAction = getRecommendedActionForApp(accessState);
+  const userOwnsAccess = accessState === "Pro" || accessState === "Included in Bundle";
 
   return (
     <div
@@ -44,7 +60,7 @@ export function AppHubDetailSheet({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 sm:p-6 shadow-2xl space-y-5 max-h-[88vh] overflow-y-auto"
+        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 sm:p-6 shadow-2xl space-y-5 max-h-[88dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
@@ -71,32 +87,32 @@ export function AppHubDetailSheet({
             type="button"
             onClick={onClose}
             aria-label="Close application details"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Status Pill */}
+        {/* Accurate Access & Status Pills */}
         <div className="flex flex-wrap items-center gap-2">
-          {membershipState === "Available" && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-700/40 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+              userOwnsAccess || accessState === "Free" || accessState === "Free Access Remaining"
+                ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-700/40 text-emerald-800 dark:text-emerald-300"
+                : accessState === "Coming Soon" || membershipState === "In Development"
+                  ? "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-700/40 text-indigo-800 dark:text-indigo-300"
+                  : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-700/40 text-amber-800 dark:text-amber-300"
+            }`}
+          >
+            {userOwnsAccess ? (
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Available
-            </span>
-          )}
-          {membershipState === "In Development" && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-700/40 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
+            ) : accessState === "Coming Soon" || membershipState === "In Development" ? (
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              In Development
-            </span>
-          )}
-          {membershipState === "Membership Required" && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-700/40 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+            ) : (
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              Membership Required
-            </span>
-          )}
+            )}
+            {accessState}
+          </span>
           <span className="rounded-full bg-slate-100 dark:bg-zinc-800 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:text-zinc-300 capitalize">
             {entry.section.replace(/-/g, " ")}
           </span>
@@ -110,6 +126,28 @@ export function AppHubDetailSheet({
             <p className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/70 p-3 text-xs text-slate-600 dark:text-zinc-400">
               {entry.availabilityNote}
             </p>
+          )}
+
+          {/* In-Hub Verified Benefits & Pricing Preview (hidden if user already owns full access) */}
+          {!userOwnsAccess && accessState !== "Coming Soon" && (
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                  {upgradeCfg.proPlanName}
+                </span>
+                <span className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                  {upgradeCfg.monthlyPriceLabel}
+                </span>
+              </div>
+              <ul className="space-y-1">
+                {upgradeCfg.premiumFeatures.slice(0, 3).map((feat) => (
+                  <li key={feat} className="flex items-start gap-2 text-xs text-slate-700 dark:text-zinc-300">
+                    <Check className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {entry.intendedOutputs && entry.intendedOutputs.length > 0 && (
@@ -180,17 +218,39 @@ export function AppHubDetailSheet({
           </div>
 
           <div className="flex items-center gap-2">
-            {membershipState === "Membership Required" && (
+            {userOwnsAccess ? (
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onOpenMemberships();
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-violet-300 dark:border-violet-600/50 bg-brand-surface px-3.5 py-2 text-xs font-bold text-brand-text-strong cursor-pointer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
               >
-                <span>View Plans</span>
+                <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Manage Subscription</span>
               </button>
+            ) : (
+              accessState !== "Coming Soon" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    if (entitlementCtx) {
+                      entitlementCtx.openUpgradeModal({
+                        appId: entry.id,
+                        reason: accessState === "Limit Reached" ? "limit_reached" : "voluntary",
+                        entryPoint: "apphub_detail_sheet"
+                      });
+                    } else {
+                      onOpenMemberships();
+                    }
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-violet-300 dark:border-violet-600/50 bg-brand-surface px-3.5 py-2 text-xs font-bold text-brand-text-strong cursor-pointer"
+                >
+                  <span>{recommendedAction === "Upgrade" ? "Upgrade" : "View Benefits"}</span>
+                </button>
+              )
             )}
             <button
               type="button"
