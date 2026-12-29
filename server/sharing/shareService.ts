@@ -40,6 +40,7 @@ const CTA_BY_RESOURCE: Record<ShareResourceType, { label: string; route: string 
 export interface ShareSnapshotStore {
   create(snapshot: ShareableSnapshot): Promise<ShareableSnapshot>;
   get(shareId: string): Promise<ShareableSnapshot | null>;
+  /** Apply either a revocation or a single visit without ever resurrecting a revoked snapshot. */
   update(snapshot: ShareableSnapshot): Promise<ShareableSnapshot>;
   listByOwner(ownerUid: string): Promise<ShareableSnapshot[]>;
 }
@@ -57,8 +58,14 @@ export class InMemoryShareSnapshotStore implements ShareSnapshotStore {
   }
 
   async update(snapshot: ShareableSnapshot): Promise<ShareableSnapshot> {
-    this.map.set(snapshot.shareId, snapshot);
-    return snapshot;
+    const current = this.map.get(snapshot.shareId);
+    if (!current) throw new Error("Shared snapshot no longer exists.");
+    if (current.revoked) return current;
+    const updated = snapshot.revoked
+      ? { ...current, revoked: true }
+      : { ...current, visitCount: current.visitCount + 1 };
+    this.map.set(snapshot.shareId, updated);
+    return updated;
   }
 
   async listByOwner(ownerUid: string): Promise<ShareableSnapshot[]> {
@@ -74,59 +81,44 @@ export class FirestoreShareSnapshotStore implements ShareSnapshotStore {
   constructor(private db: Firestore | null) {}
 
   async create(snapshot: ShareableSnapshot): Promise<ShareableSnapshot> {
-    await this.fallback.create(snapshot);
-    if (this.db) {
-      try {
-        await this.db.collection(COLLECTION).doc(snapshot.shareId).set(snapshot);
-      } catch (err) {
-        console.warn("[ShareStore] Firestore create warning:", (err as any)?.message || err);
-      }
-    }
+    if (!this.db) return this.fallback.create(snapshot);
+    await this.db.collection(COLLECTION).doc(snapshot.shareId).create(snapshot);
     return snapshot;
   }
 
   async get(shareId: string): Promise<ShareableSnapshot | null> {
-    if (this.db) {
-      try {
-        const snap = await this.db.collection(COLLECTION).doc(shareId).get();
-        if (snap.exists) return snap.data() as ShareableSnapshot;
-      } catch {
-        // fallback below
-      }
-    }
-    return this.fallback.get(shareId);
+    if (!this.db) return this.fallback.get(shareId);
+    const snap = await this.db.collection(COLLECTION).doc(shareId).get();
+    return snap.exists ? (snap.data() as ShareableSnapshot) : null;
   }
 
   async update(snapshot: ShareableSnapshot): Promise<ShareableSnapshot> {
-    await this.fallback.update(snapshot);
-    if (this.db) {
-      try {
-        await this.db.collection(COLLECTION).doc(snapshot.shareId).set(snapshot, { merge: true });
-      } catch (err) {
-        console.warn("[ShareStore] Firestore update warning:", (err as any)?.message || err);
+    if (!this.db) return this.fallback.update(snapshot);
+    const ref = this.db.collection(COLLECTION).doc(snapshot.shareId);
+    return this.db.runTransaction(async (tx) => {
+      const saved = await tx.get(ref);
+      if (!saved.exists) throw new Error("Shared snapshot no longer exists.");
+      const current = saved.data() as ShareableSnapshot;
+      if (current.revoked) return current;
+      if (snapshot.revoked) {
+        tx.update(ref, { revoked: true });
+        return { ...current, revoked: true };
       }
-    }
-    return snapshot;
+      const visitCount = current.visitCount + 1;
+      tx.update(ref, { visitCount });
+      return { ...current, visitCount };
+    });
   }
 
   async listByOwner(ownerUid: string): Promise<ShareableSnapshot[]> {
-    if (this.db) {
-      try {
-        const snap = await this.db
-          .collection(COLLECTION)
-          .where("ownerUid", "==", ownerUid)
-          .limit(100)
-          .get();
-        if (!snap.empty) {
-          return snap.docs
-            .map((d) => d.data() as ShareableSnapshot)
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        }
-      } catch {
-        // fallback below
-      }
-    }
-    return this.fallback.listByOwner(ownerUid);
+    if (!this.db) return this.fallback.listByOwner(ownerUid);
+    const snap = await this.db.collection(COLLECTION)
+      .where("ownerUid", "==", ownerUid)
+      .limit(100)
+      .get();
+    return snap.docs
+      .map((d) => d.data() as ShareableSnapshot)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 }
 
@@ -178,7 +170,9 @@ export async function createShareableSnapshot(
     title,
     summary: summary || contentBlocks[0].slice(0, 160),
     contentBlocks,
-    creatorDisplayName: input.creatorDisplayName?.trim().slice(0, 80) || undefined,
+    ...(typeof input.creatorDisplayName === "string" && input.creatorDisplayName.trim()
+      ? { creatorDisplayName: input.creatorDisplayName.trim().slice(0, 80) }
+      : {}),
     showThreadsWorksAttribution: input.showThreadsWorksAttribution !== false,
     ctaLabel: cta.label,
     ctaRoute: `${cta.route}${cta.route.includes("?") ? "&" : "?"}ref=${referralCode}`,
@@ -206,8 +200,9 @@ export async function resolveActiveShareSnapshot(
     return { status: "expired" };
   }
   if (incrementVisit) {
-    const updated = { ...snap, visitCount: snap.visitCount + 1 };
-    await store.update(updated);
+    const updated = await store.update({ ...snap, visitCount: snap.visitCount + 1 });
+    if (updated.revoked) return { status: "revoked" };
+    if (updated.expiresAt && Date.parse(updated.expiresAt) < Date.now()) return { status: "expired" };
     return { status: "ok", snapshot: updated };
   }
   return { status: "ok", snapshot: snap };

@@ -368,36 +368,48 @@ export function createCustomerExperienceRouter(
   router.get("/share/mine", async (req: Request, res: Response) => {
     const caller = await resolveOptionalCaller(req);
     if (!caller) return res.status(401).json({ error: "Authentication required." });
-    const links = await shareStore.listByOwner(caller.uid);
-    return res.json({ links });
+    try {
+      const links = await shareStore.listByOwner(caller.uid);
+      return res.json({ links });
+    } catch {
+      return res.status(503).json({ error: "Share links are temporarily unavailable." });
+    }
   });
 
   router.post("/share/:shareId/revoke", async (req: Request, res: Response) => {
     const caller = await resolveOptionalCaller(req);
     if (!caller) return res.status(401).json({ error: "Authentication required." });
-    const result = await revokeShareSnapshot(shareStore, req.params.shareId, caller.uid);
-    if (!result.ok) return res.status(result.statusCode || 400).json({ error: result.error });
-    return res.json({ ok: true, revoked: true });
+    try {
+      const result = await revokeShareSnapshot(shareStore, req.params.shareId, caller.uid);
+      if (!result.ok) return res.status(result.statusCode || 400).json({ error: result.error });
+      return res.json({ ok: true, revoked: true });
+    } catch {
+      return res.status(503).json({ error: "Could not confirm revocation. Please retry." });
+    }
   });
 
   router.get("/share/:shareId", async (req: Request, res: Response) => {
-    const result = await resolveActiveShareSnapshot(shareStore, req.params.shareId, true);
-    if (result.status !== "ok") {
-      return res.status(result.status === "not_found" ? 404 : 410).json({
-        error:
-          result.status === "revoked"
-            ? "This shared link has been revoked by its creator."
-            : result.status === "expired"
-              ? "This shared link has expired."
-              : "Shared snapshot not found.",
-        status: result.status,
-      });
+    try {
+      const result = await resolveActiveShareSnapshot(shareStore, req.params.shareId, true);
+      if (result.status !== "ok") {
+        return res.status(result.status === "not_found" ? 404 : 410).json({
+          error:
+            result.status === "revoked"
+              ? "This shared link has been revoked by its creator."
+              : result.status === "expired"
+                ? "This shared link has expired."
+                : "Shared snapshot not found.",
+          status: result.status,
+        });
+      }
+      if (result.snapshot.visibility === "unlisted") {
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      }
+      const { ownerUid: _hiddenOwner, ...publicSafeSnapshot } = result.snapshot;
+      return res.json({ snapshot: publicSafeSnapshot });
+    } catch {
+      return res.status(503).json({ error: "Shared snapshot is temporarily unavailable." });
     }
-    if (result.snapshot.visibility === "unlisted") {
-      res.setHeader("X-Robots-Tag", "noindex, nofollow");
-    }
-    const { ownerUid: _hiddenOwner, ...publicSafeSnapshot } = result.snapshot;
-    return res.json({ snapshot: publicSafeSnapshot });
   });
 
   return router;

@@ -17,7 +17,7 @@ import {
 } from "../server/knowledge/productKnowledgeService";
 import { handleAskThreadsWorksMessage } from "../server/assistant/askThreadsWorksService";
 import { InMemorySupportTicketStore } from "../server/support/supportTicketService";
-import { InMemoryShareSnapshotStore } from "../server/sharing/shareService";
+import { FirestoreShareSnapshotStore, InMemoryShareSnapshotStore, createShareableSnapshot, resolveActiveShareSnapshot, revokeShareSnapshot } from "../server/sharing/shareService";
 import { createCustomerExperienceRouter } from "../server/customerExperienceRoutes";
 import { buildRobotsTxt } from "../src/marketing/marketingRoutes";
 import { trackCxEvent } from "../src/utils/customerExperienceAnalytics";
@@ -319,4 +319,29 @@ test("Customer Experience analytics strips PII and raw messages", () => {
   });
   assert.equal(sanitized.intent, "support");
   assert.equal((sanitized as any).rawUserMessage, undefined);
+});
+
+
+test("Share revocation stays final when a stale view is recorded", async () => {
+  const store = new InMemoryShareSnapshotStore();
+  const snap = await createShareableSnapshot(store, {
+    ownerUid: "owner", resourceType: "post", title: "Share", contentBlocks: ["Example"],
+  });
+  const stale = await store.get(snap.shareId);
+  assert.ok(stale);
+  assert.equal((await revokeShareSnapshot(store, snap.shareId, "owner")).ok, true);
+  const lateVisit = await store.update({ ...stale!, visitCount: stale!.visitCount + 1 });
+  assert.equal(lateVisit.revoked, true);
+  assert.equal((await resolveActiveShareSnapshot(store, snap.shareId, true)).status, "revoked");
+});
+
+
+test("Configured share storage fails closed instead of using stale local data", async () => {
+  const unavailable = {
+    collection: () => ({
+      doc: () => ({ get: async () => { throw new Error("unavailable"); } }),
+    }),
+  };
+  const store = new FirestoreShareSnapshotStore(unavailable as any);
+  await assert.rejects(store.get("unavailable-share-id"));
 });
