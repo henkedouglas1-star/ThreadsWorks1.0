@@ -1698,7 +1698,10 @@ export const DISALLOWED_APP_PATHS: string[] = [
   "/partner-hub",
   "/influencers",
   "/influencer",
-  "/preview"
+  "/preview",
+  "/support",
+  "/admin",
+  "/share/"
 ];
 
 export function normalizeMarketingPath(rawPath: string): string {

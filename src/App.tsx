@@ -1856,5 +1856,50 @@ function AppContent() {
     }
   }
 
-  return <MainApp />;
+  const navigateRoot = (targetPath: string) => {
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+    setLegalPath(normalizeMarketingPath(targetPath));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (legalPath.startsWith("/share/")) {
+    const shareId = legalPath.slice("/share/".length);
+    return (
+      <Suspense fallback={null}>
+        <LazyPublicSharePreviewPage shareId={shareId} onNavigate={navigateRoot} />
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/support" || legalPath === "/admin/support") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazySupportPortalView
+            mode={legalPath === "/admin/support" ? "admin" : "customer"}
+            onNavigate={navigateRoot}
+          />
+        </div>
+      </Suspense>
+    );
+  }
+
+  return (
+    <>
+      <MainApp />
+      <Suspense fallback={null}>
+        <LazyAskThreadsWorksWidget
+          currentPath={legalPath}
+          isAuthenticated={Boolean(auth.currentUser)}
+          onNavigate={navigateRoot}
+        />
+      </Suspense>
+    </>
+  );
 }
+
+const LazyPublicSharePreviewPage = React.lazy(() => import("./components/sharing/PublicSharePreviewPage"));
+const LazySupportPortalView = React.lazy(() => import("./components/support/SupportPortalView"));
+const LazyAskThreadsWorksWidget = React.lazy(() => import("./components/assistant/AskThreadsWorksWidget"));
