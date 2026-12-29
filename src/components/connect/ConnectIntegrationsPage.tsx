@@ -37,6 +37,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
     endpoint: string;
     authenticated: boolean;
     pendingRequest: any;
+    pendingApproval?: any;
     connections: McpConnectionSummary[];
     activity: McpActivityLogEntry[];
   } | null>(null);
@@ -45,11 +46,13 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [confirmingAction, setConfirmingAction] = useState(false);
+  const [confirmedBanner, setConfirmedBanner] = useState("");
 
-  const oauthRequestId =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("oauth_request") || ""
-      : "";
+  const searchParams =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  const oauthRequestId = searchParams?.get("oauth_request") || "";
+  const approveActionToken = searchParams?.get("approve_action") || "";
 
   const authHeaders = async () => {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -68,7 +71,10 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
     setLoading(true);
     setError("");
     try {
-      const qs = oauthRequestId ? `?oauth_request=${encodeURIComponent(oauthRequestId)}` : "";
+      const q = new URLSearchParams();
+      if (oauthRequestId) q.set("oauth_request", oauthRequestId);
+      if (approveActionToken) q.set("approve_action", approveActionToken);
+      const qs = q.toString() ? `?${q.toString()}` : "";
       const res = await fetch(`/api/mcp/status${qs}`, { headers: await authHeaders() });
       const data = await res.json();
       setStatus(data);
@@ -84,7 +90,27 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
 
   useEffect(() => {
     load();
-  }, [oauthRequestId]);
+  }, [oauthRequestId, approveActionToken]);
+
+  const handleConfirmApproval = async () => {
+    if (!approveActionToken) return;
+    setConfirmingAction(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/mcp/approvals/${encodeURIComponent(approveActionToken)}/confirm`, {
+        method: "POST",
+        headers: await authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Could not confirm action.");
+      setConfirmedBanner("Action confirmed! Return to ChatGPT to complete execution.");
+      await load();
+    } catch (err: any) {
+      setError(err?.message || "Confirmation failed.");
+    } finally {
+      setConfirmingAction(false);
+    }
+  };
 
   const handleApproveOAuth = async () => {
     if (!status?.pendingRequest?.requestId) return;
@@ -173,6 +199,50 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
           <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
             {error}
           </div>
+        )}
+
+        {confirmedBanner && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-300 font-semibold">
+            {confirmedBanner}
+          </div>
+        )}
+
+        {/* Independent User Action Confirmation Card (Scheduling / Cancellation) */}
+        {status?.pendingApproval && !status.pendingApproval.consumed && (
+          <section className="rounded-2xl border-2 border-brand-primary bg-bg-card p-6 space-y-4 shadow-xl">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-brand-primary" />
+              <h2 className="text-base font-bold text-text-primary">
+                Confirm Proposed {status.pendingApproval.action === "cancel_schedule" ? "Cancellation" : "Schedule"}
+              </h2>
+            </div>
+            <p className="text-xs text-text-secondary">
+              {status.pendingApproval.previewSummary || "Review this action requested via ChatGPT before confirming."}
+            </p>
+            {status.pendingApproval.userConfirmed ? (
+              <div className="text-xs font-bold text-emerald-400">
+                Confirmed at {status.pendingApproval.confirmedAt}. You may return to ChatGPT to complete execution.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={confirmingAction}
+                  onClick={handleConfirmApproval}
+                  className="px-4 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold disabled:opacity-50"
+                >
+                  {confirmingAction ? "Confirming..." : "Confirm Exact Action"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("/connect")}
+                  className="px-4 py-2 rounded-xl border border-border-primary text-xs font-semibold text-text-secondary"
+                >
+                  Reject / Cancel
+                </button>
+              </div>
+            )}
+          </section>
         )}
 
         {/* OAuth Explicit User Consent Card */}

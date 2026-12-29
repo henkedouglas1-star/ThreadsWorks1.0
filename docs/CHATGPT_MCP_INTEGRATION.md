@@ -1,42 +1,52 @@
-# ThreadsWorks — ChatGPT Integration Phase 1 (Remote MCP Server)
+# ThreadsWorks — ChatGPT Integration (Phases 1 & 2: Production Persistence & Services)
 
 ## Overview
-Implements a standards-compliant remote MCP server using the official `@modelcontextprotocol/sdk` TypeScript SDK and **Streamable HTTP** at `https://threadsworks.com/mcp`, with OAuth 2.1 + PKCE account linking over existing Firebase identities, all 12 core tools, cryptographic payload-bound approval enforcement, and a `/connect` management page (with Claude marked **Coming Soon**).
+Production-oriented remote MCP server built on the official `@modelcontextprotocol/sdk` TypeScript SDK and **Streamable HTTP** at `https://threadsworks.com/mcp`, backed by **atomic Firestore persistence** across multiple Cloud Run instances and wired directly into real ThreadsWorks services.
 
-## Feature Flag (Disabled by Default in Production)
-Production remains safely disabled until live Preview & MCP Inspector verification completes:
-- **Server:** `MCP_SERVER_ENABLED=true` (defaults to `false` when unset)
-- **Client:** `VITE_MCP_ENABLED=true` (defaults to `false` when unset)
-- **Optional Public Base URL:** `MCP_PUBLIC_BASE_URL=https://threadsworks.com` (set to Preview URL during Preview validation)
+## Production Services Reused
+- **Content Library & Calendar:** Firestore `posts` collection (`status`, `stage`, `singlePost`, `threadParts`, `scheduledFor`)
+- **AI Content Engine:** `server/geminiClient.ts`, `server/aiCostOptimizationEngine.ts`, `server/writeContextGate.ts`, `server/writePromptComposer.ts`, `server/viralContentEngine.ts`
+- **Scheduling & Publishing Pipeline:** `server/unifiedSchedulingService.ts` (`getCalendarAvailability`, `executeUnifiedSchedule`, `resolveSchedulingAllowance`)
+- **Atomic Cancellation:** `server/scheduledDispatchGuard.ts` (`cancelScheduledPostTransaction`)
+- **Billing & Entitlements:** `server/generationLimitService.ts` (`getGenerationUsage`, `checkAndReserveGeneration`, `commitGeneration`, `releaseReservation`), `server/entitlementService.ts`, `server/ownerEntitlement.ts`
+- **Verified Analytics:** Firestore `analytics_account`, `analytics_posts`, `analytics_sync_state`
 
-## Environment Variables
-| Variable | Required | Default | Purpose |
+## Firestore Persistence Collections (Multi-Instance Safe)
+All MCP collections are server-managed via Firebase Admin SDK (blocked from direct client access by `firestore.rules` default-deny):
+- `mcp_oauth_clients` — Registered OAuth clients
+- `mcp_oauth_requests` — Short-lived pending PKCE consent requests (10m TTL)
+- `mcp_oauth_codes` — Hashed single-use authorization codes (5m TTL, consumed atomically in transaction)
+- `mcp_oauth_tokens` — SHA-256 hashed access & refresh tokens (1h access / 30d refresh, instant revocation)
+- `mcp_approvals` — SHA-256 hashed, payload-bound, independently user-confirmed single-use approvals (10m TTL)
+- `mcp_rate_limits` — Atomic sliding-window per-user rate limit buckets
+- `mcp_idempotency` — Atomic duplicate-prevention records
+- `mcp_activity_logs` — Sanitized per-user MCP tool audit logs
+
+### Recommended Firestore Indexes & TTL Policies
+- Single-field indexes on `mcp_oauth_tokens.accessTokenHash`, `mcp_oauth_tokens.refreshTokenHash`, `mcp_oauth_tokens.uid`, and `mcp_activity_logs.uid` are created automatically by Firestore.
+- Configure Firestore TTL policies on `expiresAtMs` (or periodic cleanup) for `mcp_oauth_requests`, `mcp_oauth_codes`, `mcp_approvals`, and `mcp_rate_limits`.
+
+## Independent User Approval Flow (Scheduling & Cancellation)
+A preview token alone is **never** accepted as evidence of user consent:
+1. ChatGPT calls `preview_schedule` → receives `{ approvalToken, confirmationUrl }`.
+2. User opens `confirmationUrl` (`/connect?approve_action=<token>`), signs into ThreadsWorks, reviews the exact proposed posts/timestamps, and clicks **Confirm Action** (`POST /api/mcp/approvals/:token/confirm`).
+3. ChatGPT calls `schedule_posts` or `cancel_schedule` with `approvalToken` → verified & consumed atomically in a Firestore transaction. Any tampering, replay, expiration, or unconfirmed token fails closed.
+
+## Environment Variables & Preview Deployment
+| Variable | Production Default | Preview Verification | Purpose |
 | --- | --- | --- | --- |
-| `MCP_SERVER_ENABLED` | Optional | `false` | Enables `/mcp` and `/oauth/*` endpoints |
-| `VITE_MCP_ENABLED` | Optional | `false` | Shows active status on `/connect` |
-| `MCP_PUBLIC_BASE_URL` | Optional | `https://threadsworks.com` | Canonical issuer & resource URL in RFC 9728 / RFC 8414 metadata |
+| `MCP_SERVER_ENABLED` | `false` (keep disabled until verified) | `true` | Enables `/mcp` and `/oauth/*` |
+| `VITE_MCP_ENABLED` | `false` | `true` | Enables active status on `/connect` |
+| `MCP_PUBLIC_BASE_URL` | `https://threadsworks.com` | Preview Cloud Run URL | Canonical issuer & resource URL |
 
-## Local & MCP Inspector Validation
-1. Start the server with `MCP_SERVER_ENABLED=true MCP_PUBLIC_BASE_URL=http://localhost:3000 npm run dev`.
-2. Run MCP Inspector:
-   ```bash
-   npx @modelcontextprotocol/inspector http://localhost:3000/mcp
-   ```
-3. Verify `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, OAuth PKCE authorization via `/connect`, `initialize`, `tools/list` (all 12 tools), and `tools/call`.
-
-## OpenAI Submission Readiness Checklist (Do Not Submit Publicly Yet)
-- [x] Standards-compliant Streamable HTTP MCP endpoint (`/mcp`)
-- [x] RFC 9728 Protected Resource Metadata & RFC 8414 Authorization Server Metadata
-- [x] OAuth 2.1 + PKCE (`S256`) + Dynamic Client Registration with allowlisted redirect URIs
-- [x] Explicit user consent & token revocation / disconnect on `/connect`
-- [x] All 12 tools with Zod input schemas, owner-only isolation, and subscription enforcement
-- [x] Cryptographic payload-bound single-use approval tokens for `schedule_posts` & `cancel_schedule`
-- [x] Zero autonomous payments; zero exposure of Firebase, Meta, or Stripe secrets
-- [x] Privacy Policy (`/privacy`), Terms (`/terms`), and Data Deletion (`/data-deletion`) verified
-- [ ] Live Cloud Run Preview deployment & live MCP Inspector verification
-- [ ] Founder approval to set `MCP_SERVER_ENABLED=true` in Production
-- [ ] Public OpenAI ChatGPT Connector / App Directory submission (deferred to Phase 2)
-
-## Remaining Blockers Before Production Enablement
-1. **Persistent OAuth Token Storage:** Phase 1 stores OAuth authorization codes, active MCP tokens, and approval tokens in server memory (`McpOAuthService` / `McpApprovalStore`), which resets on Cloud Run cold starts or multi-instance scaling. Before enabling `MCP_SERVER_ENABLED=true` across multi-instance production traffic, persist hashed tokens and approval records in Firestore (`mcp_oauth_tokens`, `mcp_approvals`) with TTL cleanup.
-2. **Live Preview Verification:** Deploy to Cloud Run Preview with `MCP_SERVER_ENABLED=true` and verify end-to-end with ChatGPT Custom Connector / MCP Inspector before enabling in Production.
+### MCP Inspector Testing Runbook (Preview or Local)
+```bash
+npx @modelcontextprotocol/inspector https://<PREVIEW_URL>/mcp
+```
+Verify:
+1. `GET /.well-known/oauth-protected-resource` returns `resource: https://<PREVIEW_URL>/mcp`.
+2. Complete OAuth 2.1 PKCE login via `/connect`.
+3. Confirm `tools/list` returns all 12 tools.
+4. Call `save_draft` and verify the draft appears immediately in the ThreadsWorks website Content Library.
+5. Call `preview_schedule` → confirm `schedule_posts` fails with `APPROVAL_NOT_CONFIRMED_BY_USER` before clicking Confirm on `/connect` → confirm on `/connect` → call `schedule_posts` and verify the post appears on the Publishing Calendar.
+6. Disconnect on `/connect` and confirm subsequent `/mcp` requests return `401`.

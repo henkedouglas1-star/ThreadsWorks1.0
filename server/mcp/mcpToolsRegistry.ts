@@ -1,16 +1,16 @@
 /**
- * ThreadsWorks Remote MCP Tool Registry (Phase 4)
+ * ThreadsWorks Remote MCP Tool Registry (Phase 2 — Production Services & Independent User Consent)
  *
- * Registers all 12 production tools using the official TypeScript SDK
- * (`@modelcontextprotocol/sdk/server/mcp.js`) with Zod input validation,
- * OAuth scope enforcement, per-user rate limiting, activity audit logging,
- * subscription allowance enforcement, and cryptographic payload-bound approvals
- * for scheduling and cancellation.
+ * Registers all 12 tools on the official McpServer SDK with:
+ * - Async Firestore-backed rate limiting & sanitized activity audit logging
+ * - Real production AI content generation, scheduling, cancellation & analytics
+ * - Independently verified user consent for `schedule_posts` and `cancel_schedule`
+ *   (a preview token alone is rejected unless confirmed by the authenticated user!)
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { McpScope } from "../../shared/mcpTypes";
+import { getMcpBaseUrl, type McpScope } from "../../shared/mcpTypes";
 import type { McpApprovalStore } from "./mcpApprovalService";
 import type { McpDataAdapter } from "./mcpDataAdapter";
 import type { McpActivityLogger, McpRateLimiter } from "./mcpRateLimitAndAudit";
@@ -28,6 +28,7 @@ export interface McpServerDependencies {
   approvals: McpApprovalStore;
   rateLimiter: McpRateLimiter;
   activityLogger: McpActivityLogger;
+  baseUrl?: string;
 }
 
 function jsonResult(data: unknown, isError = false) {
@@ -43,8 +44,9 @@ export function createThreadsWorksMcpServer(
 ): McpServer {
   const server = new McpServer({
     name: "ThreadsWorks",
-    version: "1.0.0",
+    version: "1.1.0",
   });
+  const baseUrl = (deps.baseUrl || getMcpBaseUrl()).replace(/\/+$/, "");
 
   async function guardedTool<T>(
     toolName: string,
@@ -52,16 +54,16 @@ export function createThreadsWorksMcpServer(
     fn: () => Promise<T>
   ) {
     const start = Date.now();
-    const rate = deps.rateLimiter.check(`${caller.uid}:${caller.clientId}`);
+    const rate = await deps.rateLimiter.check(`${caller.uid}:${caller.clientId}`);
     if (!rate.allowed) {
-      deps.activityLogger.record({
+      await deps.activityLogger.record({
         uid: caller.uid,
         clientId: caller.clientId,
         toolName,
         status: "denied",
         latencyMs: Date.now() - start,
         summary: "Rate limit exceeded",
-      });
+      }).catch(() => {});
       return jsonResult(
         { errorCode: "RATE_LIMITED", error: `Rate limit exceeded. Retry in ${rate.retryAfterSeconds}s.` },
         true
@@ -69,14 +71,14 @@ export function createThreadsWorksMcpServer(
     }
 
     if (!caller.scopes.includes(requiredScope)) {
-      deps.activityLogger.record({
+      await deps.activityLogger.record({
         uid: caller.uid,
         clientId: caller.clientId,
         toolName,
         status: "denied",
         latencyMs: Date.now() - start,
         summary: `Missing scope ${requiredScope}`,
-      });
+      }).catch(() => {});
       return jsonResult(
         { errorCode: "INSUFFICIENT_SCOPE", error: `This connection lacks required scope: ${requiredScope}` },
         true
@@ -85,24 +87,24 @@ export function createThreadsWorksMcpServer(
 
     try {
       const result = await fn();
-      deps.activityLogger.record({
+      await deps.activityLogger.record({
         uid: caller.uid,
         clientId: caller.clientId,
         toolName,
         status: "ok",
         latencyMs: Date.now() - start,
         summary: "Completed",
-      });
+      }).catch(() => {});
       return jsonResult(result, false);
     } catch (err: any) {
-      deps.activityLogger.record({
+      await deps.activityLogger.record({
         uid: caller.uid,
         clientId: caller.clientId,
         toolName,
         status: "error",
         latencyMs: Date.now() - start,
         summary: String(err?.message || "Tool error").slice(0, 120),
-      });
+      }).catch(() => {});
       return jsonResult(
         { errorCode: "TOOL_ERROR", error: String(err?.message || "Operation failed.") },
         true
@@ -123,13 +125,16 @@ export function createThreadsWorksMcpServer(
     "get_subscription",
     "Retrieve the authenticated creator's server-authoritative subscription plan, remaining monthly generation allowance, and daily schedule cap. Never processes payments.",
     {},
-    async () => guardedTool("get_subscription", "profile:read", () => deps.adapter.getSubscription(caller.uid))
+    async () =>
+      guardedTool("get_subscription", "profile:read", () =>
+        deps.adapter.getSubscription(caller.uid, caller.email)
+      )
   );
 
   // 3. list_drafts
   server.tool(
     "list_drafts",
-    "List saved Threads drafts owned by the authenticated creator.",
+    "List saved Threads drafts owned by the authenticated creator in Content Library.",
     { limit: z.number().int().min(1).max(50).optional() },
     async ({ limit }) =>
       guardedTool("list_drafts", "drafts:read", async () => ({
@@ -140,7 +145,7 @@ export function createThreadsWorksMcpServer(
   // 4. save_draft
   server.tool(
     "save_draft",
-    "Save a new Threads post or multi-part thread draft (each part <= 500 characters) to the creator's Content Library.",
+    "Save a new Threads post or multi-part thread draft (each part <= 500 characters) directly into the creator's ThreadsWorks Content Library.",
     {
       title: z.string().min(1).max(140),
       text: z.string().min(1).max(500),
@@ -163,7 +168,7 @@ export function createThreadsWorksMcpServer(
   // 5. update_draft
   server.tool(
     "update_draft",
-    "Update an existing Threads draft owned by the authenticated creator.",
+    "Update an existing Threads draft owned by the authenticated creator in Content Library.",
     {
       postId: z.string().min(1).max(100),
       title: z.string().min(1).max(140).optional(),
@@ -187,7 +192,7 @@ export function createThreadsWorksMcpServer(
   // 6. get_calendar
   server.tool(
     "get_calendar",
-    "View scheduled and published Threads posts on the creator's publishing calendar.",
+    "View scheduled and published Threads posts on the creator's live ThreadsWorks Publishing Calendar.",
     {
       startIso: z.string().optional(),
       endIso: z.string().optional(),
@@ -201,7 +206,7 @@ export function createThreadsWorksMcpServer(
   // 7. find_available_slots
   server.tool(
     "find_available_slots",
-    "Find open scheduling time slots on a specific date respecting existing calendar items and plan limits.",
+    "Find open scheduling time slots on a specific date respecting timezone, existing calendar items, and plan limits.",
     {
       dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       timeZone: z.string().max(60).optional(),
@@ -216,46 +221,27 @@ export function createThreadsWorksMcpServer(
   // 8. generate_posts
   server.tool(
     "generate_posts",
-    "Generate 1 to 7 Threads posts using the creator's saved Creator Context while enforcing monthly subscription allowances.",
+    "Generate 1 to 7 Threads posts using the real ThreadsWorks AI content engine, Creator Context, and synchronized monthly subscription allowance.",
     {
       topic: z.string().min(2).max(240),
       count: z.number().int().min(1).max(7).optional(),
       tone: z.string().max(80).optional(),
     },
     async ({ topic, count, tone }) =>
-      guardedTool("generate_posts", "content:generate", async () => {
-        const requested = count ?? 3;
-        const usage = await deps.adapter.recordGenerationUsage(caller.uid, requested);
-        if (!usage.allowed) {
-          throw new Error(usage.error || "Monthly generation allowance reached.");
-        }
-        const profile = await deps.adapter.getProfile(caller.uid);
-        const angles = [
-          "Practical Framework",
-          "Common Mistake & Fix",
-          "Conversation Starter",
-          "Specific Example",
-          "Counterintuitive Take",
-          "Quick Checklist",
-          "Reader Question",
-        ];
-        const posts = Array.from({ length: requested }, (_, idx) => {
-          const angle = angles[idx % angles.length];
-          const text = `${topic.trim()} (${angle}): Focus on one concrete next step your ${profile.audience || "audience"} can apply today${tone ? ` — tone: ${tone}` : ""}. What is the #1 blocker you hit with ${topic.trim().slice(0, 60)}?`.slice(0, 480);
-          return { index: idx + 1, angle, text, charCount: text.length };
-        });
-        return {
-          posts,
-          remainingGenerations: usage.remaining,
-          creatorContextApplied: Boolean(profile.niche || profile.audience),
-        };
-      })
+      guardedTool("generate_posts", "content:generate", () =>
+        deps.adapter.generatePosts(caller.uid, {
+          topic,
+          count: count ?? 3,
+          tone,
+          email: caller.email,
+        })
+      )
   );
 
   // 9. preview_schedule
   server.tool(
     "preview_schedule",
-    "Preview proposed Threads post scheduling or cancellation, detect conflicts, and issue a single-use cryptographic approvalToken bound to the exact proposed changes.",
+    "Preview proposed Threads post scheduling or cancellation, detect conflicts, and issue an unconfirmed approvalToken + confirmationUrl that the user must independently confirm on ThreadsWorks before execution.",
     {
       action: z.enum(["schedule_posts", "cancel_schedule"]).optional(),
       posts: z
@@ -278,14 +264,21 @@ export function createThreadsWorksMcpServer(
           const existing = await deps.adapter.getPostById(caller.uid, cancelPostId);
           if (!existing) throw new Error("Scheduled post not found or not owned by this account.");
           const payload = { postId: cancelPostId };
-          const issued = deps.approvals.issue(caller.uid, "cancel_schedule", payload);
+          const issued = await deps.approvals.issue(
+            caller.uid,
+            "cancel_schedule",
+            payload,
+            `Cancel scheduled post "${existing.title}" (${existing.scheduledFor || "unscheduled"})`
+          );
           return {
             action: "cancel_schedule",
-            requiresExplicitUserConfirmation: true,
+            requiresIndependentUserConfirmation: true,
             post: existing,
             approvalToken: issued.approvalToken,
+            confirmationUrl: `${baseUrl}/connect?approve_action=${encodeURIComponent(issued.approvalToken)}`,
             expiresAt: issued.expiresAt,
-            instructions: "Show this cancellation preview to the user. Only call cancel_schedule with this approvalToken after explicit user confirmation.",
+            instructions:
+              "Direct the user to open confirmationUrl and independently confirm this cancellation before calling cancel_schedule.",
           };
         }
 
@@ -296,7 +289,7 @@ export function createThreadsWorksMcpServer(
             throw new Error(`Invalid ISO timestamp: ${p.scheduledFor}`);
           }
         }
-        const sub = await deps.adapter.getSubscription(caller.uid);
+        const sub = await deps.adapter.getSubscription(caller.uid, caller.email);
         const existingCalendar = await deps.adapter.getCalendar(caller.uid);
         const warnings: string[] = [];
         for (const p of proposed) {
@@ -310,16 +303,23 @@ export function createThreadsWorksMcpServer(
           text: p.text,
           scheduledFor: p.scheduledFor,
         }));
-        const issued = deps.approvals.issue(caller.uid, "schedule_posts", canonicalPayload);
+        const issued = await deps.approvals.issue(
+          caller.uid,
+          "schedule_posts",
+          canonicalPayload,
+          `Schedule ${canonicalPayload.length} Threads post(s) starting ${canonicalPayload[0].scheduledFor}`
+        );
         return {
           action: "schedule_posts",
-          requiresExplicitUserConfirmation: true,
+          requiresIndependentUserConfirmation: true,
           proposedPosts: canonicalPayload,
           dailyScheduleLimit: sub.dailyScheduleLimit,
           conflicts: warnings,
           approvalToken: issued.approvalToken,
+          confirmationUrl: `${baseUrl}/connect?approve_action=${encodeURIComponent(issued.approvalToken)}`,
           expiresAt: issued.expiresAt,
-          instructions: "Present the exact posts and timestamps to the user. Only call schedule_posts with this approvalToken after explicit user approval.",
+          instructions:
+            "Direct the user to open confirmationUrl and independently confirm the exact posts and timestamps before calling schedule_posts.",
         };
       })
   );
@@ -327,9 +327,10 @@ export function createThreadsWorksMcpServer(
   // 10. schedule_posts
   server.tool(
     "schedule_posts",
-    "Schedule Threads posts ONLY after explicit user approval using the exact single-use approvalToken returned by preview_schedule.",
+    "Schedule Threads posts into the live publishing calendar ONLY after the user has independently confirmed the exact single-use approvalToken issued by preview_schedule.",
     {
       approvalToken: z.string().min(10),
+      timeZone: z.string().max(60).optional(),
       idempotencyKey: z.string().max(120).optional(),
       posts: z
         .array(
@@ -342,14 +343,14 @@ export function createThreadsWorksMcpServer(
         .min(1)
         .max(10),
     },
-    async ({ approvalToken, idempotencyKey, posts }) =>
+    async ({ approvalToken, timeZone, idempotencyKey, posts }) =>
       guardedTool("schedule_posts", "schedule:write", async () => {
         const canonicalPayload = posts.map((p) => ({
           postId: p.postId || "",
           text: p.text,
           scheduledFor: p.scheduledFor,
         }));
-        const check = deps.approvals.verifyAndConsume(
+        const check = await deps.approvals.verifyAndConsume(
           caller.uid,
           "schedule_posts",
           approvalToken,
@@ -358,7 +359,11 @@ export function createThreadsWorksMcpServer(
         if (!check.ok) {
           throw new Error(`${check.errorCode}: ${check.error}`);
         }
-        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, posts, idempotencyKey);
+        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, posts, {
+          timeZone,
+          idempotencyKey,
+          email: caller.email,
+        });
         if (result.conflicts.length > 0) {
           throw new Error(result.conflicts.join(" "));
         }
@@ -369,14 +374,14 @@ export function createThreadsWorksMcpServer(
   // 11. cancel_schedule
   server.tool(
     "cancel_schedule",
-    "Cancel a scheduled Threads post ONLY after explicit user approval using the exact single-use approvalToken returned by preview_schedule.",
+    "Atomically cancel a scheduled Threads post ONLY after the user has independently confirmed the exact single-use approvalToken issued by preview_schedule.",
     {
       postId: z.string().min(1).max(100),
       approvalToken: z.string().min(10),
     },
     async ({ postId, approvalToken }) =>
       guardedTool("cancel_schedule", "schedule:write", async () => {
-        const check = deps.approvals.verifyAndConsume(caller.uid, "cancel_schedule", approvalToken, {
+        const check = await deps.approvals.verifyAndConsume(caller.uid, "cancel_schedule", approvalToken, {
           postId,
         });
         if (!check.ok) {
@@ -391,7 +396,7 @@ export function createThreadsWorksMcpServer(
   // 12. get_analytics
   server.tool(
     "get_analytics",
-    "Retrieve owner-only ThreadsWorks publishing and verified account analytics summary.",
+    "Retrieve owner-only verified ThreadsWorks and Meta Threads analytics with date range and data freshness.",
     {},
     async () => guardedTool("get_analytics", "analytics:read", () => deps.adapter.getAnalytics(caller.uid))
   );

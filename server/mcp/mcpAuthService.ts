@@ -1,18 +1,15 @@
 /**
- * ThreadsWorks MCP OAuth 2.1 + PKCE + Firebase Identity Service (Phase 3)
+ * ThreadsWorks MCP OAuth 2.1 + PKCE + Firebase Identity Service (Phase 2 — Firestore Persistent)
  *
- * Implements MCP-compatible OAuth 2.1 authorization using existing Firebase
- * identities without ever exposing Firebase credentials, Meta OAuth tokens,
- * Stripe secrets, or internal service credentials:
- * - RFC 9728 Protected Resource Metadata
- * - RFC 8414 Authorization Server Metadata
- * - Dynamic Client Registration (`POST /oauth/register`) with redirect URI allowlist
- * - Explicit user consent + PKCE S256 authorization codes
- * - Opaque SHA-256 hashed scoped access tokens + refresh tokens
- * - Expiration, token revocation, and account disconnection
+ * Persists all OAuth state across multiple Cloud Run instances in Firestore:
+ * - `mcp_oauth_clients`
+ * - `mcp_oauth_requests`
+ * - `mcp_oauth_codes` (atomically consumed via transaction)
+ * - `mcp_oauth_tokens` (SHA-256 hashed access & refresh tokens, immediate revocation)
  */
 
 import crypto from "node:crypto";
+import type { Firestore } from "firebase-admin/firestore";
 import {
   ALL_MCP_SCOPES,
   type McpConnectionSummary,
@@ -40,8 +37,8 @@ export interface PendingOAuthRequest {
   expiresAtMs: number;
 }
 
-interface IssuedAuthCode {
-  code: string;
+export interface IssuedAuthCode {
+  codeHash: string;
   uid: string;
   email?: string;
   clientId: string;
@@ -67,6 +64,22 @@ export interface StoredMcpToken {
   lastUsedAt: string | null;
   expiresAtMs: number;
   refreshExpiresAtMs: number;
+}
+
+export interface McpOAuthPersistence {
+  getClient(clientId: string): Promise<RegisteredOAuthClient | null>;
+  saveClient(client: RegisteredOAuthClient): Promise<void>;
+  getPendingRequest(requestId: string): Promise<PendingOAuthRequest | null>;
+  savePendingRequest(req: PendingOAuthRequest): Promise<void>;
+  consumePendingRequest(requestId: string): Promise<PendingOAuthRequest | null>;
+  saveAuthCode(code: IssuedAuthCode): Promise<void>;
+  consumeAuthCodeAtomically(codeHash: string): Promise<{ ok: boolean; record?: IssuedAuthCode; error?: string }>;
+  saveToken(token: StoredMcpToken): Promise<void>;
+  findTokenByAccessHash(accessTokenHash: string): Promise<StoredMcpToken | null>;
+  findTokenByRefreshHash(refreshTokenHash: string): Promise<StoredMcpToken | null>;
+  revokeTokenById(connectionId: string, expectedUid?: string): Promise<boolean>;
+  touchTokenLastUsed(connectionId: string, iso: string): Promise<void>;
+  listTokensByUser(uid: string): Promise<StoredMcpToken[]>;
 }
 
 const ALLOWED_REDIRECT_HOSTS = [
@@ -118,32 +131,177 @@ function inferPlatform(clientName: string, redirectUris: string[]): McpConnectio
   return "custom";
 }
 
-export class McpOAuthService {
-  private clients = new Map<string, RegisteredOAuthClient>();
-  private pendingRequests = new Map<string, PendingOAuthRequest>();
-  private authCodes = new Map<string, IssuedAuthCode>();
-  private tokens = new Map<string, StoredMcpToken>();
+const BUILTIN_CLIENTS: Record<string, RegisteredOAuthClient> = {
+  "threadsworks-chatgpt": {
+    clientId: "threadsworks-chatgpt",
+    clientName: "ChatGPT",
+    platform: "chatgpt",
+    redirectUris: [
+      "https://chatgpt.com/connector_platform_oauth_redirect",
+      "https://chat.openai.com/connector_platform_oauth_redirect",
+    ],
+    createdAt: "2026-12-28T00:00:00.000Z",
+  },
+  "threadsworks-mcp-inspector": {
+    clientId: "threadsworks-mcp-inspector",
+    clientName: "MCP Inspector",
+    platform: "mcp_inspector",
+    redirectUris: ["http://localhost:6274/oauth/callback", "http://127.0.0.1:6274/oauth/callback"],
+    createdAt: "2026-12-28T00:00:00.000Z",
+  },
+};
 
-  constructor() {
-    // Pre-register first-party ChatGPT & local MCP Inspector client IDs
-    this.clients.set("threadsworks-chatgpt", {
-      clientId: "threadsworks-chatgpt",
-      clientName: "ChatGPT",
-      platform: "chatgpt",
-      redirectUris: [
-        "https://chatgpt.com/connector_platform_oauth_redirect",
-        "https://chat.openai.com/connector_platform_oauth_redirect",
-      ],
-      createdAt: new Date().toISOString(),
-    });
-    this.clients.set("threadsworks-mcp-inspector", {
-      clientId: "threadsworks-mcp-inspector",
-      clientName: "MCP Inspector",
-      platform: "mcp_inspector",
-      redirectUris: ["http://localhost:6274/oauth/callback", "http://127.0.0.1:6274/oauth/callback"],
-      createdAt: new Date().toISOString(),
+export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
+  constructor(private db: Firestore) {}
+
+  async getClient(clientId: string): Promise<RegisteredOAuthClient | null> {
+    if (BUILTIN_CLIENTS[clientId]) return BUILTIN_CLIENTS[clientId];
+    const snap = await this.db.collection("mcp_oauth_clients").doc(clientId).get();
+    return snap.exists ? (snap.data() as RegisteredOAuthClient) : null;
+  }
+
+  async saveClient(client: RegisteredOAuthClient): Promise<void> {
+    await this.db.collection("mcp_oauth_clients").doc(client.clientId).set(client);
+  }
+
+  async getPendingRequest(requestId: string): Promise<PendingOAuthRequest | null> {
+    const snap = await this.db.collection("mcp_oauth_requests").doc(requestId).get();
+    return snap.exists ? (snap.data() as PendingOAuthRequest) : null;
+  }
+
+  async savePendingRequest(req: PendingOAuthRequest): Promise<void> {
+    await this.db.collection("mcp_oauth_requests").doc(req.requestId).set(req);
+  }
+
+  async consumePendingRequest(requestId: string): Promise<PendingOAuthRequest | null> {
+    const ref = this.db.collection("mcp_oauth_requests").doc(requestId);
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const data = snap.data() as PendingOAuthRequest;
+      tx.delete(ref);
+      return data;
     });
   }
+
+  async saveAuthCode(code: IssuedAuthCode): Promise<void> {
+    await this.db.collection("mcp_oauth_codes").doc(code.codeHash).set(code);
+  }
+
+  async consumeAuthCodeAtomically(codeHash: string): Promise<{ ok: boolean; record?: IssuedAuthCode; error?: string }> {
+    const ref = this.db.collection("mcp_oauth_codes").doc(codeHash);
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return { ok: false, error: "Invalid authorization code." };
+      const record = snap.data() as IssuedAuthCode;
+      if (record.used) return { ok: false, error: "Authorization code has already been used." };
+      if (Date.now() > record.expiresAtMs) return { ok: false, error: "Authorization code expired." };
+      tx.update(ref, { used: true });
+      return { ok: true, record };
+    });
+  }
+
+  async saveToken(token: StoredMcpToken): Promise<void> {
+    await this.db.collection("mcp_oauth_tokens").doc(token.connectionId).set(token);
+  }
+
+  async findTokenByAccessHash(accessTokenHash: string): Promise<StoredMcpToken | null> {
+    const snap = await this.db
+      .collection("mcp_oauth_tokens")
+      .where("accessTokenHash", "==", accessTokenHash)
+      .limit(1)
+      .get();
+    return snap.empty ? null : (snap.docs[0].data() as StoredMcpToken);
+  }
+
+  async findTokenByRefreshHash(refreshTokenHash: string): Promise<StoredMcpToken | null> {
+    const snap = await this.db
+      .collection("mcp_oauth_tokens")
+      .where("refreshTokenHash", "==", refreshTokenHash)
+      .limit(1)
+      .get();
+    return snap.empty ? null : (snap.docs[0].data() as StoredMcpToken);
+  }
+
+  async revokeTokenById(connectionId: string, expectedUid?: string): Promise<boolean> {
+    const ref = this.db.collection("mcp_oauth_tokens").doc(connectionId);
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return false;
+      const data = snap.data() as StoredMcpToken;
+      if (expectedUid && data.uid !== expectedUid) return false;
+      tx.update(ref, { revoked: true });
+      return true;
+    });
+  }
+
+  async touchTokenLastUsed(connectionId: string, iso: string): Promise<void> {
+    await this.db.collection("mcp_oauth_tokens").doc(connectionId).update({ lastUsedAt: iso });
+  }
+
+  async listTokensByUser(uid: string): Promise<StoredMcpToken[]> {
+    const snap = await this.db
+      .collection("mcp_oauth_tokens")
+      .where("uid", "==", uid)
+      .limit(50)
+      .get();
+    return snap.docs.map((d) => d.data() as StoredMcpToken);
+  }
+}
+
+/**
+ * In-memory OAuth persistence strictly for isolated unit tests.
+ */
+export class InMemoryMcpOAuthPersistence implements McpOAuthPersistence {
+  private clients = new Map<string, RegisteredOAuthClient>(Object.entries(BUILTIN_CLIENTS));
+  private pending = new Map<string, PendingOAuthRequest>();
+  private codes = new Map<string, IssuedAuthCode>();
+  private tokens = new Map<string, StoredMcpToken>();
+
+  async getClient(clientId: string) { return this.clients.get(clientId) || null; }
+  async saveClient(client: RegisteredOAuthClient) { this.clients.set(client.clientId, client); }
+  async getPendingRequest(requestId: string) { return this.pending.get(requestId) || null; }
+  async savePendingRequest(req: PendingOAuthRequest) { this.pending.set(req.requestId, req); }
+  async consumePendingRequest(requestId: string) {
+    const req = this.pending.get(requestId) || null;
+    if (req) this.pending.delete(requestId);
+    return req;
+  }
+  async saveAuthCode(code: IssuedAuthCode) { this.codes.set(code.codeHash, code); }
+  async consumeAuthCodeAtomically(codeHash: string) {
+    const record = this.codes.get(codeHash);
+    if (!record) return { ok: false, error: "Invalid authorization code." };
+    if (record.used) return { ok: false, error: "Authorization code has already been used." };
+    if (Date.now() > record.expiresAtMs) return { ok: false, error: "Authorization code expired." };
+    this.codes.set(codeHash, { ...record, used: true });
+    return { ok: true, record };
+  }
+  async saveToken(token: StoredMcpToken) { this.tokens.set(token.connectionId, token); }
+  async findTokenByAccessHash(hash: string) {
+    for (const t of this.tokens.values()) if (t.accessTokenHash === hash) return t;
+    return null;
+  }
+  async findTokenByRefreshHash(hash: string) {
+    for (const t of this.tokens.values()) if (t.refreshTokenHash === hash) return t;
+    return null;
+  }
+  async revokeTokenById(connectionId: string, expectedUid?: string) {
+    const t = this.tokens.get(connectionId);
+    if (!t || (expectedUid && t.uid !== expectedUid)) return false;
+    this.tokens.set(connectionId, { ...t, revoked: true });
+    return true;
+  }
+  async touchTokenLastUsed(connectionId: string, iso: string) {
+    const t = this.tokens.get(connectionId);
+    if (t) this.tokens.set(connectionId, { ...t, lastUsedAt: iso });
+  }
+  async listTokensByUser(uid: string) {
+    return Array.from(this.tokens.values()).filter((t) => t.uid === uid);
+  }
+}
+
+export class McpOAuthService {
+  constructor(private store: McpOAuthPersistence) {}
 
   getProtectedResourceMetadata(baseUrl = getMcpBaseUrl()) {
     return {
@@ -170,10 +328,10 @@ export class McpOAuthService {
     };
   }
 
-  registerDynamicClient(input: {
+  async registerDynamicClient(input: {
     client_name?: string;
     redirect_uris?: string[];
-  }): { ok: boolean; client?: RegisteredOAuthClient; error?: string } {
+  }): Promise<{ ok: boolean; client?: RegisteredOAuthClient; error?: string }> {
     const redirectUris = Array.isArray(input.redirect_uris) ? input.redirect_uris : [];
     if (redirectUris.length === 0 || !redirectUris.every(isAllowedOAuthRedirectUri)) {
       return {
@@ -190,22 +348,20 @@ export class McpOAuthService {
       redirectUris,
       createdAt: new Date().toISOString(),
     };
-    this.clients.set(clientId, client);
+    await this.store.saveClient(client);
     return { ok: true, client };
   }
 
-  createPendingAuthorization(params: {
+  async createPendingAuthorization(params: {
     clientId: string;
     redirectUri: string;
     scope?: string;
     state?: string;
     codeChallenge: string;
     codeChallengeMethod?: string;
-  }): { ok: boolean; request?: PendingOAuthRequest; error?: string } {
-    const client = this.clients.get(params.clientId);
-    if (!client) {
-      return { ok: false, error: "Unknown OAuth client_id." };
-    }
+  }): Promise<{ ok: boolean; request?: PendingOAuthRequest; error?: string }> {
+    const client = await this.store.getClient(params.clientId);
+    if (!client) return { ok: false, error: "Unknown OAuth client_id." };
     if (!client.redirectUris.includes(params.redirectUri) && !isAllowedOAuthRedirectUri(params.redirectUri)) {
       return { ok: false, error: "Unauthorized redirect_uri." };
     }
@@ -228,33 +384,34 @@ export class McpOAuthService {
       codeChallengeMethod: "S256",
       expiresAtMs: Date.now() + 10 * 60 * 1000,
     };
-    this.pendingRequests.set(requestId, request);
+    await this.store.savePendingRequest(request);
     return { ok: true, request };
   }
 
-  getPendingAuthorization(requestId: string): PendingOAuthRequest | null {
-    const req = this.pendingRequests.get(requestId);
+  async getPendingAuthorization(requestId: string): Promise<PendingOAuthRequest | null> {
+    const req = await this.store.getPendingRequest(requestId);
     if (!req || Date.now() > req.expiresAtMs) return null;
     return req;
   }
 
-  approvePendingAuthorization(params: {
+  async approvePendingAuthorization(params: {
     requestId: string;
     uid: string;
     email?: string;
     approvedScopes?: McpScope[];
-  }): { ok: boolean; redirectUrl?: string; code?: string; error?: string } {
-    const req = this.getPendingAuthorization(params.requestId);
-    if (!req) return { ok: false, error: "Authorization request expired or not found." };
-    this.pendingRequests.delete(params.requestId);
+  }): Promise<{ ok: boolean; redirectUrl?: string; code?: string; error?: string }> {
+    const req = await this.store.consumePendingRequest(params.requestId);
+    if (!req || Date.now() > req.expiresAtMs) {
+      return { ok: false, error: "Authorization request expired or not found." };
+    }
 
     const grantedScopes = params.approvedScopes?.length
       ? parseRequestedScopes(params.approvedScopes)
       : req.scopes;
 
     const code = `tw_code_${crypto.randomBytes(20).toString("base64url")}`;
-    this.authCodes.set(code, {
-      code,
+    await this.store.saveAuthCode({
+      codeHash: sha256Hex(code),
       uid: params.uid,
       email: params.email,
       clientId: req.clientId,
@@ -271,44 +428,33 @@ export class McpOAuthService {
     return { ok: true, redirectUrl: url.toString(), code };
   }
 
-  exchangeAuthorizationCode(params: {
+  async exchangeAuthorizationCode(params: {
     code: string;
     clientId: string;
     redirectUri: string;
     codeVerifier: string;
-  }): {
-    ok: boolean;
-    accessToken?: string;
-    refreshToken?: string;
-    expiresIn?: number;
-    scope?: string;
-    connectionId?: string;
-    error?: string;
-  } {
-    const record = this.authCodes.get(params.code);
-    if (!record) return { ok: false, error: "Invalid authorization code." };
-    if (record.used) return { ok: false, error: "Authorization code has already been used." };
-    if (Date.now() > record.expiresAtMs) return { ok: false, error: "Authorization code expired." };
+  }) {
+    const consumed = await this.store.consumeAuthCodeAtomically(sha256Hex(String(params.code || "")));
+    if (!consumed.ok || !consumed.record) {
+      return { ok: false, error: consumed.error || "Invalid authorization code." };
+    }
+    const record = consumed.record;
     if (record.clientId !== params.clientId || record.redirectUri !== params.redirectUri) {
       return { ok: false, error: "Client ID or redirect URI mismatch." };
     }
-
     const computedChallenge = sha256Base64Url(String(params.codeVerifier || ""));
     if (computedChallenge !== record.codeChallenge) {
       return { ok: false, error: "PKCE code_verifier verification failed." };
     }
 
-    record.used = true;
-    this.authCodes.set(params.code, record);
-
-    const client = this.clients.get(record.clientId);
+    const client = await this.store.getClient(record.clientId);
     const accessToken = `tw_mcp_${crypto.randomBytes(28).toString("base64url")}`;
     const refreshToken = `tw_mcpr_${crypto.randomBytes(28).toString("base64url")}`;
     const connectionId = `conn_${crypto.randomBytes(8).toString("hex")}`;
     const now = Date.now();
-    const expiresIn = 3600; // 1 hour
+    const expiresIn = 3600;
 
-    const stored: StoredMcpToken = {
+    await this.store.saveToken({
       connectionId,
       uid: record.uid,
       email: record.email,
@@ -323,8 +469,7 @@ export class McpOAuthService {
       lastUsedAt: null,
       expiresAtMs: now + expiresIn * 1000,
       refreshExpiresAtMs: now + 30 * 24 * 3600 * 1000,
-    };
-    this.tokens.set(connectionId, stored);
+    });
 
     return {
       ok: true,
@@ -336,22 +481,12 @@ export class McpOAuthService {
     };
   }
 
-  verifyAccessToken(
-    rawToken: string,
-    requiredScope?: McpScope
-  ): { ok: boolean; principal?: { uid: string; email?: string; clientId: string; scopes: McpScope[]; connectionId: string }; statusCode?: number; error?: string } {
+  async verifyAccessToken(rawToken: string, requiredScope?: McpScope) {
     const clean = String(rawToken || "").trim();
     if (!clean.startsWith("tw_mcp_")) {
       return { ok: false, statusCode: 401, error: "Invalid MCP access token." };
     }
-    const hash = sha256Hex(clean);
-    let found: StoredMcpToken | null = null;
-    for (const t of this.tokens.values()) {
-      if (t.accessTokenHash === hash) {
-        found = t;
-        break;
-      }
-    }
+    const found = await this.store.findTokenByAccessHash(sha256Hex(clean));
     if (!found || found.revoked) {
       return { ok: false, statusCode: 401, error: "Access token is invalid or revoked." };
     }
@@ -362,8 +497,7 @@ export class McpOAuthService {
       return { ok: false, statusCode: 403, error: `Missing required OAuth scope: ${requiredScope}` };
     }
 
-    found.lastUsedAt = new Date().toISOString();
-    this.tokens.set(found.connectionId, found);
+    await this.store.touchTokenLastUsed(found.connectionId, new Date().toISOString()).catch(() => {});
     return {
       ok: true,
       principal: {
@@ -376,29 +510,22 @@ export class McpOAuthService {
     };
   }
 
-  revokeRawToken(rawToken: string): boolean {
+  async revokeRawToken(rawToken: string): Promise<boolean> {
     const hash = sha256Hex(String(rawToken || "").trim());
-    for (const t of this.tokens.values()) {
-      if (t.accessTokenHash === hash || t.refreshTokenHash === hash) {
-        t.revoked = true;
-        this.tokens.set(t.connectionId, t);
-        return true;
-      }
-    }
+    const byAccess = await this.store.findTokenByAccessHash(hash);
+    if (byAccess) return this.store.revokeTokenById(byAccess.connectionId);
+    const byRefresh = await this.store.findTokenByRefreshHash(hash);
+    if (byRefresh) return this.store.revokeTokenById(byRefresh.connectionId);
     return false;
   }
 
-  disconnectConnection(uid: string, connectionId: string): boolean {
-    const tok = this.tokens.get(connectionId);
-    if (!tok || tok.uid !== uid) return false;
-    tok.revoked = true;
-    this.tokens.set(connectionId, tok);
-    return true;
+  async disconnectConnection(uid: string, connectionId: string): Promise<boolean> {
+    return this.store.revokeTokenById(connectionId, uid);
   }
 
-  listConnectionsForUser(uid: string): McpConnectionSummary[] {
-    return Array.from(this.tokens.values())
-      .filter((t) => t.uid === uid)
+  async listConnectionsForUser(uid: string): Promise<McpConnectionSummary[]> {
+    const tokens = await this.store.listTokensByUser(uid);
+    return tokens
       .map((t) => ({
         id: t.connectionId,
         clientId: t.clientId,

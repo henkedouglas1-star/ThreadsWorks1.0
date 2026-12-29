@@ -1,14 +1,13 @@
 /**
- * ThreadsWorks Remote MCP Streamable HTTP & OAuth 2.1 Router (Phases 2 & 3)
+ * ThreadsWorks Remote MCP Streamable HTTP & OAuth 2.1 Router (Phase 2 — Firestore Persistent)
  *
- * Mounts:
- * - /.well-known/oauth-protected-resource & /.well-known/oauth-protected-resource/mcp
- * - /.well-known/oauth-authorization-server
- * - /oauth/register, /oauth/authorize, /oauth/token, /oauth/revoke
- * - /mcp (Official StreamableHTTPServerTransport from @modelcontextprotocol/sdk)
- * - /api/mcp/status, /api/mcp/connections, /api/mcp/oauth/approve, /api/mcp/connections/:id/disconnect
- *
- * Feature flag: fails closed (503) unless MCP_SERVER_ENABLED=true.
+ * Production behavior:
+ * - Requires Firestore persistence for OAuth, approvals, rate limits, idempotency,
+ *   activity logs, and domain data — fails closed (503) if Firestore is unavailable
+ *   (no silent fallback to mock/in-memory data in production).
+ * - Exposes independent user approval confirmation endpoints:
+ *   `GET /api/mcp/approvals/:token` and `POST /api/mcp/approvals/:token/confirm`
+ *   (strictly authenticated with Firebase ID token).
  */
 
 import express, { type Request, type Response } from "express";
@@ -16,10 +15,24 @@ import type { Firestore } from "firebase-admin/firestore";
 import type { Auth } from "firebase-admin/auth";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { getMcpBaseUrl, isMcpEnabled } from "../../shared/mcpTypes";
-import { McpApprovalStore } from "./mcpApprovalService";
-import { McpOAuthService } from "./mcpAuthService";
-import { FirestoreMcpDataAdapter, type McpDataAdapter } from "./mcpDataAdapter";
-import { McpActivityLogger, McpRateLimiter } from "./mcpRateLimitAndAudit";
+import {
+  FirestoreMcpApprovalStore,
+  type McpApprovalStore,
+} from "./mcpApprovalService";
+import {
+  FirestoreMcpOAuthPersistence,
+  McpOAuthService,
+} from "./mcpAuthService";
+import {
+  FirestoreMcpDataAdapter,
+  type McpDataAdapter,
+} from "./mcpDataAdapter";
+import {
+  FirestoreMcpActivityLogger,
+  FirestoreMcpRateLimiter,
+  type McpActivityLogger,
+  type McpRateLimiter,
+} from "./mcpRateLimitAndAudit";
 import { createThreadsWorksMcpServer } from "./mcpToolsRegistry";
 
 export interface McpRouterOptions {
@@ -39,13 +52,19 @@ export function createThreadsWorksMcpRouter(
   options: McpRouterOptions = {}
 ) {
   const router = express.Router();
-  const oauth = options.oauthService || new McpOAuthService();
-  const adapter = options.adapter || new FirestoreMcpDataAdapter(serverDb);
-  const approvals = options.approvals || new McpApprovalStore();
-  const rateLimiter = options.rateLimiter || new McpRateLimiter(60, 60_000);
-  const activityLogger = options.activityLogger || new McpActivityLogger();
 
-  const checkEnabled = () => Boolean(options.forceEnabled || isMcpEnabled());
+  // Production fails closed if Firestore is unavailable and no explicit test doubles are injected
+  const persistenceReady = Boolean(
+    serverDb || (options.oauthService && options.adapter && options.approvals && options.rateLimiter && options.activityLogger)
+  );
+
+  const oauth = options.oauthService || (serverDb ? new McpOAuthService(new FirestoreMcpOAuthPersistence(serverDb)) : null);
+  const adapter = options.adapter || (serverDb ? new FirestoreMcpDataAdapter(serverDb) : null);
+  const approvals = options.approvals || (serverDb ? new FirestoreMcpApprovalStore(serverDb) : null);
+  const rateLimiter = options.rateLimiter || (serverDb ? new FirestoreMcpRateLimiter(serverDb, 60, 60_000) : null);
+  const activityLogger = options.activityLogger || (serverDb ? new FirestoreMcpActivityLogger(serverDb) : null);
+
+  const checkEnabled = () => Boolean((options.forceEnabled || isMcpEnabled()) && persistenceReady && oauth && adapter && approvals && rateLimiter && activityLogger);
   const resolveBaseUrl = () => options.baseUrl || getMcpBaseUrl();
 
   async function resolveFirebaseCaller(req: Request): Promise<{ uid: string; email?: string } | null> {
@@ -65,19 +84,19 @@ export function createThreadsWorksMcpRouter(
 
   // ── RFC 9728 & RFC 8414 OAuth Discovery Metadata ──────────────────────────
   router.get(["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"], (_req, res) => {
-    if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
-    return res.json(oauth.getProtectedResourceMetadata(resolveBaseUrl()));
+    if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled or persistence unavailable." });
+    return res.json(oauth!.getProtectedResourceMetadata(resolveBaseUrl()));
   });
 
   router.get("/.well-known/oauth-authorization-server", (_req, res) => {
-    if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
-    return res.json(oauth.getAuthorizationServerMetadata(resolveBaseUrl()));
+    if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled or persistence unavailable." });
+    return res.json(oauth!.getAuthorizationServerMetadata(resolveBaseUrl()));
   });
 
   // ── OAuth 2.1 Dynamic Client Registration, Authorize, Token, Revoke ───────
-  router.post("/oauth/register", (req: Request, res: Response) => {
+  router.post("/oauth/register", async (req: Request, res: Response) => {
     if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
-    const reg = oauth.registerDynamicClient({
+    const reg = await oauth!.registerDynamicClient({
       client_name: req.body?.client_name,
       redirect_uris: req.body?.redirect_uris,
     });
@@ -94,9 +113,9 @@ export function createThreadsWorksMcpRouter(
     });
   });
 
-  router.get("/oauth/authorize", (req: Request, res: Response) => {
+  router.get("/oauth/authorize", async (req: Request, res: Response) => {
     if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
-    const created = oauth.createPendingAuthorization({
+    const created = await oauth!.createPendingAuthorization({
       clientId: String(req.query.client_id || ""),
       redirectUri: String(req.query.redirect_uri || ""),
       scope: String(req.query.scope || ""),
@@ -110,13 +129,13 @@ export function createThreadsWorksMcpRouter(
     return res.redirect(302, `/connect?oauth_request=${encodeURIComponent(created.request.requestId)}`);
   });
 
-  router.post("/oauth/token", express.urlencoded({ extended: false }), (req: Request, res: Response) => {
+  router.post("/oauth/token", express.urlencoded({ extended: false }), async (req: Request, res: Response) => {
     if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
     const grantType = String(req.body?.grant_type || "");
     if (grantType !== "authorization_code") {
       return res.status(400).json({ error: "unsupported_grant_type" });
     }
-    const exchanged = oauth.exchangeAuthorizationCode({
+    const exchanged = await oauth!.exchangeAuthorizationCode({
       code: String(req.body?.code || ""),
       clientId: String(req.body?.client_id || ""),
       redirectUri: String(req.body?.redirect_uri || ""),
@@ -134,26 +153,34 @@ export function createThreadsWorksMcpRouter(
     });
   });
 
-  router.post("/oauth/revoke", express.urlencoded({ extended: false }), (req: Request, res: Response) => {
+  router.post("/oauth/revoke", express.urlencoded({ extended: false }), async (req: Request, res: Response) => {
     if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
     const token = String(req.body?.token || "");
-    if (token) oauth.revokeRawToken(token);
+    if (token) await oauth!.revokeRawToken(token);
     return res.status(200).json({ revoked: true });
   });
 
-  // ── Authenticated /connect Management Endpoints ───────────────────────────
+  // ── Authenticated /connect Management & Independent Approval Confirmation ─
   router.get("/api/mcp/status", async (req: Request, res: Response) => {
     const enabled = checkEnabled();
     const caller = await resolveFirebaseCaller(req);
     const pendingId = String(req.query.oauth_request || "").trim();
-    const pendingRequest = pendingId ? oauth.getPendingAuthorization(pendingId) : null;
+    const pendingRequest = enabled && pendingId ? await oauth!.getPendingAuthorization(pendingId) : null;
+    const approveActionToken = String(req.query.approve_action || "").trim();
+    const pendingApproval =
+      enabled && caller && approveActionToken
+        ? await approvals!.getForUser(caller.uid, approveActionToken)
+        : null;
+
     return res.json({
       enabled,
+      persistenceReady,
       endpoint: `${resolveBaseUrl()}/mcp`,
       authenticated: Boolean(caller),
       pendingRequest,
-      connections: caller ? oauth.listConnectionsForUser(caller.uid) : [],
-      activity: caller ? activityLogger.listForUser(caller.uid, 20) : [],
+      pendingApproval,
+      connections: enabled && caller ? await oauth!.listConnectionsForUser(caller.uid) : [],
+      activity: enabled && caller ? await activityLogger!.listForUser(caller.uid, 20) : [],
     });
   });
 
@@ -161,7 +188,7 @@ export function createThreadsWorksMcpRouter(
     if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
     const caller = await resolveFirebaseCaller(req);
     if (!caller) return res.status(401).json({ error: "Sign in to ThreadsWorks to authorize ChatGPT." });
-    const approved = oauth.approvePendingAuthorization({
+    const approved = await oauth!.approvePendingAuthorization({
       requestId: String(req.body?.requestId || ""),
       uid: caller.uid,
       email: caller.email,
@@ -171,10 +198,25 @@ export function createThreadsWorksMcpRouter(
     return res.json({ redirectUrl: approved.redirectUrl, code: approved.code });
   });
 
+  router.post("/api/mcp/approvals/:token/confirm", async (req: Request, res: Response) => {
+    if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
+    const caller = await resolveFirebaseCaller(req);
+    if (!caller) return res.status(401).json({ error: "Sign in to ThreadsWorks to confirm this action." });
+    const confirmed = await approvals!.confirmByUser(caller.uid, req.params.token);
+    if (!confirmed.ok) {
+      return res.status(confirmed.errorCode === "APPROVAL_OWNER_MISMATCH" ? 403 : 400).json({
+        errorCode: confirmed.errorCode,
+        error: confirmed.error,
+      });
+    }
+    return res.json({ ok: true, confirmed: true });
+  });
+
   router.post("/api/mcp/connections/:connectionId/disconnect", async (req: Request, res: Response) => {
+    if (!checkEnabled()) return res.status(503).json({ error: "MCP integration is disabled." });
     const caller = await resolveFirebaseCaller(req);
     if (!caller) return res.status(401).json({ error: "Authentication required." });
-    const ok = oauth.disconnectConnection(caller.uid, req.params.connectionId);
+    const ok = await oauth!.disconnectConnection(caller.uid, req.params.connectionId);
     if (!ok) return res.status(404).json({ error: "Connection not found." });
     return res.json({ ok: true, disconnected: true });
   });
@@ -184,14 +226,14 @@ export function createThreadsWorksMcpRouter(
     if (!checkEnabled()) {
       return res.status(503).json({
         jsonrpc: "2.0",
-        error: { code: -32000, message: "ThreadsWorks MCP server is disabled by feature flag (MCP_SERVER_ENABLED)." },
+        error: { code: -32000, message: "ThreadsWorks MCP server is disabled by feature flag or persistence is unavailable." },
         id: null,
       });
     }
 
     const authHeader = String(req.headers.authorization || "");
     const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const verified = oauth.verifyAccessToken(rawToken);
+    const verified = await oauth!.verifyAccessToken(rawToken);
     if (!verified.ok || !verified.principal) {
       res.setHeader(
         "WWW-Authenticate",
@@ -205,14 +247,15 @@ export function createThreadsWorksMcpRouter(
     }
 
     const mcpServer = createThreadsWorksMcpServer(verified.principal, {
-      adapter,
-      approvals,
-      rateLimiter,
-      activityLogger,
+      adapter: adapter!,
+      approvals: approvals!,
+      rateLimiter: rateLimiter!,
+      activityLogger: activityLogger!,
+      baseUrl: resolveBaseUrl(),
     });
 
     const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined, // Stateless Streamable HTTP for Cloud Run horizontal scaling
+      sessionIdGenerator: undefined, // Stateless Streamable HTTP for multi-instance Cloud Run scaling
       enableJsonResponse: true,
     });
 
@@ -224,7 +267,7 @@ export function createThreadsWorksMcpRouter(
     try {
       await mcpServer.connect(transport);
       await transport.handleRequest(req, res, req.body);
-    } catch (err: any) {
+    } catch {
       if (!res.headersSent) {
         res.status(500).json({
           jsonrpc: "2.0",
