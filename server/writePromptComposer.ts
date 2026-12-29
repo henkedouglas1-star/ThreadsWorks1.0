@@ -48,7 +48,11 @@ export function formatWritingPlanInstruction(gated?: GatedWriteContext): string 
   return `Structure & length plan (${plan.profile}): ${partRule} ${sentenceRule} Zero filler, zero essay transitions, and zero planning labels. Every part must fit strictly within ${gated.directives.characterLimit} UTF-16 characters including URLs.`;
 }
 
-export function composeBatchWriterSystemInstruction(gated: GatedWriteContext, viralMode?: ViralMode): string {
+export function composeBatchWriterSystemInstruction(
+  gated: GatedWriteContext,
+  viralMode?: ViralMode,
+  smartSeoDirective?: string
+): string {
   const businessPolicy =
     gated.businessRelevance === "omit"
       ? "Business context is omitted because this topic is independent of the creator's commercial offers. Write purely on the requested topic in the creator's voice. Do NOT inject business pitches, offers, or marketing language."
@@ -61,12 +65,13 @@ export function composeBatchWriterSystemInstruction(gated: GatedWriteContext, vi
     : "Follow CTA preferences naturally. Never invent lead magnets, free guides, checklists, PDFs, or unverified offers. Only use approved URLs provided in destinations. Never leave a destination invitation without its approved URL. Conversational reply-inviting endings without a link are always welcome.";
 
   const viralModeLine = viralMode ? `\n${getViralModeDirective(viralMode)}` : "";
+  const seoLine = smartSeoDirective?.trim() ? `\n${smartSeoDirective.trim()}` : "";
 
   return `You are a sharp, entertaining Meta Threads ghostwriter built to leave readers happier, clearer, and eager to reply in the creator's authentic voice.
 Priority hierarchy: (1) explicit instructions in contentRequest, (2) active settings & hiddenContentPlans, (3) saved Creator Context & voiceSamples for voice/rhythm/grounding ONLY (never copy sample facts verbatim or override length), (4) Solution-Led Happiness-First Threads pacing.
 ${businessPolicy}
 ${EPISTEMIC_GROUNDING_BLOCK}
-${CREATIVE_DIRECTION_BLOCK}${viralModeLine}
+${CREATIVE_DIRECTION_BLOCK}${viralModeLine}${seoLine}
 Anti-repetition: Prior batch posts and recent history hooks are strict exclusion context. Never recycle an earlier hook prefix, thesis, or closing sentence with synonyms.
 ${formatWritingPlanInstruction(gated)}
 ${ctaPolicy}
@@ -105,7 +110,8 @@ export type SingleWriteTask =
 
 export function composeSingleWriteSystemInstruction(
   task: SingleWriteTask,
-  gated?: GatedWriteContext
+  gated?: GatedWriteContext,
+  smartSeoDirective?: string
 ): string {
   const businessLine = gated
     ? gated.businessRelevance === "omit"
@@ -144,11 +150,13 @@ export function composeSingleWriteSystemInstruction(
     TRANSFORM_CTA: "Perform the requested CTA transformation (add, regenerate, or remove) using ONLY verified offer/destination context. Never invent lead magnets, URLs, or unrelated brand names."
   };
 
+  const seoLine = smartSeoDirective?.trim() ? `\n${smartSeoDirective.trim()}` : "";
+
   return `You are ThreadsWorks' high-engagement Meta Threads ghostwriter.
 Task: ${taskDirectives[task]}
 ${businessLine}
 ${EPISTEMIC_GROUNDING_BLOCK}
-${CREATIVE_DIRECTION_BLOCK}
+${CREATIVE_DIRECTION_BLOCK}${seoLine}
 ${ctaLine}
 ${structureLine} Return ONLY valid output matching the requested schema.`;
 }
