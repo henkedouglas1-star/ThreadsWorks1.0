@@ -1,0 +1,584 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import express from "express";
+import http from "node:http";
+import { createThreadsWorksMcpRouter } from "../server/mcp/mcpHttpRouter";
+import {
+  FirestoreMcpDataAdapter,
+  InMemoryMcpDataAdapter,
+} from "../server/mcp/mcpDataAdapter";
+import {
+  FirestoreMcpOAuthPersistence,
+  InMemoryMcpOAuthPersistence,
+  McpOAuthService,
+} from "../server/mcp/mcpAuthService";
+import {
+  FirestoreMcpApprovalStore,
+  InMemoryMcpApprovalStore,
+} from "../server/mcp/mcpApprovalService";
+import {
+  FirestoreMcpActivityLogger,
+  FirestoreMcpRateLimiter,
+  InMemoryMcpActivityLogger,
+  InMemoryMcpRateLimiter,
+} from "../server/mcp/mcpRateLimitAndAudit";
+import { ALL_MCP_SCOPES } from "../shared/mcpTypes";
+
+/**
+ * Shared transactional fake Firestore to test real FirestoreMcp* classes
+ * across simulated server restarts and multiple Cloud Run instances.
+ */
+function createFakeFirestore() {
+  const collections = new Map<string, Map<string, Record<string, any>>>();
+
+  function getCol(name: string) {
+    if (!collections.has(name)) collections.set(name, new Map());
+    return collections.get(name)!;
+  }
+
+  function makeDocRef(colName: string, id: string) {
+    return {
+      id,
+      _colName: colName,
+      async get() {
+        const data = getCol(colName).get(id);
+        return { id, exists: data !== undefined, data: () => (data ? structuredClone(data) : undefined) };
+      },
+      async set(payload: Record<string, any>, opts?: { merge?: boolean }) {
+        const prev = opts?.merge ? getCol(colName).get(id) || {} : {};
+        getCol(colName).set(id, structuredClone({ ...prev, ...payload }));
+      },
+      async update(patch: Record<string, any>) {
+        const prev = getCol(colName).get(id);
+        if (!prev) throw new Error(`Document ${colName}/${id} not found`);
+        getCol(colName).set(id, structuredClone({ ...prev, ...patch }));
+      },
+      async delete() {
+        getCol(colName).delete(id);
+      },
+    };
+  }
+
+  function makeQuery(colName: string, filters: Array<{ field: string; op: string; val: any }> = [], max = 500, sortField = "") {
+    return {
+      where(field: string, op: string, val: any) {
+        return makeQuery(colName, [...filters, { field, op, val }], max);
+      },
+      limit(n: number) {
+        return makeQuery(colName, filters, n, sortField);
+      },
+      orderBy(field: string, direction: string) {
+        assert.equal(direction, "desc");
+        return makeQuery(colName, filters, max, field);
+      },
+      async get() {
+        const docs: any[] = [];
+        const rows = Array.from(getCol(colName).entries());
+        if (sortField) rows.sort((a, b) => String(b[1][sortField]).localeCompare(String(a[1][sortField])));
+        for (const [id, data] of rows) {
+          const match = filters.every((f) => (f.op === "==" ? data[f.field] === f.val : true));
+          if (match) {
+            docs.push({ id, exists: true, data: () => structuredClone(data) });
+            if (docs.length >= max) break;
+          }
+        }
+        return { empty: docs.length === 0, docs };
+      },
+    };
+  }
+
+  const db: any = {
+    collection(colName: string) {
+      return {
+        doc(id?: string) {
+          return makeDocRef(colName, id || `doc_${crypto.randomBytes(6).toString("hex")}`);
+        },
+        where(field: string, op: string, val: any) {
+          return makeQuery(colName, [{ field, op, val }]);
+        },
+        limit(n: number) {
+          return makeQuery(colName, [], n);
+        },
+        async get() {
+          return makeQuery(colName).get();
+        },
+      };
+    },
+    async runTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
+      const tx = {
+        async get(refOrQuery: any) {
+          return refOrQuery.get();
+        },
+        set(ref: any, data: Record<string, any>, opts?: { merge?: boolean }) {
+          const prev = opts?.merge ? getCol(ref._colName).get(ref.id) || {} : {};
+          getCol(ref._colName).set(ref.id, structuredClone({ ...prev, ...data }));
+        },
+        update(ref: any, patch: Record<string, any>) {
+          const prev = getCol(ref._colName).get(ref.id) || {};
+          getCol(ref._colName).set(ref.id, structuredClone({ ...prev, ...patch }));
+        },
+        delete(ref: any) {
+          getCol(ref._colName).delete(ref.id);
+        },
+      };
+      return fn(tx);
+    },
+  };
+
+  return { db, collections };
+}
+
+async function withServer(app: express.Express, fn: (baseUrl: string) => Promise<void>) {
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  try {
+    await fn(`http://127.0.0.1:${port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+async function mcpRpc(baseUrl: string, token: string, method: string, params: Record<string, any> = {}, id = 1) {
+  const res = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+  });
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+}
+
+test("Fail-closed production guard: returns 503 when MCP_SERVER_ENABLED is unset OR Firestore is unavailable", async () => {
+  const prev = process.env.MCP_SERVER_ENABLED;
+  delete process.env.MCP_SERVER_ENABLED;
+  try {
+    const appDisabled = express();
+    appDisabled.use(express.json());
+    appDisabled.use(createThreadsWorksMcpRouter(null, null));
+    await withServer(appDisabled, async (base) => {
+      assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource`)).status, 503);
+      assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 503);
+    });
+
+    // Even when forceEnabled=true, missing Firestore without explicit test doubles MUST fail closed (503)
+    const appNoDb = express();
+    appNoDb.use(express.json());
+    appNoDb.use(createThreadsWorksMcpRouter(null, null, { forceEnabled: true }));
+    await withServer(appNoDb, async (base) => {
+      assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource`)).status, 503);
+    });
+  } finally {
+    if (prev !== undefined) process.env.MCP_SERVER_ENABLED = prev;
+  }
+});
+
+test("Phase 2 Firestore Persistence: multi-instance consistency, website Content Library sync, real analytics, and independent user approval", async () => {
+  const { db, collections } = createFakeFirestore();
+
+  // Seed realistic production Firestore documents
+  await db.collection("users").doc("u_pro").set({
+    displayName: "Douglas Henke",
+    niche: "Meta Threads Growth",
+    audience: "Creators",
+    offer: "ThreadsWorks",
+    writingStyle: "Direct, practical",
+    isPro: true,
+    subscriptionActive: true,
+  });
+  await db.collection("connections").doc("u_pro").set({
+    connectionStatus: "connected",
+    threadsUsername: "contentpaysyou",
+  });
+  await db.collection("analytics_account").doc("u_pro").set({
+    followersCount: 1240,
+    views: 48200,
+    likes: 1930,
+    replies: 412,
+    reposts: 185,
+  });
+  await db.collection("analytics_sync_state").doc("u_pro").set({
+    lastSyncedAt: "2026-12-29T04:00:00.000Z",
+  });
+
+  const makeInstance = () => {
+    const app = express();
+    app.use(express.json());
+    app.use(
+      createThreadsWorksMcpRouter(db, null, {
+        forceEnabled: true,
+        baseUrl: "https://threadsworks.com",
+        verifyFirebaseToken: async (tok) => {
+          if (tok === "fb_pro") return { uid: "u_pro", email: "pro@example.com" };
+          if (tok === "fb_other") return { uid: "u_other", email: "other@example.com" };
+          return null;
+        },
+      })
+    );
+    return app;
+  };
+
+  // Simulate TWO separate Cloud Run instances sharing the same Firestore DB
+  await withServer(makeInstance(), async (instanceA) => {
+    await withServer(makeInstance(), async (instanceB) => {
+      // 1. Register OAuth client on Instance A
+      const reg = await (
+        await fetch(`${instanceA}/oauth/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_name: "ChatGPT",
+            redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+          }),
+        })
+      ).json();
+
+      // 2. Authorize on Instance A, approve on Instance B, exchange PKCE code on Instance B!
+      const verifier = crypto.randomBytes(32).toString("base64url");
+      const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+      // A permitted host is not a substitute for the client's registered redirect URI.
+      for (const redirectUri of [
+        "https://chatgpt.com/unregistered_callback",
+        "https://chat.openai.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector_platform_oauth_redirect?extra=1",
+      ]) {
+        const rejected = await fetch(
+          `${instanceA}/oauth/authorize?client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256`,
+          { redirect: "manual" }
+        );
+        if (rejected.status !== 400 || rejected.headers.has("location")) {
+          throw new Error("Unregistered OAuth redirect URI was not rejected");
+        }
+      }
+      const authRes = await fetch(
+        `${instanceA}/oauth/authorize?client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(
+          "https://chatgpt.com/connector_platform_oauth_redirect"
+        )}&scope=${encodeURIComponent(ALL_MCP_SCOPES.join(" "))}&state=s1&code_challenge=${challenge}&code_challenge_method=S256`,
+        { redirect: "manual" }
+      );
+      const reqId = new URL(authRes.headers.get("location") || "", "https://threadsworks.com").searchParams.get("oauth_request") || "";
+
+      const approve = await (
+        await fetch(`${instanceB}/api/mcp/oauth/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer fb_pro" },
+          body: JSON.stringify({ requestId: reqId, approvedScopes: ALL_MCP_SCOPES }),
+        })
+      ).json();
+
+      const tokRes = await (
+        await fetch(`${instanceB}/oauth/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code: approve.code,
+            client_id: reg.client_id,
+            redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+            code_verifier: verifier,
+          }),
+        })
+      ).json();
+      const refresh = (base: string, token: string, clientId = reg.client_id) =>
+        fetch(`${base}/oauth/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token, client_id: clientId }),
+        });
+      assert.equal((await refresh(instanceA, tokRes.refresh_token, "wrong-client")).status, 400);
+      const rotatedResponse = await refresh(instanceA, tokRes.refresh_token);
+      assert.equal(rotatedResponse.status, 200);
+      const rotated = await rotatedResponse.json();
+      assert.notEqual(rotated.access_token, tokRes.access_token);
+      assert.notEqual(rotated.refresh_token, tokRes.refresh_token);
+      assert.equal(rotated.scope, tokRes.scope);
+      assert.equal((await refresh(instanceB, tokRes.refresh_token)).status, 400);
+      const accessToken = rotated.access_token as string;
+      assert.ok(accessToken.startsWith("tw_mcp_"));
+
+      // 3. Save draft on Instance A -> verify canonical website Content Library doc exists in Firestore `posts`
+      const saveRes = await mcpRpc(instanceA, accessToken, "tools/call", {
+        name: "save_draft",
+        arguments: {
+          title: "Consistent Threads System",
+          text: "Write 4 posts from 1 customer question.",
+          idempotencyKey: "fs-draft-1",
+        },
+      });
+      const saved = JSON.parse(saveRes.body.result.content[0].text).draft;
+      assert.equal(saved.userId, undefined);
+      assert.equal(saved.idempotencyKey, undefined);
+      const rawFirestorePost = collections.get("posts")?.get(saved.id);
+      assert.ok(rawFirestorePost, "Draft must persist in production Firestore `posts` collection");
+      assert.equal(rawFirestorePost.status, "Draft");
+      assert.equal(rawFirestorePost.stage, "draft");
+      assert.equal(rawFirestorePost.singlePost, "Write 4 posts from 1 customer question.");
+
+      // Idempotent duplicate on Instance B returns same draft without duplicating
+      const dupRes = await mcpRpc(instanceB, accessToken, "tools/call", {
+        name: "save_draft",
+        arguments: {
+          title: "Consistent Threads System",
+          text: "Write 4 posts from 1 customer question.",
+          idempotencyKey: "fs-draft-1",
+        },
+      });
+      assert.equal(JSON.parse(dupRes.body.result.content[0].text).deduplicated, true);
+
+      // 4. Real verified analytics on Instance B (actual followers, views, dataFreshness)
+      const analyticsRes = await mcpRpc(instanceB, accessToken, "tools/call", {
+        name: "get_analytics",
+        arguments: {},
+      });
+      const analytics = JSON.parse(analyticsRes.body.result.content[0].text);
+      assert.equal(analytics.verifiedMetaSyncAvailable, true);
+      assert.equal(analytics.accountMetrics.followersCount, 1240);
+      assert.equal(analytics.dataFreshness, "2026-12-29T04:00:00.000Z");
+
+      // 5. Independent user confirmation enforcement across Instance A -> Instance B
+      const previewRes = await mcpRpc(instanceA, accessToken, "tools/call", {
+        name: "preview_schedule",
+        arguments: {
+          action: "schedule_posts",
+          posts: [{ postId: saved.id, text: saved.text, scheduledFor: "2027-02-01T15:00:00.000Z" }],
+        },
+      });
+      const previewData = JSON.parse(previewRes.body.result.content[0].text);
+      assert.ok(previewData.confirmationUrl.includes("/connect?approve_action="));
+
+      // Calling schedule_posts with ONLY preview token MUST FAIL (APPROVAL_NOT_CONFIRMED_BY_USER)
+      const unconfirmedAttempt = await mcpRpc(instanceB, accessToken, "tools/call", {
+        name: "schedule_posts",
+        arguments: {
+          approvalToken: previewData.approvalToken,
+          posts: [{ postId: saved.id, text: saved.text, scheduledFor: "2027-02-01T15:00:00.000Z" }],
+        },
+      });
+      assert.equal(unconfirmedAttempt.body.result.isError, true);
+      assert.ok(unconfirmedAttempt.body.result.content[0].text.includes("APPROVAL_NOT_CONFIRMED_BY_USER"));
+
+      // Another user cannot confirm u_pro's approval (403)
+      const wrongUserConfirm = await fetch(`${instanceB}/api/mcp/approvals/${previewData.approvalToken}/confirm`, {
+        method: "POST",
+        headers: { Authorization: "Bearer fb_other" },
+      });
+      assert.equal(wrongUserConfirm.status, 403);
+
+      // Owner independently confirms on Instance B
+      const ownerConfirm = await fetch(`${instanceB}/api/mcp/approvals/${previewData.approvalToken}/confirm`, {
+        method: "POST",
+        headers: { Authorization: "Bearer fb_pro" },
+      });
+      assert.equal(ownerConfirm.status, 200);
+
+      // Revoking on Instance B immediately blocks Instance A (401)
+      await fetch(`${instanceB}/oauth/revoke`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: accessToken }),
+      });
+      const blockedOnA = await mcpRpc(instanceA, accessToken, "tools/list", {}, 5);
+      assert.equal(blockedOnA.status, 401);
+    });
+  });
+
+  // Verify FirestoreMcpDataAdapter does NOT inherit from InMemoryMcpDataAdapter
+  const fsAdapter = new FirestoreMcpDataAdapter(db);
+  assert.equal(fsAdapter instanceof InMemoryMcpDataAdapter, false);
+});
+
+test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
+  const adapter = new InMemoryMcpDataAdapter();
+  adapter.seedUser("u_free", { isPro: false, generatedThisMonth: 14 });
+  adapter.seedUser("u_pro", { isPro: true, generatedThisMonth: 0 });
+
+  const oauthService = new McpOAuthService(new InMemoryMcpOAuthPersistence());
+  const approvals = new InMemoryMcpApprovalStore();
+  const rateLimiter = new InMemoryMcpRateLimiter(60, 60_000);
+  const activityLogger = new InMemoryMcpActivityLogger();
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    createThreadsWorksMcpRouter(null, null, {
+      forceEnabled: true,
+      adapter,
+      oauthService,
+      approvals,
+      rateLimiter,
+      activityLogger,
+      verifyFirebaseToken: async (tok) =>
+        tok === "fb_free" ? { uid: "u_free", email: "free@example.com" } : { uid: "u_pro", email: "pro@example.com" },
+    })
+  );
+
+  await withServer(app, async (base) => {
+    const reg = await (
+      await fetch(`${base}/oauth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_name: "ChatGPT",
+          redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+        }),
+      })
+    ).json();
+
+    async function getToken(fb: string, requested: string[] = [...ALL_MCP_SCOPES], approved = requested) {
+      const verifier = crypto.randomBytes(32).toString("base64url");
+      const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+      const r = await fetch(
+        `${base}/oauth/authorize?client_id=${reg.client_id}&redirect_uri=${encodeURIComponent(
+          "https://chatgpt.com/connector_platform_oauth_redirect"
+        )}&scope=${encodeURIComponent(requested.join(" "))}&code_challenge=${challenge}&code_challenge_method=S256`,
+        { redirect: "manual" }
+      );
+      const reqId = new URL(r.headers.get("location") || "", "https://threadsworks.com").searchParams.get("oauth_request") || "";
+      const appr = await (
+        await fetch(`${base}/api/mcp/oauth/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${fb}` },
+          body: JSON.stringify({ requestId: reqId, approvedScopes: approved }),
+        })
+      ).json();
+      if (appr.error) return "";
+      const t = await (
+        await fetch(`${base}/oauth/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code: appr.code,
+            client_id: reg.client_id,
+            redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+            code_verifier: verifier,
+          }),
+        })
+      ).json();
+      return t.access_token as string;
+    }
+
+    const freeTok = await getToken("fb_free");
+    const proTok = await getToken("fb_pro");
+
+    assert.equal(await getToken("fb_free", ["drafts:read"], ["drafts:write"]), "");
+    assert.equal(await getToken("fb_free", ["drafts:read"], []), "");
+    const reader = await getToken("fb_free", ["drafts:read", "drafts:write"], ["drafts:read"]);
+    const visible = (await mcpRpc(base, reader, "tools/list")).body.result.tools;
+    assert.deepEqual(visible.map((t: any) => t.name), ["list_drafts"]);
+    const denied = await mcpRpc(base, reader, "tools/call", {
+      name: "save_draft", arguments: { title: "No", text: "No write grant" },
+    });
+    assert.ok(denied.body.error || denied.body.result?.isError);
+
+    // All 12 tools discovered
+    const tools = (await mcpRpc(base, proTok, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
+    assert.equal(tools.length, 12);
+
+    // Free user blocked at 14/15 when asking for 3 posts
+    const genFail = await mcpRpc(base, freeTok, "tools/call", {
+      name: "generate_posts",
+      arguments: { topic: "Threads tips", count: 3 },
+    });
+    assert.equal(genFail.body.result.isError, true);
+
+    // Unexpected provider errors must not leak secrets.
+    const originalGenerate = adapter.generatePosts.bind(adapter);
+    adapter.generatePosts = async () => { throw new Error("PRIVATE_PROVIDER_SECRET_TEST"); };
+    const unexpected = await mcpRpc(base, proTok, "tools/call", {
+      name: "generate_posts", arguments: { topic: "Security regression", count: 1 },
+    });
+    assert.equal(unexpected.body.result.isError, true);
+    assert.ok(!JSON.stringify(unexpected.body).includes("PRIVATE_PROVIDER_SECRET_TEST"));
+    adapter.generatePosts = originalGenerate;
+
+    // Pro user previews -> confirms -> schedules -> cannot replay consumed token
+    const slot = "2027-03-10T16:00:00.000Z";
+    const prev = await mcpRpc(base, proTok, "tools/call", {
+      name: "preview_schedule",
+      arguments: { action: "schedule_posts", posts: [{ text: "Approved post", scheduledFor: slot }] },
+    });
+    const token = JSON.parse(prev.body.result.content[0].text).approvalToken;
+    const details = await approvals.getForUser("u_pro", token);
+    assert.deepEqual(details?.approvalPayload, [{ postId: "", text: "Approved post", scheduledFor: slot }]);
+    assert.equal(await approvals.getForUser("u_free", token), null);
+
+    await fetch(`${base}/api/mcp/approvals/${token}/confirm`, {
+      method: "POST",
+      headers: { Authorization: "Bearer fb_pro" },
+    });
+
+    const okSched = await mcpRpc(base, proTok, "tools/call", {
+      name: "schedule_posts",
+      arguments: { approvalToken: token, posts: [{ text: "Approved post", scheduledFor: slot }] },
+    });
+    assert.equal(okSched.body.result.isError, false);
+
+    const replay = await mcpRpc(base, proTok, "tools/call", {
+      name: "schedule_posts",
+      arguments: { approvalToken: token, posts: [{ text: "Approved post", scheduledFor: slot }] },
+    });
+    assert.equal(replay.body.result.isError, true);
+    assert.ok(replay.body.result.content[0].text.includes("APPROVAL_ALREADY_USED"));
+  });
+});
+
+test("Draft retries, recent results and edits respect the website publishing state", async () => {
+  const { db } = createFakeFirestore();
+  const a = new FirestoreMcpDataAdapter(db);
+  const b = new FirestoreMcpDataAdapter(db);
+  const input = { title: "Thread", text: "Start", threadParts: ["Start", "Reply"], idempotencyKey: "same" };
+  for (let i = 0; i < 105; i++) {
+    await db.collection("posts").doc("old" + i).set({ userId: "u", status: "Draft", updatedAt: "2020-01-01" });
+  }
+  const saved = await a.saveDraft("u", input);
+  const id = saved.draft.id;
+  assert.equal((await b.listDrafts("u", 1))[0].id, id);
+  assert.equal((await b.saveDraft("u", input)).draft.id, id);
+  await assert.rejects(b.saveDraft("u", { ...input, title: "Another" }));
+  assert.equal(await a.updateDraft("other", id, { text: "No" }), null);
+  assert.deepEqual((await b.updateDraft("u", id, { text: "New" }))?.threadParts, ["New", "Reply"]);
+  const ref = db.collection("posts").doc(id);
+  for (const status of ["Scheduled", "Publishing", "Published", "Canceled", "Unknown"]) {
+    await ref.update({ status });
+    assert.equal(await a.updateDraft("u", id, { text: "No" }), null);
+    await assert.rejects(b.saveDraft("u", input));
+  }
+  await ref.update({ status: "Draft", scheduledFor: "2030-01-01T12:00:00Z" });
+  assert.equal(await a.updateDraft("u", id, { text: "No" }), null);
+  assert.equal((await ref.get()).data().singlePost, "New");
+});
+
+test("OAuth refresh rejects concurrent replay, expired credentials and revoked connections", async () => {
+  const store = new InMemoryMcpOAuthPersistence();
+  const oauth = new McpOAuthService(store);
+  const raw = "tw_mcpr_test_refresh";
+  const hash = crypto.createHash("sha256").update(raw).digest("hex");
+  const token = {
+    connectionId: "refresh-test", uid: "owner", clientId: "client",
+    clientName: "Test", platform: "custom" as const,
+    scopes: ["profile:read" as const], accessTokenHash: "old-access",
+    refreshTokenHash: hash, revoked: false, createdAt: new Date().toISOString(),
+    lastUsedAt: null, expiresAtMs: Date.now() - 1000,
+    refreshExpiresAtMs: Date.now() + 60000,
+  };
+  await store.saveToken(token);
+  const results = await Promise.all([
+    oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" }),
+    oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" }),
+  ]);
+  assert.equal(results.filter(r => r.ok).length, 1);
+  const winner = results.find(r => r.ok);
+  assert.ok(winner && winner.ok);
+  assert.equal(await oauth.disconnectConnection("other", token.connectionId), false);
+  assert.equal(await oauth.disconnectConnection("owner", token.connectionId), true);
+  assert.equal((await oauth.exchangeRefreshToken({ refreshToken: winner.refreshToken, clientId: "client" })).ok, false);
+  await store.saveToken({ ...token, refreshExpiresAtMs: Date.now() - 1000 });
+  assert.equal((await oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" })).ok, false);
+});
