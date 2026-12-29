@@ -27,6 +27,7 @@ export interface UnifiedWorkspaceTab {
 export interface UnifiedWorkspaceShellProps {
   app: UnifiedAppDefinition;
   activeStageId: string;
+  showWorkflowStages?: boolean;
   onSelectStage: (stageId: string) => void;
   tabs?: UnifiedWorkspaceTab[];
   activeTabId?: string;
@@ -44,6 +45,7 @@ export interface UnifiedWorkspaceShellProps {
 export function UnifiedWorkspaceShell({
   app,
   activeStageId,
+  showWorkflowStages = true,
   onSelectStage,
   tabs,
   activeTabId,
@@ -83,7 +85,7 @@ export function UnifiedWorkspaceShell({
               <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-border bg-brand-surface px-2.5 py-0.5 text-[11px] font-mono font-bold uppercase tracking-wider text-brand-text-strong">
                 <Sparkles className="h-3 w-3" aria-hidden="true" />
                 <span>
-                  {app.order}. {app.objective}
+                  {app.objective}
                 </span>
               </span>
               <span className="text-xs font-medium text-text-muted truncate">
@@ -105,7 +107,7 @@ export function UnifiedWorkspaceShell({
         </div>
 
         {/* Continuous Workflow Stage Stepper */}
-        <nav
+        {showWorkflowStages && <nav
           aria-label={`${app.name} workflow stages`}
           className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
         >
@@ -136,9 +138,9 @@ export function UnifiedWorkspaceShell({
               </React.Fragment>
             );
           })}
-        </nav>
+        </nav>}
 
-        {activeStage && (
+        {showWorkflowStages && activeStage && (
           <div className="flex items-start gap-2 rounded-xl bg-bg-app/80 border border-border-secondary px-3.5 py-2.5 text-xs text-text-secondary">
             <Layers className="h-4 w-4 text-brand-text shrink-0 mt-0.5" aria-hidden="true" />
             <div>

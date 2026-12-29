@@ -362,7 +362,7 @@ export async function executeUnifiedAiGeneration(
     throw new UnifiedAiError("INVALID_INPUT", "Authentication is required for AI generation.", 401);
   }
 
-  const template = UNIFIED_AI_TEMPLATES[req.mode];
+  const template = Object.prototype.hasOwnProperty.call(UNIFIED_AI_TEMPLATES, req.mode) ? UNIFIED_AI_TEMPLATES[req.mode] : undefined;
   if (!template) {
     throw new UnifiedAiError("INVALID_INPUT", `Unsupported unified AI mode: ${String(req.mode)}`, 400);
   }
@@ -387,6 +387,9 @@ export async function executeUnifiedAiGeneration(
     resolveLegacyIdToUnifiedApp(req.appId)?.unifiedApp ??
     getUnifiedAppById(template.appId)!;
 
+  if (resolvedApp.id !== template.appId) {
+    throw new UnifiedAiError("INVALID_INPUT", "The selected AI mode does not belong to this application.", 400);
+  }
   // 1. Per-user rate limit guard
   const rate = checkUnifiedAiRateLimit(userId);
   if (!rate.allowed) {
@@ -406,7 +409,7 @@ export async function executeUnifiedAiGeneration(
       entitlements = await getUserEntitlements(deps.db, userId, { env });
     }
 
-    if (entitlements && !hasConsolidatedAppAccess(resolvedApp.id, entitlements)) {
+    if (!entitlements || !hasConsolidatedAppAccess(resolvedApp.id, entitlements)) {
       throw new UnifiedAiError(
         "ENTITLEMENT_REQUIRED",
         `An active ${resolvedApp.name} or ContentPaysBundle subscription is required for ${template.label}.`,

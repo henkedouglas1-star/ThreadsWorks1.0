@@ -77,6 +77,10 @@ export function createUnifiedRouter(db: Firestore | null, auth: Auth | null) {
   router.post("/ai/generate", async (req: Request, res: Response) => {
     try {
       const uid = await requireAuthUid(req);
+      // Do not expose a second AI generation path before canonical durable quota integration.
+      if (process.env.THREADSWORKS_TEST_OFFLINE !== "1" || process.env.NODE_ENV === "production" || process.env.UNIFIED_EXPERIMENTAL_MUTATIONS_ENABLED !== "true") {
+        return res.status(503).json({ error: "Use the existing application generation tools." });
+      }
       const body = req.body || {};
       const result = await executeUnifiedAiGeneration(
         {

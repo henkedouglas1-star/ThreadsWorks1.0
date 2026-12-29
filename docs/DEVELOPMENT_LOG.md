@@ -1,5 +1,13 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 
+## Unified consolidation navigation · 2026-12-29 · PR #189
+
+Implemented seven objective workspaces, nine ThreadsWorks studio groups and contextual navigation without deleting any legacy route. Kept the duplicate experimental write APIs offline-only to preserve established quota and handoff safeguards. Added inventory/route/render and authorization tests. Release status: branch implementation, pending CI and immutable Preview/Production verification; see `UNIFIED_CONSOLIDATION_V1_RELEASE.md`.
+
+## Interactive creator guides · 2026-12-28
+
+Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
+
 ## Discovery phase 1 · 2026-12-28 · PR #179
 
 Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.py. Production baseline found 39 public pages with readable HTML after redirects, three directory redirects and missing pricing offers. Simulated four crawler agents on three core pages. Generated offers passed a local comparison with production HTML and a wrong amount was detected. Level 1 full build and Level 2 full suite pending CI. Levels 3–6 unverified for this patch. No deployment. Next verify /tools, /academy and /guides directly return 200 on preview, then rerun python3 scripts/check_discovery.py after approved rollout. Check actual Google and Bing URL inspection reports separately.
@@ -8,6 +16,10 @@ Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.
 Permanent chronological log maintained across all AI and human development sessions.
 
 ---
+
+## Calendar and scheduling pages · 2026-12-28
+
+Updated four existing URLs for the planner, scheduler, automation guide and Buffer comparison. Fixed the planner link and clarified the seven-idea signup limit. Calendar render and nine frequency checks passed locally. Verify signup and copying in preview.
 
 ## Session 18 — 2026-12-25 (Threads OAuth Credential Hardening — Live Validation Pending)
 
@@ -32,6 +44,10 @@ Permanent chronological log maintained across all AI and human development sessi
 Update the Cloud Run production variable/secret named `THREADS_APP_SECRET` with the current Meta App Secret matching T-Works App ID `2270750866796278`. Rotate the Meta App Secret first because the old fallback was present in the prior source. Do not place the secret in GitHub source, browser-visible configuration, logs, or chat.
 
 ---
+
+## ChatGPT guides · 2026-12-28
+
+Two guides cover Windsor.ai account linking and manual transfer of ChatGPT drafts to the ThreadsWorks calendar. Keep the distinction until native account linking and scheduling are verified. Check both guide URLs and setup links at preview.
 
 ## Session 1 — 2026-12-01 (Google Antigravity — Master Handoff, Phase 1 Audit & Phase 2 Persistent Memory)
 
@@ -474,3 +490,8 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Editable campaign briefs, ad copy, and creative variants (`status: "draft"`, `liveLaunched: false`, `spendExecutedCents: 0`), sensitive protected-class targeting guard (`422`), default-off live ad launch/spend (`403 live_ad_spend_disabled`), read-only authorized metrics normalization with attribution windows, missing-permission clarity, and token-revocation handling.
     - Final roadmap audit verified all 18 Prompts (14–31) regression test suites present and passing.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **544/544 PASS** (`tests/adsworksPrompt31.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `python3 scripts/roadmap/test_controller.py` PASS.
+
+
+## Creator acquisition pages · 2026-12-28
+
+Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.

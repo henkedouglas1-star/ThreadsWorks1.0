@@ -84,8 +84,8 @@ test("legacy public redirects consolidate Search Console URLs cleanly with zero 
   }
 });
 
-test("Educational Resource Center (/guides + 10 articles) prerenders valid semantic HTML, unique metadata, Article JSON-LD, and appears in sitemap.xml", () => {
-  assert.equal(PUBLIC_GUIDE_ARTICLES.length, 10);
+test("Educational Resource Center (/guides + 12 articles) prerenders valid semantic HTML, unique metadata, Article JSON-LD, and appears in sitemap.xml", () => {
+  assert.equal(PUBLIC_GUIDE_ARTICLES.length, 12);
   const sitemap = buildSitemapXml("2026-12-24");
   assert.ok(sitemap.includes(`<loc>${getCanonicalUrl(GUIDES_HUB_META.path)}</loc>`));
 
@@ -265,4 +265,19 @@ test("public guest generator API validates inputs, generates structured items, e
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("ChatGPT guides explain separate account access and manual scheduling", () => {
+  const connect = getPublicGuideByPath("/guides/how-to-connect-threads-to-chatgpt");
+  const schedule = getPublicGuideByPath("/guides/how-to-schedule-threads-posts-with-chatgpt");
+  assert.ok(connect && schedule);
+  const setup = renderGuideRouteHtml(BASE_TEMPLATE, connect);
+  assert.match(setup, /windsor\.ai\/documentation\/connectors\/threads/);
+  assert.match(setup, /help\.openai\.com\/en\/articles/);
+  assert.match(setup, /does not currently offer a public ChatGPT connector/);
+  const calendar = renderGuideRouteHtml(BASE_TEMPLATE, schedule);
+  assert.match(calendar, /copy each approved draft into ThreadsWorks/);
+  assert.match(calendar, /href="\/threads-scheduler"/);
+  assert.ok(connect.relatedSlugs.includes(schedule.slug));
+  assert.ok(schedule.relatedSlugs.includes(connect.slug));
 });

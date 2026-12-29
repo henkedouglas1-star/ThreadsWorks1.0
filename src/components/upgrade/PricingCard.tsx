@@ -182,10 +182,10 @@ export function PricingCard({
             type="button"
             disabled={disabled || isLoading}
             onClick={() => onSelect?.(interval)}
-            className={`w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-[11px] px-4 py-2.5 text-sm font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
               recommended
-                ? "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow-md shadow-indigo-600/20"
-                : "border border-slate-300 dark:border-zinc-700 bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90"
+                ? "tw-surface-satin text-white"
+                : "border border-border-primary bg-slate-900 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90"
             }`}
           >
             {isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

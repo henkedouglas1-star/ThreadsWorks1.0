@@ -1,0 +1,57 @@
+# ThreadsWorks — ChatGPT Integration (Phases 1 & 2: Production Persistence & Services)
+
+## Overview
+Production-oriented remote MCP server built on the official `@modelcontextprotocol/sdk` TypeScript SDK and **Streamable HTTP** at `https://threadsworks.com/mcp`, backed by **atomic Firestore persistence** across multiple Cloud Run instances and wired directly into real ThreadsWorks services.
+
+## Production Services Reused
+- **Content Library & Calendar:** Firestore `posts` collection (`status`, `stage`, `singlePost`, `threadParts`, `scheduledFor`)
+- **AI Content Engine:** `server/geminiClient.ts`, `server/aiCostOptimizationEngine.ts`, `server/writeContextGate.ts`, `server/writePromptComposer.ts`, `server/viralContentEngine.ts`
+- **Scheduling & Publishing Pipeline:** `server/unifiedSchedulingService.ts` (`getCalendarAvailability`, `executeUnifiedSchedule`, `resolveSchedulingAllowance`)
+- **Atomic Cancellation:** `server/scheduledDispatchGuard.ts` (`cancelScheduledPostTransaction`)
+- **Billing & Entitlements:** `server/generationLimitService.ts` (`getGenerationUsage`, `checkAndReserveGeneration`, `commitGeneration`, `releaseReservation`), `server/entitlementService.ts`, `server/ownerEntitlement.ts`
+- **Verified Analytics:** Firestore `analytics_account`, `analytics_posts`, `analytics_sync_state`
+
+## Firestore Persistence Collections (Multi-Instance Safe)
+All MCP collections are server-managed via Firebase Admin SDK (blocked from direct client access by `firestore.rules` default-deny):
+- `mcp_oauth_clients` — Registered OAuth clients
+- `mcp_oauth_requests` — Short-lived pending PKCE consent requests (10m TTL)
+- `mcp_oauth_codes` — Hashed single-use authorization codes (5m TTL, consumed atomically in transaction)
+- `mcp_oauth_tokens` — SHA-256 hashed access & refresh tokens (1h access / 30d refresh, instant revocation)
+- `mcp_approvals` — SHA-256 hashed, payload-bound, independently user-confirmed single-use approvals (10m TTL)
+- `mcp_rate_limits` — Atomic sliding-window per-user rate limit buckets
+- `mcp_idempotency` — Atomic duplicate-prevention records
+- `mcp_activity_logs` — Sanitized per-user MCP tool audit logs
+
+### Recommended Firestore Indexes & TTL Policies
+- Single-field indexes on `mcp_oauth_tokens.accessTokenHash`, `mcp_oauth_tokens.refreshTokenHash`, `mcp_oauth_tokens.uid`, and `mcp_activity_logs.uid` are created automatically by Firestore.
+- Configure Firestore TTL policies on `expiresAtMs` (or periodic cleanup) for `mcp_oauth_requests`, `mcp_oauth_codes`, `mcp_approvals`, and `mcp_rate_limits`.
+
+## Independent User Approval Flow (Scheduling & Cancellation)
+A preview token alone is **never** accepted as evidence of user consent:
+1. ChatGPT calls `preview_schedule` → receives `{ approvalToken, confirmationUrl }`.
+2. User opens `confirmationUrl` (`/connect?approve_action=<token>`), signs into ThreadsWorks, reviews the exact proposed posts/timestamps, and clicks **Confirm Action** (`POST /api/mcp/approvals/:token/confirm`).
+3. ChatGPT calls `schedule_posts` or `cancel_schedule` with `approvalToken` → verified & consumed atomically in a Firestore transaction. Any tampering, replay, expiration, or unconfirmed token fails closed.
+
+## Environment Variables & Preview Deployment
+| Variable | Production Default | Preview Verification | Purpose |
+| --- | --- | --- | --- |
+| `MCP_SERVER_ENABLED` | `false` (keep disabled until verified) | `true` | Enables `/mcp` and `/oauth/*` |
+| `VITE_MCP_ENABLED` | `false` | `true` | Enables active status on `/connect` |
+| `MCP_PUBLIC_BASE_URL` | `https://threadsworks.com` | Preview Cloud Run URL | Canonical issuer & resource URL |
+
+### MCP Inspector Testing Runbook (Preview or Local)
+```bash
+npx @modelcontextprotocol/inspector https://<PREVIEW_URL>/mcp
+```
+Verify:
+1. `GET /.well-known/oauth-protected-resource` returns `resource: https://<PREVIEW_URL>/mcp`.
+2. Complete OAuth 2.1 PKCE login via `/connect`.
+3. Confirm `tools/list` returns 12 tools with full consent. Reconnect granting only `drafts:read` and verify only `list_drafts` is visible. Restore full consent for the following steps.
+4. Call `save_draft` and verify the draft appears immediately in the ThreadsWorks website Content Library.
+5. Call `preview_schedule` → confirm `schedule_posts` fails with `APPROVAL_NOT_CONFIRMED_BY_USER` before clicking Confirm on `/connect` → confirm on `/connect` → call `schedule_posts` and verify the post appears on the Publishing Calendar.
+6. Disconnect on `/connect` and confirm subsequent `/mcp` requests return `401`.
+
+### Draft verification before preview
+Deploy the posts index on userId, status and descending updatedAt from firestore.indexes.json and wait for it to become ready. Only canonical Draft records with an updatedAt value appear in recent results. Check legacy data for missing timestamps before rollout.
+
+Use a new idempotency key for each distinct save and reuse it for retries. Older keys without a payload hash are rejected. Check the library before retrying an older save. Confirm the same ID returns from two instances, changing content with the same key fails, and a scheduled post cannot be edited via update_draft. Run THREADSWORKS_TEST_OFFLINE=1 npx tsx --test tests/chatgptMcpServer.test.ts before preview. The in-process Firestore fake does not establish real transaction contention behavior.
