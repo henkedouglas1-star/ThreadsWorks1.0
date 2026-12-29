@@ -1019,7 +1019,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     kind: "pricing",
     title: "ThreadsWorks Pricing — Free & Pro Creator Plans",
     description:
-      "Compare ThreadsWorks Free and Pro plans for AI Threads post writing, hook tools, Content Library access, and Meta Threads scheduling.",
+      "Compare ThreadsWorks Free, Pro, and ContentPaysBundle plans for AI content creation, Threads scheduling, and creator business tools.",
     priority: "0.8",
     changefreq: "weekly",
     platformNote: "Built for Meta Threads creators.",
@@ -1053,6 +1053,15 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
           "Unlimited scheduled Meta Threads posts",
           "All existing Pro features including multi-part threads and analytics",
           "Billing managed directly inside your account"
+        ]
+      },
+      {
+        heading: "ContentPaysBundle — $100/month",
+        body: "One membership for the available creator business applications across the ContentPaysUs ecosystem.",
+        highlights: [
+          "Includes ThreadsWorks Pro, ProductWorks Pro & ContentPaysClub",
+          "Access to available applications under one bill",
+          "New ecosystem applications included as they launch"
         ]
       }
     ],
@@ -1668,6 +1677,7 @@ export const DISALLOWED_APP_PATHS: string[] = [
   "/dashboard",
   "/dashboard/content",
   "/article-generator",
+  "/article-to-audio",
   "/growth",
   "/growth-operator",
   "/post-responder",

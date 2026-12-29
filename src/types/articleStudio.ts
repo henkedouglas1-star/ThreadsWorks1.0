@@ -138,6 +138,18 @@ export interface SeoArticle {
   versions?: ArticleVersionSnapshot[];
   createdBy: string;
   updatedBy: string;
+  /** Optional owner-attached audio recording for "Listen to This Article" on published posts */
+  attachedAudio?: ArticleAttachedAudio | null;
+}
+
+export interface ArticleAttachedAudio {
+  episodeId: string;
+  title: string;
+  showName?: string;
+  durationSeconds: number;
+  format: "mp3" | "wav";
+  publicAudioUrl: string;
+  publishedAt: string;
 }
 
 export interface PublicSeoArticle {
@@ -162,6 +174,7 @@ export interface PublicSeoArticle {
   relatedArticleIds: string[];
   publishedAt: string;
   updatedAt: string;
+  attachedAudio?: ArticleAttachedAudio | null;
 }
 
 export interface ArticleQualityWarning {
