@@ -146,7 +146,7 @@ export function createThreadsWorksMcpRouter(
       redirectUri: String(req.body?.redirect_uri || ""),
       codeVerifier: String(req.body?.code_verifier || ""),
     });
-    if (!exchanged.ok) {
+    if (exchanged.ok === false) {
       return res.status(400).json({ error: "invalid_grant", error_description: exchanged.error });
     }
     return res.json({
