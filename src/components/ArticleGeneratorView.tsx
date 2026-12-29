@@ -22,12 +22,18 @@ import {
   Clock,
   ShieldCheck,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Headphones
 } from "lucide-react";
 import { auth } from "../firebase";
 import type { UserProfile } from "../types";
 import { useContentPersistence } from "../context/ContentPersistenceContext";
 import PublicBlogArticlePage from "./PublicBlogArticlePage";
+import {
+  ARTICLE_TO_AUDIO_HANDOFF_KEY,
+  type ArticleToAudioHandoffPayload,
+  type AudioEpisodeProject
+} from "../types/articleToAudio";
 import type {
   ArticleContentBlock,
   ArticleQualityWarning,
@@ -118,6 +124,9 @@ export default function ArticleGeneratorView({
   const [repurposing, setRepurposing] = useState(false);
   const [repurposed, setRepurposed] = useState<ArticleRepurposeOutput | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [readyAudioEpisodes, setReadyAudioEpisodes] = useState<AudioEpisodeProject[]>([]);
+  const [selectedAudioEpisodeId, setSelectedAudioEpisodeId] = useState<string>("");
+  const [audioAttachBusy, setAudioAttachBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -488,6 +497,104 @@ export default function ArticleGeneratorView({
     if (onNavigateToTab) onNavigateToTab("engine");
   };
 
+  const handleConvertToAudio = () => {
+    if (!activeArticle) return;
+    const contentLines: string[] = [];
+    for (const blk of activeArticle.blocks || []) {
+      if (blk.text) contentLines.push(blk.text);
+      if (Array.isArray(blk.items) && blk.items.length > 0) {
+        contentLines.push(blk.items.join("\n"));
+      }
+    }
+    const payload: ArticleToAudioHandoffPayload = {
+      articleId: activeArticle.id,
+      slug: activeArticle.slug,
+      title: activeArticle.title,
+      content: contentLines.join("\n\n").trim() || activeArticle.excerpt || "",
+      excerpt: activeArticle.excerpt,
+      author: activeArticle.author,
+      coverImageUrl: activeArticle.featuredImage,
+      category: activeArticle.category,
+      transferredAt: new Date().toISOString()
+    };
+    try {
+      sessionStorage.setItem(ARTICLE_TO_AUDIO_HANDOFF_KEY, JSON.stringify(payload));
+    } catch {
+      // Non-fatal
+    }
+    if (onNavigateToTab) onNavigateToTab("article-to-audio");
+  };
+
+  useEffect(() => {
+    if (stage !== "publish" || !activeArticle) return;
+    let active = true;
+    (async () => {
+      try {
+        const user = auth.currentUser;
+        if (!user) return;
+        const token = await user.getIdToken();
+        const res = await fetch("/api/article-to-audio/episodes", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (active && res.ok && Array.isArray(data.episodes)) {
+          const ready = (data.episodes as AudioEpisodeProject[]).filter((e) => e.status === "ready");
+          setReadyAudioEpisodes(ready);
+          if (activeArticle.attachedAudio?.episodeId) {
+            setSelectedAudioEpisodeId(activeArticle.attachedAudio.episodeId);
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [stage, activeArticle?.id]);
+
+  const handleAttachAudio = async () => {
+    if (!activeArticle || !selectedAudioEpisodeId) return;
+    setAudioAttachBusy(true);
+    setError(null);
+    try {
+      const data = await articleApiFetch<{ article: SeoArticle }>(
+        `/articles/${encodeURIComponent(activeArticle.id)}/attach-audio`,
+        {
+          method: "POST",
+          body: JSON.stringify({ episodeId: selectedAudioEpisodeId })
+        }
+      );
+      setActiveArticle(data.article);
+      setArticles((prev) => prev.map((a) => (a.id === data.article.id ? data.article : a)));
+      setNotice('Audio attached! Readers will see "Listen to This Article" on the published page.');
+    } catch (err: any) {
+      setError(err?.message || "Could not attach audio recording.");
+    } finally {
+      setAudioAttachBusy(false);
+    }
+  };
+
+  const handleDetachAudio = async () => {
+    if (!activeArticle) return;
+    setAudioAttachBusy(true);
+    setError(null);
+    try {
+      const data = await articleApiFetch<{ article: SeoArticle }>(
+        `/articles/${encodeURIComponent(activeArticle.id)}/attach-audio`,
+        { method: "DELETE" }
+      );
+      setActiveArticle(data.article);
+      setSelectedAudioEpisodeId("");
+      setArticles((prev) => prev.map((a) => (a.id === data.article.id ? data.article : a)));
+      setNotice("Detached audio recording from this article.");
+    } catch (err: any) {
+      setError(err?.message || "Could not detach audio recording.");
+    } finally {
+      setAudioAttachBusy(false);
+    }
+  };
+
   const addBlock = (type: ArticleContentBlock["type"]) => {
     if (!activeArticle) return;
     const newBlock: ArticleContentBlock =
@@ -682,6 +789,14 @@ export default function ArticleGeneratorView({
             {activeArticle && (
               <div className="ml-auto flex items-center gap-2 pr-1">
                 {dirty && <span className="text-[10px] font-bold text-amber-500">Unsaved</span>}
+                <button
+                  type="button"
+                  onClick={handleConvertToAudio}
+                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/40 bg-indigo-600/15 px-3 py-1.5 text-xs font-bold text-indigo-300 hover:bg-indigo-600/25 cursor-pointer"
+                >
+                  <Headphones className="h-3.5 w-3.5" />
+                  <span>Convert to Audio</span>
+                </button>
                 <button
                   type="button"
                   disabled={saving}
@@ -1193,6 +1308,64 @@ export default function ArticleGeneratorView({
                     <span>Schedule Publication</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Optional "Listen to This Article" Audio Attachment */}
+              <div className="rounded-xl border border-border-primary bg-bg-app p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-text-primary">
+                    <Headphones className="h-4 w-4 text-indigo-400" />
+                    <span>Optional: &ldquo;Listen to This Article&rdquo; Audio Player</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleConvertToAudio}
+                    className="text-xs font-semibold text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    Create Audio in Studio →
+                  </button>
+                </div>
+                <p className="text-[11px] text-text-secondary">
+                  Recordings stay private by default. Explicitly attach a completed episode below to display an embedded audio player on the published article page.
+                </p>
+                {activeArticle.attachedAudio ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+                    <span className="text-emerald-300 font-semibold">
+                      Attached: {activeArticle.attachedAudio.title} ({Math.round(activeArticle.attachedAudio.durationSeconds)}s)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={audioAttachBusy}
+                      onClick={() => void handleDetachAudio()}
+                      className="px-2.5 py-1 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 font-semibold cursor-pointer disabled:opacity-40"
+                    >
+                      Detach Audio
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedAudioEpisodeId}
+                      onChange={(e) => setSelectedAudioEpisodeId(e.target.value)}
+                      className="flex-1 min-w-[200px] rounded-xl border border-border-primary bg-bg-card px-3 py-2 text-xs text-text-primary"
+                    >
+                      <option value="">Select a completed audio recording...</option>
+                      {readyAudioEpisodes.map((ep) => (
+                        <option key={ep.id} value={ep.id}>
+                          {ep.title} ({Math.round(ep.durationSeconds)}s)
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!selectedAudioEpisodeId || audioAttachBusy}
+                      onClick={() => void handleAttachAudio()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-40"
+                    >
+                      Attach to Article
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Explicit Confirmation Box */}

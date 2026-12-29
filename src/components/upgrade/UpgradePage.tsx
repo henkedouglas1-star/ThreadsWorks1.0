@@ -562,7 +562,7 @@ export function UpgradePage({
                               ) : (
                                 <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                               )}
-                              <span>{app.name}</span>
+                              <span>{app.name} — {app.availability}</span>
                             </span>
                           );
                         })}
@@ -571,7 +571,7 @@ export function UpgradePage({
                   ))}
                 </div>
                 <p className="text-[10px] text-slate-500 dark:text-zinc-400">
-                  Green = available today. Gray = in development / planned (automatically included as released).
+                  Available apps can be used today. In Development apps are included as they launch.
                 </p>
               </div>
             }
