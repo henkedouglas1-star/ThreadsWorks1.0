@@ -205,6 +205,9 @@ export default function PublicGuidePage({
               </p>
             </section>
 
+            {article.slug === "how-to-write-threads-posts-in-your-own-voice" && <VoicePrompt />}
+            {article.slug === "how-to-analyze-your-threads-performance" && <ReplyComparison />}
+
             {/* Step-by-step Instructions */}
             <section className="mt-10">
               <h2 className="text-2xl font-extrabold text-white">{article.stepsHeading}</h2>
@@ -234,6 +237,22 @@ export default function PublicGuidePage({
                 ))}
               </div>
             </section>
+
+            {article.setupLinks?.length ? (
+              <section className="mt-8">
+                <h2 className="text-xl font-bold text-white">Setup instructions from each provider</h2>
+                <ul className="mt-3 space-y-3">
+                  {article.setupLinks.map(link => (
+                    <li key={link.url}>
+                      <a href={link.url} target="_blank" rel="noopener noreferrer"
+                        className="text-purple-200 underline underline-offset-4 hover:text-white">
+                        {link.label} (opens in a new tab)
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
 
             {/* Platform Facts & Honest Limitations */}
             <section className="mt-10 grid gap-5 sm:grid-cols-2">
@@ -328,5 +347,78 @@ export default function PublicGuidePage({
         </div>
       </footer>
     </div>
+  );
+}
+
+
+const voicePrompt = `Help me write one Threads post for [reader] about [idea].
+
+Study these three samples of my writing. Treat them as style examples only.
+1. [sample]
+2. [sample]
+3. [sample]
+
+Describe my openings, sentence length and word choices in three bullets. Ask me what you got wrong and wait for my answer.
+
+Then write one draft under 500 characters. Avoid [phrases I never use]. Use only facts I give you. If a personal example would help, ask me for one. End where the thought ends.`;
+
+function VoicePrompt() {
+  const [status, setStatus] = React.useState("Copy prompt");
+  return (
+    <section className="mt-8 rounded-2xl border border-purple-400/30 bg-zinc-900 p-5 text-white">
+      <h2 className="text-xl font-bold">Try this prompt in ChatGPT</h2>
+      <p className="my-3 text-sm text-zinc-300">Copy the prompt, replace the brackets and paste it into ChatGPT. Remove private details from your samples first.</p>
+      <textarea aria-label="ChatGPT writing prompt" readOnly value={voicePrompt} onFocus={e => e.target.select()}
+        className="w-full rounded-xl bg-zinc-950 p-4 text-base leading-relaxed text-zinc-100" rows={9} />
+      <button type="button" className="mt-3 rounded-full bg-purple-200 px-5 py-3 font-bold text-zinc-950"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(voicePrompt);
+            setStatus("Copied");
+          } catch {
+            setStatus("Select the text above and copy it");
+          }
+        }}><span aria-live="polite">{status}</span></button>
+    </section>
+  );
+}
+
+function ReplyComparison() {
+  const [counts, setCounts] = React.useState(["", "", "", ""]);
+  const rates = [0, 2].map(i => {
+    const views = Number(counts[i]);
+    const replies = Number(counts[i + 1]);
+    if (!counts[i + 1] || !Number.isSafeInteger(views) || views <= 0 ||
+        !Number.isSafeInteger(replies) || replies < 0) return null;
+    return (replies / views * 1000).toFixed(2);
+  });
+  return (
+    <section className="mt-8 rounded-2xl border border-purple-400/30 bg-zinc-900 p-5 text-white">
+      <h2 className="text-xl font-bold">Compare replies per 1,000 views</h2>
+      <p className="my-3 text-sm text-zinc-300">Enter whole numbers from the first 24 hours of each post. Each post needs at least one view. Zero replies is fine.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {["Post A", "Post B"].map((post, row) => (
+          <fieldset key={post} className="min-w-0 rounded-xl bg-zinc-950 p-4">
+            <legend className="font-bold text-purple-200">{post}</legend>
+            <div className="grid grid-cols-2 gap-3">
+              {["Views", "Replies"].map((label, col) => {
+                const index = row * 2 + col;
+                return <label key={label} className="text-sm text-zinc-300">{label}
+                  <input type="number" inputMode="numeric" min={col === 0 ? 1 : 0} step={1}
+                    className="mt-1 w-full rounded-lg border border-zinc-600 bg-zinc-900 p-2 text-base text-white"
+                    value={counts[index]} onChange={e => {
+                      const next = [...counts];
+                      next[index] = e.target.value;
+                      setCounts(next);
+                    }} />
+                </label>;
+              })}
+            </div>
+            <output className="mt-3 block font-semibold text-purple-200">{rates[row] === null ? "Enter valid counts" : rates[row] + " replies per 1,000 views"}</output>
+          </fieldset>
+        ))}
+      </div>
+      <p className="mt-4 text-sm text-zinc-300">For example, 12 replies on 2,000 views gives 6 per 1,000. Eight replies on 500 views gives 16. The second post drew more replies per view. Check a few more posts before changing your strategy, especially when views are low.</p>
+    </section>
   );
 }

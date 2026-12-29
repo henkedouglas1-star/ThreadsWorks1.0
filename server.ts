@@ -75,6 +75,7 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import { createThreadsWorksMcpRouter } from "./server/mcp/mcpHttpRouter";
 import { createAutomationSmartLinksCollabRouter } from "./server/automationSmartLinksCollabRoutes";
 import {
   ArticleToAudioService,
@@ -536,6 +537,7 @@ app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, se
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
+app.use(createThreadsWorksMcpRouter(serverDb, serverAuth));
 app.use("/api/v1", createAutomationSmartLinksCollabRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {

@@ -1856,6 +1856,22 @@ function AppContent() {
     }
   }
 
+  if (legalPath === "/connect") {
+    return (
+      <Suspense fallback={null}>
+        <LazyConnectIntegrationsPage
+          onNavigate={(targetPath) => {
+            if (window.location.pathname !== targetPath) {
+              window.history.pushState(null, "", targetPath);
+            }
+            setLegalPath(normalizeMarketingPath(targetPath));
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   const navigateRoot = (targetPath: string) => {
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, "", targetPath);
@@ -1906,6 +1922,7 @@ function AppContent() {
   return <MainApp />;
 }
 
+const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connect/ConnectIntegrationsPage"));
 const LazyPublicSmartLinksPage = React.lazy(() => import("./components/smartLinks/PublicSmartLinksPage"));
 const LazySmartLinksManagerView = React.lazy(() => import("./components/smartLinks/SmartLinksManagerView"));
 const LazyIntegrationsHubView = React.lazy(() => import("./components/automation/IntegrationsHubView"));
