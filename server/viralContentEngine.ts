@@ -19,7 +19,8 @@ export type QuickRewriteAction =
   | "spicier"
   | "shorter"
   | "more_replyable"
-  | "more_entertaining";
+  | "more_entertaining"
+  | "improve_discovery";
 
 export type PrimaryIntent = "teach" | "entertain" | "inspire" | "connect" | "story" | "sell";
 export type ReplyType = "choice" | "experience" | "example" | "disagreement" | "question" | "story";
@@ -529,7 +530,8 @@ export function normalizeQuickRewriteAction(raw: unknown): QuickRewriteAction {
     val === "spicier" ||
     val === "shorter" ||
     val === "more_replyable" ||
-    val === "more_entertaining"
+    val === "more_entertaining" ||
+    val === "improve_discovery"
   ) {
     return val;
   }
@@ -562,6 +564,8 @@ export function getQuickRewriteInstruction(action?: QuickRewriteAction | string)
       return "Rewrite this draft to maximize REPLIES on Meta Threads: keep the educational insight and solution step, tighten the setup, and transform the ending into an irresistible 5-second reply magnet (a specific either/or choice, fill-in-the-blank, experience prompt, or concrete question — never 'Thoughts?' or 'Agree?').";
     case "more_entertaining":
       return "Rewrite this draft to be MORE ENTERTAINING and better worded: upgrade bland verbs to vivid everyday language, improve rhythm and comedic/dramatic line-break timing, add warmth and voice energy so it makes the reader smile and feel understood, and preserve 100% factual truth.";
+    case "improve_discovery":
+      return "IMPROVE DISCOVERY rewrite: analyze the existing post's intended audience, clarify the core subject in the opening line, weave 1–2 natural searchable audience phrases only where they increase specificity, remove filler and repetition, preserve the creator's exact meaning, facts, and authentic voice, stay strictly <= characterLimit per part, and NEVER add hashtag blocks, robotic SEO jargon, fabricated stats, or internal metadata labels.";
     case "optimize":
     default:
       return "Apply the Solution-Led Happiness-First quality standard (Recognition -> Revelation -> Result -> Invitation; Reader Happiness 25%, Educational 20%, Solution Path 20%, Inspiration 15%, Engagement/Reply 10%, Offer Fit 10%): sharpen the hook, pass the Specificity Lock with a concrete example or next step, include a specific reply path, preserve factual accuracy, keep every part <= characterLimit, match hook to exact start of threadParts[0], and provide honest realistic 1-100 quality scores with one actionable tip.";
