@@ -93,7 +93,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
   }, [oauthRequestId, approveActionToken]);
 
   const handleConfirmApproval = async () => {
-    if (!approveActionToken) return;
+    if (!approveActionToken || status?.pendingApproval?.approvalPayload === undefined) return;
     setConfirmingAction(true);
     setError("");
     try {
@@ -219,6 +219,9 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
             <p className="text-xs text-text-secondary">
               {status.pendingApproval.previewSummary || "Review this action requested via ChatGPT before confirming."}
             </p>
+            {status.pendingApproval.approvalPayload !== undefined ? (
+              <pre className="whitespace-pre-wrap break-all text-xs text-text-primary rounded-xl border border-border-primary p-3">{JSON.stringify(status.pendingApproval.approvalPayload, null, 2)}</pre>
+            ) : <p role="alert" className="text-xs text-text-secondary">Full action details unavailable. Request a fresh preview before confirming.</p>}
             {status.pendingApproval.userConfirmed ? (
               <div className="text-xs font-bold text-emerald-400">
                 Confirmed at {status.pendingApproval.confirmedAt}. You may return to ChatGPT to complete execution.
