@@ -1,5 +1,9 @@
 # Next Session Entry Point
 
+## Interactive creator guides · 2026-12-28
+
+Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
+
 ## Discovery phase 1 · 2026-12-28 · PR #179
 
 Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.py. Production baseline found 39 public pages with readable HTML after redirects, three directory redirects and missing pricing offers. Simulated four crawler agents on three core pages. Generated offers passed a local comparison with production HTML and a wrong amount was detected. Level 1 full build and Level 2 full suite pending CI. Levels 3–6 unverified for this patch. No deployment. Next verify /tools, /academy and /guides directly return 200 on preview, then rerun python3 scripts/check_discovery.py after approved rollout. Check actual Google and Bing URL inspection reports separately.
@@ -28,3 +32,8 @@ Updated four existing URLs for the planner, scheduler, automation guide and Buff
    - Live GCP Cloud Tasks OIDC worker execution for ProductWorks (remains in honest client-driven advance fallback until verified).
    - Live physical iOS Safari / Android Chrome installed-PWA Google OAuth verification (Prompt 27).
    - Meta App Review live approval & post-approval OAuth verification.
+
+
+## Creator acquisition pages · 2026-12-28
+
+Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.
