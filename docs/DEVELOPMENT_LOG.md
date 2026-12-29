@@ -33,6 +33,10 @@ Update the Cloud Run production variable/secret named `THREADS_APP_SECRET` with 
 
 ---
 
+## ChatGPT guides · 2026-12-28
+
+Two guides cover Windsor.ai account linking and manual transfer of ChatGPT drafts to the ThreadsWorks calendar. Keep the distinction until native account linking and scheduling are verified. Check both guide URLs and setup links at preview.
+
 ## Session 1 — 2026-12-01 (Google Antigravity — Master Handoff, Phase 1 Audit & Phase 2 Persistent Memory)
 
 ### Running Report
