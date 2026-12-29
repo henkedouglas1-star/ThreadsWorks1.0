@@ -257,37 +257,49 @@ export function ContentPaysUsHome({
   };
 
   return (
-    <div className="divide-y divide-slate-200/80 dark:divide-zinc-800/80">
-      {/* 1. HERO SECTION — Customer Outcome First */}
-      <section className="relative overflow-hidden">
+    <div className="divide-y divide-border-secondary">
+      {/* 1. HERO SECTION — Brand System V2 Atmospheric Mesh + Precision Grid + Product Preview */}
+      <section className="relative overflow-hidden tw-surface-mesh">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_75%_60%_at_50%_-10%,rgba(79,70,229,0.12),transparent_70%)] dark:bg-[radial-gradient(ellipse_75%_60%_at_50%_-10%,rgba(99,102,241,0.22),transparent_70%)]"
+          className="pointer-events-none absolute inset-0 tw-texture-grid opacity-70 [mask-image:radial-gradient(ellipse_75%_65%_at_50%_15%,#000_35%,transparent_100%)]"
         />
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-20 sm:pt-24 sm:pb-28">
+        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-18 sm:pt-22 sm:pb-24">
           <div className="cpu-center max-w-3xl mx-auto">
-            <p className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-indigo-700 dark:text-indigo-400">
-              ContentPaysUs · Home of ThreadsWorks
-            </p>
+            <div className="inline-flex items-center gap-2 rounded-full border border-brand-border bg-brand-surface px-3.5 py-1 text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-brand-text-strong">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#22D3EE]" aria-hidden="true" />
+              <span>ContentPaysUs · Home of ThreadsWorks</span>
+            </div>
 
-            <h1 className="mt-5 text-[clamp(2.5rem,5.2vw,4.25rem)] font-bold tracking-tight text-slate-950 dark:text-white leading-[1.06]">
-              Turn your ideas into Threads content.
+            <h1 className="mt-6 font-display text-[clamp(2.5rem,5.4vw,4.5rem)] font-extrabold tracking-[-0.03em] text-slate-950 dark:text-white leading-[1.04]">
+              Turn your ideas into{" "}
+              <span className="tw-text-gradient-signature">Threads content.</span>
             </h1>
 
-            <p className="mt-6 text-lg sm:text-xl leading-relaxed text-slate-700 dark:text-zinc-300 max-w-2xl">
-              Create, organize, schedule, and publish your content with one AI-powered workspace.
+            <p className="mt-6 text-lg sm:text-xl leading-relaxed text-slate-600 dark:text-[#A7B0C0] max-w-2xl">
+              Create, organize, schedule, and publish your content with one AI-powered workspace built for creators.
             </p>
 
-            <p className="mt-3 text-sm sm:text-base font-medium text-slate-500 dark:text-zinc-400">
-              Create · Organize · Publish
-            </p>
+            {/* Core 6-Step Creator Workflow Strip */}
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-xs font-mono font-medium text-slate-500 dark:text-[#8994A8]">
+              {["Idea", "Create", "Organize", "Schedule", "Publish", "Improve"].map((step, idx, arr) => (
+                <React.Fragment key={step}>
+                  <span className="rounded-md bg-bg-card/85 border border-border-primary px-2 py-0.5 text-text-secondary">
+                    {step}
+                  </span>
+                  {idx < arr.length - 1 && (
+                    <span aria-hidden="true" className="text-indigo-500 dark:text-indigo-400">→</span>
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
 
-            <div className="mt-9 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3.5">
+            <div className="mt-9 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3.5">
               <a
                 href={isAuthenticated ? "/workspace" : "/?auth=signup"}
                 onClick={handlePrimaryCta}
                 id="hero-get-started-cta"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white transition-colors"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 px-6 py-3.5 rounded-[12px] text-sm font-bold tw-surface-satin text-white"
               >
                 {isAuthenticated ? "Open Your Workspace" : THREADSWORKS_PLAN_CONFIG.free.ctaLabel}
                 <ArrowRight className="h-4 w-4" />
@@ -296,70 +308,136 @@ export function ContentPaysUsHome({
                 href={THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly}
                 onClick={handleStartProTrial}
                 id="hero-start-pro-trial-cta"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg text-sm font-semibold border border-indigo-300 dark:border-indigo-500/60 bg-indigo-50/80 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 px-6 py-3.5 rounded-[12px] text-sm font-bold border border-brand-border bg-brand-surface hover:bg-brand-surface-hover text-brand-text-strong transition-colors"
               >
                 {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
               </a>
               <a
                 href="/ai-threads-post-generator"
                 onClick={(e) => handleLink(e, "/ai-threads-post-generator")}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-lg text-sm font-semibold border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 px-5 py-3.5 rounded-[12px] text-sm font-semibold border border-border-primary bg-bg-card hover:bg-bg-card-hover text-text-primary transition-colors"
               >
                 Explore ThreadsWorks
               </a>
             </div>
 
-            <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-zinc-400">
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-[#A7B0C0]">
               <span className="inline-flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
-                <strong className="font-semibold text-slate-900 dark:text-zinc-200">ThreadsWorks:</strong> Available today ({THREADSWORKS_PLAN_CONFIG.free.shortAllowanceLabel})
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                <strong className="font-semibold text-text-primary">ThreadsWorks:</strong> Available today ({THREADSWORKS_PLAN_CONFIG.free.shortAllowanceLabel})
               </span>
 
               <a
                 href="/create"
                 onClick={(e) => handleLink(e, "/create")}
-                className="font-semibold text-indigo-700 dark:text-indigo-400 hover:underline underline-offset-4 inline-flex items-center gap-1"
+                className="font-semibold text-brand-text hover:underline underline-offset-4 inline-flex items-center gap-1"
               >
                 Existing ThreadsWorks user? Launch Workspace <ArrowRight className="h-3 w-3" />
               </a>
+            </div>
+          </div>
+
+          {/* Realistic Product Workspace Preview Card (Verified Capabilities Only) */}
+          <div className="mt-12 sm:mt-16 max-w-4xl mx-auto">
+            <div className="rounded-2xl tw-surface-elevated overflow-hidden">
+              <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border-primary bg-bg-sidebar/80">
+                <div className="flex items-center gap-1.5" aria-hidden="true">
+                  <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-zinc-700" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-zinc-700" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-zinc-700" />
+                </div>
+                <span className="font-mono text-[11px] text-text-muted truncate">
+                  threadsworks.com/create · AI Writing Studio
+                </span>
+                <span className="rounded-full bg-brand-surface border border-brand-border px-2 py-0.5 text-[10px] font-bold text-brand-text-strong whitespace-nowrap">
+                  Brand Voice Active
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-border-primary">
+                <div className="md:col-span-5 p-5 space-y-3 bg-bg-card">
+                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-brand-text">
+                    1 · Creator Prompt
+                  </p>
+                  <div className="rounded-xl border border-border-primary bg-bg-input p-3.5 text-xs sm:text-sm text-text-primary leading-relaxed">
+                    Share a practical framework for turning one customer question into a week of useful Threads posts.
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    <span className="rounded-lg bg-brand-surface text-brand-text-strong px-2.5 py-1 font-semibold">
+                      Voice: Direct & Clear
+                    </span>
+                    <span className="rounded-lg bg-bg-card-hover text-text-secondary px-2.5 py-1 font-medium">
+                      Single Post + First Reply
+                    </span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-7 p-5 space-y-3 tw-surface-ai border-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-brand-text">
+                      2 · Voice-Preserved Output
+                    </p>
+                    <span className="font-mono text-[11px] text-text-muted tabular-nums">
+                      268 / 500 chars
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-border-primary bg-bg-card p-4 space-y-2.5 text-xs sm:text-sm text-text-primary leading-relaxed">
+                    <p className="font-semibold">
+                      One real customer question is worth more than a month of generic content prompts.
+                    </p>
+                    <p className="text-text-secondary">
+                      Break it into three angles: the misconception behind the question, the simplest step-by-step fix, and the exact checklist they can use today.
+                    </p>
+                    <p className="text-text-secondary">
+                      Which question do people in your niche ask you over and over?
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+                    <span>Ready for Content Library · Auto-Schedule Calendar</span>
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      Official Meta Threads Publishing
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
       {/* 1B. FREE VS PRO PLANS — Canonical Allowances & 7-Day Pro Trial */}
-      <section id="plans" className="bg-[#fafaf9] dark:bg-[#0e0e13]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-18">
+      <section id="plans" className="tw-surface-matte">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
           <div className="max-w-2xl">
-            <p className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-indigo-700 dark:text-indigo-400">
+            <p className="font-mono text-xs font-semibold uppercase tracking-[0.14em] text-brand-text">
               Simple, Transparent Plans
             </p>
-            <h2 className="mt-2.5 text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
+            <h2 className="mt-2.5 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
               Start Free or Try ThreadsWorks Pro Free for 7 Days
             </h2>
           </div>
 
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* FREE CARD */}
-            <article className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111116] p-6 sm:p-7 flex flex-col justify-between gap-6">
+            <article className="rounded-2xl tw-surface-elevated p-6 sm:p-7 flex flex-col justify-between gap-6">
               <div>
-                <p className="font-mono text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                <p className="font-mono text-xs font-bold uppercase tracking-wider text-text-muted">
                   {THREADSWORKS_PLAN_CONFIG.free.name}
                 </p>
-                <p className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+                <p className="mt-2 font-display text-3xl font-extrabold tracking-tight text-text-primary tabular-nums">
                   {THREADSWORKS_PLAN_CONFIG.free.priceLabel}
                 </p>
-                <ul className="mt-5 space-y-2.5 text-sm text-slate-700 dark:text-zinc-300">
+                <ul className="mt-5 space-y-2.5 text-sm text-text-secondary">
                   <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <Check className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel}</span>
                   </li>
                   <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <Check className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{THREADSWORKS_PLAN_CONFIG.free.dailyScheduleLabel}</span>
                   </li>
                   <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <Check className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{THREADSWORKS_PLAN_CONFIG.free.creditCardDisclosure}</span>
                   </li>
                 </ul>
@@ -367,37 +445,37 @@ export function ContentPaysUsHome({
               <a
                 href={isAuthenticated ? "/workspace" : "/?auth=signup"}
                 onClick={handlePrimaryCta}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-zinc-700 bg-slate-900 dark:bg-zinc-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 dark:hover:bg-zinc-700 transition-colors"
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[11px] border border-border-primary bg-slate-900 dark:bg-zinc-800 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 transition-opacity"
               >
                 {THREADSWORKS_PLAN_CONFIG.free.ctaLabel}
               </a>
             </article>
 
             {/* PRO CARD */}
-            <article className="rounded-2xl border-2 border-indigo-500/70 dark:border-indigo-500/60 bg-white dark:bg-[#111116] p-6 sm:p-7 flex flex-col justify-between gap-6">
+            <article className="rounded-2xl tw-surface-ai border-2 border-indigo-500/60 dark:border-indigo-400/60 p-6 sm:p-7 flex flex-col justify-between gap-6">
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="font-mono text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+                  <p className="font-mono text-xs font-bold uppercase tracking-wider text-brand-text">
                     PRO
                   </p>
-                  <span className="rounded-full bg-indigo-100 dark:bg-indigo-950/80 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                  <span className="rounded-full tw-gradient-pro px-2.5 py-0.5 text-[11px] font-bold text-white shadow-xs">
                     {THREADSWORKS_PLAN_CONFIG.pro.trialLabel}
                   </span>
                 </div>
-                <p className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+                <p className="mt-2 font-display text-3xl font-extrabold tracking-tight text-text-primary tabular-nums">
                   {THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}
                 </p>
-                <ul className="mt-5 space-y-2.5 text-sm text-slate-700 dark:text-zinc-300">
+                <ul className="mt-5 space-y-2.5 text-sm text-text-secondary">
                   <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <Check className="h-4 w-4 text-indigo-500 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{THREADSWORKS_PLAN_CONFIG.pro.trialLabel}</span>
                   </li>
                   <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <Check className="h-4 w-4 text-indigo-500 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>Unlimited generated posts, subject to existing usage safeguards</span>
                   </li>
                   <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                    <Check className="h-4 w-4 text-indigo-500 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>All existing Pro features</span>
                   </li>
                 </ul>
@@ -406,11 +484,11 @@ export function ContentPaysUsHome({
                 <a
                   href={THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly}
                   onClick={handleStartProTrial}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400 px-5 py-2.5 text-sm font-semibold text-white transition-colors"
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[11px] tw-surface-satin px-5 py-2.5 text-sm font-bold text-white"
                 >
                   {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
                 </a>
-                <p className="text-[11px] leading-snug text-slate-600 dark:text-zinc-400">
+                <p className="text-[11px] leading-snug text-text-muted">
                   {THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure}
                 </p>
               </div>
