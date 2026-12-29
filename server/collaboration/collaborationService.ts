@@ -50,6 +50,7 @@ export function createCollaborationItem(
     internalNotes?: string;
   }
 ): CollaborationItem {
+  if (store.listByOwner(ownerUid).length >= 20) throw new Error("Collaboration storage limit reached.");
   const title = String(input.title || "").trim().slice(0, 140);
   const contentText = String(input.contentText || "").trim().slice(0, 2000);
   const collaboratorUsername = String(input.collaboratorUsername || "")
@@ -113,7 +114,7 @@ export function transitionCollaborationStatus(
   }
 
   const now = new Date().toISOString();
-  const comments = [...item.comments];
+  const comments = [...item.comments].slice(-9);
   if (options?.comment?.trim()) {
     comments.push({
       id: `cmt_${crypto.randomBytes(5).toString("hex")}`,
@@ -130,7 +131,8 @@ export function transitionCollaborationStatus(
   let scheduledFor = item.scheduledFor;
 
   if (action === "send_invitation") {
-    nextStatus = "invitation_sent";
+    // This is an owner-maintained record, not an external invitation delivery.
+    nextStatus = "manual_action_required";
   } else if (action === "request_approval") {
     nextStatus = "awaiting_approval";
   } else if (action === "request_revision") {
@@ -147,11 +149,10 @@ export function transitionCollaborationStatus(
     }
     scheduledFor = options?.scheduledFor || item.scheduledFor || new Date(Date.now() + 3600_000).toISOString();
     // Never simulate native co-author publishing when unsupported by Meta Threads API
-    nextStatus =
-      item.collaborationType === "co_authored_post" && !item.nativeApiSupported
-        ? "manual_action_required"
-        : "scheduled";
+    nextStatus = "manual_action_required";
   }
+
+  else throw new Error("Invalid collaboration action.");
 
   return store.save({
     ...item,

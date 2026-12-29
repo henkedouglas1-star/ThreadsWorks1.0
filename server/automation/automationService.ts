@@ -38,6 +38,16 @@ export class AutomationStore {
   private posts = new Map<string, AutomationDraftOrScheduledPost>();
   private idempotencyMap = new Map<string, any>();
 
+  snapshot(uid: string) {
+    return { keys: this.listKeys(uid), webhooks: this.listWebhooks(uid), logs: this.listLogs(uid) };
+  }
+  hydrate(data: ReturnType<AutomationStore["snapshot"]>) {
+    for (const key of data.keys || []) this.saveKey(key);
+    for (const wh of data.webhooks || []) this.saveWebhook(wh);
+    this.logs = data.logs || [];
+    return this;
+  }
+
   saveKey(rec: ScopedApiKeyRecord) {
     this.keys.set(rec.id, rec);
     return rec;
@@ -107,6 +117,9 @@ export function createScopedApiKey(
   name: string,
   scopes: ApiKeyScope[]
 ): { record: ScopedApiKeyRecord; plaintextKey: string } {
+  if (store.listKeys(ownerUid).length >= 100) throw new Error("API key limit reached.");
+  const allowed = new Set(["drafts:write", "posts:schedule", "posts:read", "smart_links:write"]);
+  if (!Array.isArray(scopes) || scopes.some(scope => !allowed.has(scope))) throw new Error("Unsupported API key scope.");
   const rawSecret = `tw_live_${crypto.randomBytes(24).toString("base64url")}`;
   const record: ScopedApiKeyRecord = {
     id: `key_${crypto.randomBytes(6).toString("hex")}`,
@@ -129,7 +142,7 @@ export function rotateScopedApiKey(
   keyId: string
 ): { record: ScopedApiKeyRecord; plaintextKey: string } | null {
   const existing = store.getKey(keyId);
-  if (!existing || existing.ownerUid !== ownerUid) return null;
+  if (!existing || existing.ownerUid !== ownerUid || existing.revoked) return null;
   store.saveKey({ ...existing, revoked: true });
   return createScopedApiKey(store, ownerUid, existing.name, existing.scopes);
 }
@@ -203,9 +216,12 @@ export function registerWebhookSubscription(
     platformHint?: WebhookSubscription["platformHint"];
   }
 ): WebhookSubscription {
+  if (store.listWebhooks(ownerUid).length >= 10) throw new Error("Webhook subscription limit reached.");
   const check = validateSafeExternalUrl(input.targetUrl);
   if (!check.ok) throw new Error(check.error);
-  const events = Array.isArray(input.events) && input.events.length > 0 ? input.events : ["post.published" as const];
+  if (!isApprovedWebhookDestination(check.url)) throw new Error("Webhook destinations currently require an HTTPS Zapier or Make hook.");
+  const events = Array.isArray(input.events) && input.events.length > 0 ? Array.from(new Set(input.events)) : ["post.scheduled" as const];
+  if (events.some(e => !["draft.created", "post.scheduled", "smart_link.created"].includes(e))) throw new Error("Unsupported webhook event.");
   const wh: WebhookSubscription = {
     id: `wh_${crypto.randomBytes(6).toString("hex")}`,
     ownerUid,
@@ -223,6 +239,15 @@ export function registerWebhookSubscription(
  * Prepares signed outbound webhook deliveries for all active subscriptions
  * listening to `event` and logs execution history.
  */
+// Restrict initial outbound delivery to provider-controlled hook domains. Custom/n8n
+// targets remain disabled until a DNS-pinned, public-address-only transport is available.
+export function isApprovedWebhookDestination(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port &&
+      (url.hostname === "hooks.zapier.com" || /^hook(?:\.[a-z0-9-]+)?\.make\.com$/.test(url.hostname));
+  } catch { return false; }
+}
 export async function emitAutomationTrigger(
   store: AutomationStore,
   ownerUid: string,
@@ -239,13 +264,14 @@ export async function emitAutomationTrigger(
     const timestamp = String(Math.floor(Date.now() / 1000));
     const payloadJson = JSON.stringify({ event, timestamp, data });
     const signature = signWebhookPayload(wh.signingSecret, timestamp, payloadJson);
-    let status: "succeeded" | "failed" = "succeeded";
-    let httpStatus = 200;
+    let status: "succeeded" | "failed" = "failed";
+    let httpStatus = 0;
 
-    if (options?.deliverHttp) {
+    if (options?.deliverHttp && isApprovedWebhookDestination(wh.targetUrl)) {
       try {
         const res = await fetch(wh.targetUrl, {
           method: "POST",
+          redirect: "error",
           headers: {
             "Content-Type": "application/json",
             "X-ThreadsWorks-Event": event,
@@ -256,7 +282,7 @@ export async function emitAutomationTrigger(
           signal: AbortSignal.timeout(5000),
         });
         httpStatus = res.status;
-        if (!res.ok) status = "failed";
+        status = res.ok ? "succeeded" : "failed";
       } catch {
         status = "failed";
         httpStatus = 0;

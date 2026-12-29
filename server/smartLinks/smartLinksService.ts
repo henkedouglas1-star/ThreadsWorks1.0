@@ -45,50 +45,90 @@ export class InMemorySmartLinksStore implements SmartLinksStore {
   }
 }
 
+/** The transaction-scoped adapter defers all writes until the callback has completed,
+ * so Firestore can retry concurrent profile edits and analytics without resurrecting links. */
 export class FirestoreSmartLinksStore implements SmartLinksStore {
-  private fallback = new InMemorySmartLinksStore();
-
   constructor(private db: Firestore | null) {}
 
+  private database(): Firestore {
+    if (!this.db) throw new Error("Smart Links storage is unavailable.");
+    return this.db;
+  }
+
   async getByOwner(uid: string): Promise<SmartLinksProfile | null> {
-    if (this.db) {
-      try {
-        const snap = await this.db.collection(COLLECTION).doc(uid).get();
-        if (snap.exists) return snap.data() as SmartLinksProfile;
-      } catch {
-        // fallback below
-      }
-    }
-    return this.fallback.getByOwner(uid);
+    const snap = await this.database().collection(COLLECTION).doc(uid).get();
+    return snap.exists ? snap.data() as SmartLinksProfile : null;
   }
 
   async getByUsername(username: string): Promise<SmartLinksProfile | null> {
-    const clean = normalizeSmartLinksUsername(username);
-    if (this.db) {
-      try {
-        const snap = await this.db
-          .collection(COLLECTION)
-          .where("username", "==", clean)
-          .limit(1)
-          .get();
-        if (!snap.empty) return snap.docs[0].data() as SmartLinksProfile;
-      } catch {
-        // fallback below
-      }
-    }
-    return this.fallback.getByUsername(clean);
+    return this.transact(store => store.getByUsername(username));
   }
 
   async save(profile: SmartLinksProfile): Promise<SmartLinksProfile> {
-    await this.fallback.save(profile);
-    if (this.db) {
-      try {
-        await this.db.collection(COLLECTION).doc(profile.ownerUid).set(profile, { merge: true });
-      } catch (err) {
-        console.warn("[SmartLinksStore] Firestore save warning:", (err as any)?.message || err);
+    return this.transact(store => store.save(profile));
+  }
+
+  async transact<T>(work: (store: SmartLinksStore) => Promise<T>): Promise<T> {
+    const db = this.database();
+    return db.runTransaction(async tx => {
+      const pending = new Map<string, SmartLinksProfile>();
+      const original = new Map<string, SmartLinksProfile | null>();
+      const profiles = db.collection(COLLECTION);
+      const usernames = db.collection("smart_links_usernames");
+      const getByOwner = async (uid: string) => {
+        if (pending.has(uid)) return pending.get(uid)!;
+        if (!original.has(uid)) {
+          const snap = await tx.get(profiles.doc(uid));
+          original.set(uid, snap.exists ? snap.data() as SmartLinksProfile : null);
+        }
+        return original.get(uid) || null;
+      };
+      const getByUsername = async (username: string) => {
+        const clean = normalizeSmartLinksUsername(username);
+        if (!clean) return null;
+        for (const p of pending.values()) if (p.username === clean) return p;
+        const lock = await tx.get(usernames.doc(clean));
+        if (lock.exists) {
+          const p = await getByOwner(lock.data()!.ownerUid);
+          return p?.username === clean ? p : null;
+        }
+        // Migrate previously saved profiles without a reservation, without guessing.
+        const query = await tx.get(profiles.where("username", "==", clean).limit(2));
+        if (query.size > 1) throw new Error("Smart Links username ownership is ambiguous.");
+        return query.empty ? null : getByOwner(query.docs[0].id);
+      };
+      const store: SmartLinksStore = {
+        getByOwner, getByUsername,
+        save: async p => {
+          await getByOwner(p.ownerUid);
+          pending.set(p.ownerUid, p);
+          return p;
+        },
+      };
+      const result = await work(store);
+      const reservations: Array<{ uid: string; next: string; previous?: string }> = [];
+      for (const [uid, p] of pending) {
+        const previous = original.get(uid)?.username;
+        const lock = await tx.get(usernames.doc(p.username));
+        if (lock.exists && lock.data()!.ownerUid !== uid) throw new Error("That Smart Links username is already taken.");
+        if (!lock.exists) {
+          const legacy = await tx.get(profiles.where("username", "==", p.username).limit(2));
+          if (legacy.docs.some(doc => doc.id !== uid)) throw new Error("That Smart Links username is already taken.");
+        }
+        if (previous && previous !== p.username) {
+          const oldLock = await tx.get(usernames.doc(previous));
+          if (oldLock.data()?.ownerUid === uid) reservations.push({ uid, next: p.username, previous });
+          else reservations.push({ uid, next: p.username });
+        } else reservations.push({ uid, next: p.username });
       }
-    }
-    return profile;
+      for (const {uid, next, previous} of reservations) {
+        if (previous) tx.delete(usernames.doc(previous));
+        tx.set(usernames.doc(next), { ownerUid: uid });
+        // JSON round trip removes optional undefined fields (Firestore rejects them).
+        tx.set(profiles.doc(uid), JSON.parse(JSON.stringify(pending.get(uid))));
+      }
+      return result;
+    });
   }
 }
 
@@ -106,6 +146,7 @@ export async function upsertSmartLinksProfile(
   },
   isProOrBundle: boolean
 ): Promise<SmartLinksProfile> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => upsertSmartLinksProfile(inner, ownerUid, input, isProOrBundle));
   const existing = await store.getByOwner(ownerUid);
   const caps = resolveAutomationCollabCapabilities(isProOrBundle);
 
@@ -176,6 +217,7 @@ export async function addSmartLink(
   },
   isProOrBundle: boolean
 ): Promise<{ profile: SmartLinksProfile; link: SmartLinkItem; deduplicated: boolean }> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => addSmartLink(inner, ownerUid, input, isProOrBundle));
   const urlCheck = validateSafeExternalUrl(input.url);
   if (!urlCheck.ok) throw new Error(urlCheck.error);
 
@@ -194,6 +236,7 @@ export async function addSmartLink(
   }
 
   const caps = resolveAutomationCollabCapabilities(isProOrBundle);
+  if (profile.links.length >= 250) throw new Error("Smart Links storage limit reached. Delete unused links first.");
   const activeCount = profile.links.filter((l) => l.status === "active").length;
   const desiredStatus = input.activateImmediately === false ? "pending_publish" : "active";
   if (desiredStatus === "active" && activeCount >= caps.maxActiveSmartLinks) {
@@ -237,6 +280,7 @@ export async function activateSmartLinkForPublishedPost(
   ownerUid: string,
   sourcePostId: string
 ): Promise<SmartLinkItem | null> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => activateSmartLinkForPublishedPost(inner, ownerUid, sourcePostId));
   const profile = await store.getByOwner(ownerUid);
   if (!profile) return null;
   let activated: SmartLinkItem | null = null;
@@ -257,8 +301,12 @@ export async function updateSmartLink(
   store: SmartLinksStore,
   ownerUid: string,
   linkId: string,
-  patch: Partial<Pick<SmartLinkItem, "title" | "url" | "description" | "pinned" | "order" | "status" | "ctaLabel">>
+  patch: Partial<Pick<SmartLinkItem, "title" | "url" | "description" | "pinned" | "order" | "status" | "ctaLabel">>,
+  isProOrBundle = false
 ): Promise<SmartLinksProfile> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => updateSmartLink(inner, ownerUid, linkId, patch, isProOrBundle));
+  if (patch.status !== undefined && !["active", "pending_publish", "hidden", "archived"].includes(patch.status)) throw new Error("Invalid link status.");
+  if (patch.order !== undefined && !Number.isFinite(Number(patch.order))) throw new Error("Invalid link order.");
   const profile = await store.getByOwner(ownerUid);
   if (!profile) throw new Error("Smart Links profile not found.");
 
@@ -286,6 +334,7 @@ export async function updateSmartLink(
     };
   });
   if (!found) throw new Error("Smart Link not found.");
+  if (nextLinks.filter(l => l.status === "active").length > resolveAutomationCollabCapabilities(isProOrBundle).maxActiveSmartLinks && patch.status === "active") throw new Error("Active Smart Links limit reached.");
   return store.save({ ...profile, links: nextLinks, updatedAt: now });
 }
 
@@ -294,6 +343,7 @@ export async function deleteSmartLink(
   ownerUid: string,
   linkId: string
 ): Promise<SmartLinksProfile> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => deleteSmartLink(inner, ownerUid, linkId));
   const profile = await store.getByOwner(ownerUid);
   if (!profile) throw new Error("Smart Links profile not found.");
   const nextLinks = profile.links.filter((l) => l.id !== linkId);
@@ -308,7 +358,8 @@ export async function recordPublicSmartLinksVisit(
   store: SmartLinksStore,
   username: string,
   meta: { visitorFingerprint?: string; referrerHost?: string; utmCampaign?: string }
-) {
+): Promise<any> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => recordPublicSmartLinksVisit(inner, username, meta));
   const profile = await store.getByUsername(username);
   if (!profile) return null;
 
@@ -319,16 +370,16 @@ export async function recordPublicSmartLinksVisit(
     new Set([...(profile.analytics.uniqueVisitorHashes || []), ...(visitorHash ? [visitorHash] : [])])
   ).slice(-500);
 
-  const referrers = { ...(profile.analytics.referrers || {}) };
+  const referrers: Record<string, number> = Object.assign(Object.create(null), profile.analytics.referrers || {});
   if (meta.referrerHost) {
     const key = meta.referrerHost.slice(0, 60);
-    referrers[key] = (referrers[key] || 0) + 1;
+    if (Object.prototype.hasOwnProperty.call(referrers, key) || Object.keys(referrers).length < 100) referrers[key] = (referrers[key] || 0) + 1;
   }
 
-  const utmCampaigns = { ...(profile.analytics.utmCampaigns || {}) };
+  const utmCampaigns: Record<string, number> = Object.assign(Object.create(null), profile.analytics.utmCampaigns || {});
   if (meta.utmCampaign) {
     const key = meta.utmCampaign.slice(0, 60);
-    utmCampaigns[key] = (utmCampaigns[key] || 0) + 1;
+    if (Object.prototype.hasOwnProperty.call(utmCampaigns, key) || Object.keys(utmCampaigns).length < 100) utmCampaigns[key] = (utmCampaigns[key] || 0) + 1;
   }
 
   const updated: SmartLinksProfile = {
@@ -363,6 +414,7 @@ export async function recordSmartLinkClick(
   username: string,
   linkId: string
 ): Promise<{ redirectUrl: string } | null> {
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => recordSmartLinkClick(inner, username, linkId));
   const profile = await store.getByUsername(username);
   if (!profile) return null;
   const target = profile.links.find((l) => l.id === linkId && l.status === "active");

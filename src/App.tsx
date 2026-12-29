@@ -1880,6 +1880,28 @@ function AppContent() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  if (legalPath.startsWith("/share/")) {
+    const shareId = legalPath.slice("/share/".length);
+    return (
+      <Suspense fallback={null}>
+        <LazyPublicSharePreviewPage shareId={shareId} onNavigate={navigateRoot} />
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/support" || legalPath === "/admin/support") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazySupportPortalView
+            mode={legalPath === "/admin/support" ? "admin" : "customer"}
+            onNavigate={navigateRoot}
+          />
+        </div>
+      </Suspense>
+    );
+  }
+
   if (legalPath.startsWith("/links/")) {
     const username = legalPath.slice("/links/".length);
     return (
@@ -1919,10 +1941,25 @@ function AppContent() {
     );
   }
 
-  return <MainApp />;
+  return (
+    <>
+      <MainApp />
+      <Suspense fallback={null}>
+        <LazyAskThreadsWorksWidget
+          currentPath={legalPath}
+          isAuthenticated={Boolean(auth.currentUser)}
+          onNavigate={navigateRoot}
+        />
+      </Suspense>
+    </>
+  );
 }
 
 const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connect/ConnectIntegrationsPage"));
+const LazyPublicSharePreviewPage = React.lazy(() => import("./components/sharing/PublicSharePreviewPage"));
+const LazySupportPortalView = React.lazy(() => import("./components/support/SupportPortalView"));
+const LazyAskThreadsWorksWidget = React.lazy(() => import("./components/assistant/AskThreadsWorksWidget"));
+
 const LazyPublicSmartLinksPage = React.lazy(() => import("./components/smartLinks/PublicSmartLinksPage"));
 const LazySmartLinksManagerView = React.lazy(() => import("./components/smartLinks/SmartLinksManagerView"));
 const LazyIntegrationsHubView = React.lazy(() => import("./components/automation/IntegrationsHubView"));

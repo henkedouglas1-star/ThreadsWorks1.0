@@ -8,11 +8,16 @@ import {
 } from "../shared/automationSmartLinksCollabTypes";
 import {
   InMemorySmartLinksStore,
+  FirestoreSmartLinksStore,
+  recordSmartLinkClick,
   activateSmartLinkForPublishedPost,
   addSmartLink,
 } from "../server/smartLinks/smartLinksService";
 import {
   AutomationStore,
+  registerWebhookSubscription,
+  emitAutomationTrigger,
+  isApprovedWebhookDestination,
   signWebhookPayload,
   verifyWebhookSignature,
 } from "../server/automation/automationService";
@@ -128,56 +133,20 @@ test("Versioned /api/v1 HTTP router: entitlements, scoped API key lifecycle, ide
     });
     assert.equal(freeKey.status, 403);
 
-    // 2. Pro user creates API key, schedules post with Idempotency-Key, and deduplicates retry
+    // A valid key authenticates, but without durable Calendar storage scheduling must fail closed.
     const proKeyRes = await fetch(`${base}/api/v1/automation/keys`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer tok_pro" },
-      body: JSON.stringify({ name: "Zapier Live", scopes: ["posts:schedule", "posts:read", "drafts:write"] }),
+      method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer tok_pro"},
+      body:JSON.stringify({name:"Zapier Live", scopes:["posts:schedule","posts:read","drafts:write"]})
     });
     assert.equal(proKeyRes.status, 201);
-    const { key, plaintextKey } = await proKeyRes.json();
-    assert.ok(plaintextKey.startsWith("tw_live_"));
-
-    const sched1 = await fetch(`${base}/api/v1/automation/schedule`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-ThreadsWorks-API-Key": plaintextKey,
-        "Idempotency-Key": "zap-run-001",
-      },
-      body: JSON.stringify({
-        text: "Automated post from Google Sheets via Zapier.",
-        scheduledFor: new Date(Date.now() + 7200_000).toISOString(),
-      }),
-    });
-    assert.equal(sched1.status, 201);
-    const schedData1 = await sched1.json();
-
-    const sched2 = await fetch(`${base}/api/v1/automation/schedule`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-ThreadsWorks-API-Key": plaintextKey,
-        "Idempotency-Key": "zap-run-001",
-      },
-      body: JSON.stringify({
-        text: "Automated post from Google Sheets via Zapier.",
-        scheduledFor: new Date(Date.now() + 7200_000).toISOString(),
-      }),
-    });
-    const schedData2 = await sched2.json();
-    assert.equal(schedData2.deduplicated, true);
-    assert.equal(schedData2.scheduledPosts[0].id, schedData1.scheduledPosts[0].id);
-
-    // Revoking key immediately blocks subsequent requests
-    await fetch(`${base}/api/v1/automation/keys/${key.id}/revoke`, {
-      method: "POST",
-      headers: { Authorization: "Bearer tok_pro" },
-    });
-    const revokedCall = await fetch(`${base}/api/v1/automation/posts/${schedData1.scheduledPosts[0].id}/status`, {
-      headers: { "X-ThreadsWorks-API-Key": plaintextKey },
-    });
-    assert.equal(revokedCall.status, 401);
+    const {key, plaintextKey} = await proKeyRes.json();
+    const headers = {"Content-Type":"application/json","X-ThreadsWorks-API-Key":plaintextKey,"Idempotency-Key":"zap-run-001"};
+    assert.equal((await fetch(`${base}/api/v1/automation/auth`, {headers})).status, 200);
+    const unavailable = await fetch(`${base}/api/v1/automation/schedule`, {method:"POST",headers,body:JSON.stringify({text:"No detached schedule",scheduledFor:new Date(Date.now()+3600000).toISOString()})});
+    assert.equal(unavailable.status, 503);
+    assert.equal(automationStore.listPosts("u_pro").length,0);
+    await fetch(`${base}/api/v1/automation/keys/${key.id}/revoke`,{method:"POST",headers:{Authorization:"Bearer tok_pro"}});
+    assert.equal((await fetch(`${base}/api/v1/automation/auth`,{headers})).status,401);
 
     // 3. Smart Links public page & click tracking
     await fetch(`${base}/api/v1/smart-links/profile`, {
@@ -261,4 +230,22 @@ test("Versioned /api/v1 HTTP router: entitlements, scoped API key lifecycle, ide
     const proAiData = await proAi.json();
     assert.ok(proAiData.plan.collaborationIdeas.length >= 3);
   });
+});
+
+test("configured Firestore fails closed instead of returning a volatile Smart Links profile", async () => {
+  const store = new FirestoreSmartLinksStore(null);
+  await assert.rejects(() => store.getByOwner("owner"), /unavailable/);
+  await assert.rejects(() => addSmartLink(store, "owner", {title:"A",url:"https://example.com"}, true), /unavailable/);
+  await assert.rejects(() => recordSmartLinkClick(store, "owner", "link"), /unavailable/);
+});
+
+test("webhooks do not report success without actual HTTP delivery and restrict destinations", async () => {
+  const store = new AutomationStore();
+  assert.equal(isApprovedWebhookDestination("https://hooks.zapier.com/a"),true);
+  for (const url of ["https://hooks.zapier.com.evil.example/a","http://hooks.zapier.com/a","https://127.0.0.1","https://hooks.zapier.com:444/a","https://user@hooks.zapier.com/a"]) assert.equal(isApprovedWebhookDestination(url),false);
+  registerWebhookSubscription(store,"owner",{targetUrl:"https://hooks.zapier.com/a",events:["post.scheduled"]});
+  const result = await emitAutomationTrigger(store,"owner","post.scheduled",{postId:"abc"});
+  assert.equal(result[0].status,"failed");
+  assert.equal(store.listLogs("owner")[0].httpStatus,0);
+  assert.throws(() => registerWebhookSubscription(store,"owner",{targetUrl:"https://example.com/hook",events:["post.scheduled"]}));
 });

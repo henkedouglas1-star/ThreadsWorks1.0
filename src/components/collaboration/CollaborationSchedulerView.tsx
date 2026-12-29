@@ -94,7 +94,7 @@ export const CollaborationSchedulerView: React.FC<CollaborationSchedulerViewProp
           <div>
             <h1 className="text-2xl font-extrabold text-text-primary">Collaboration Scheduling</h1>
             <p className="text-xs text-text-secondary">
-              Invite collaborators, collect approvals, coordinate campaigns, and schedule approved posts.
+              Prepare collaboration plans, record approvals and coordinate a manual publishing time. No external invitations or posts are sent here.
             </p>
           </div>
         </div>
@@ -218,7 +218,7 @@ export const CollaborationSchedulerView: React.FC<CollaborationSchedulerViewProp
                 onClick={() => handleTransition(item.id, "schedule")}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-primary text-white text-xs font-bold"
               >
-                <Calendar className="w-3.5 h-3.5" /> Schedule
+                <Calendar className="w-3.5 h-3.5" /> Plan time
               </button>
             </div>
           </div>

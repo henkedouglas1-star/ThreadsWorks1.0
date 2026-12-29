@@ -12,6 +12,7 @@ export const IntegrationsHubView: React.FC<IntegrationsHubViewProps> = ({ onNavi
   const [logs, setLogs] = useState<any[]>([]);
   const [newKeyName, setNewKeyName] = useState("Zapier Integration");
   const [revealedKey, setRevealedKey] = useState("");
+  const [revealedWebhookSecret, setRevealedWebhookSecret] = useState("");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [error, setError] = useState("");
 
@@ -62,13 +63,14 @@ export const IntegrationsHubView: React.FC<IntegrationsHubViewProps> = ({ onNavi
       headers: await authHeaders(),
       body: JSON.stringify({
         targetUrl: webhookUrl,
-        events: ["draft.created", "post.scheduled", "post.published", "post.failed", "smart_link.created"],
+        events: ["draft.created", "post.scheduled", "smart_link.created"],
         platformHint: "zapier",
       }),
     });
     const data = await res.json();
     if (!res.ok) setError(data?.error || "Could not create webhook.");
     else {
+      setRevealedWebhookSecret(data.webhook.signingSecret);
       setWebhookUrl("");
       await load();
     }
@@ -162,8 +164,9 @@ export const IntegrationsHubView: React.FC<IntegrationsHubViewProps> = ({ onNavi
         </div>
       </form>
 
+      {revealedWebhookSecret && <div className="text-xs break-all">Save your webhook signing secret (shown once): <code>{revealedWebhookSecret}</code></div>}
       <form onSubmit={addWebhook} className="rounded-2xl border border-border-primary bg-bg-card p-5 space-y-3">
-        <h2 className="text-sm font-bold text-text-primary">Signed Outbound Webhooks</h2>
+        <h2 className="text-sm font-bold text-text-primary">Signed Outbound Webhooks (Zapier / Make)</h2>
         <div className="flex flex-wrap gap-2">
           <input
             type="url"
@@ -181,6 +184,7 @@ export const IntegrationsHubView: React.FC<IntegrationsHubViewProps> = ({ onNavi
           <div key={w.id} className="rounded-xl border border-border-primary p-3 text-xs text-text-secondary">
             <div className="font-bold text-text-primary break-all">{w.targetUrl}</div>
             <div>Events: {w.events.join(", ")}</div>
+            <button type="button" onClick={async () => { const res = await fetch(`/api/v1/automation/webhooks/${w.id}`, {method:"DELETE",headers:await authHeaders()}); if (res.ok) await load(); else setError("Could not remove webhook."); }}>Remove webhook</button>
           </div>
         ))}
       </form>

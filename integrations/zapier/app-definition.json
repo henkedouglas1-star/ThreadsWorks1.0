@@ -1,27 +1,60 @@
 {
   "name": "ThreadsWorks",
   "version": "1.0.0",
-  "marketplaceStatus": "private_webhook_ready_pending_zapier_approval",
+  "marketplaceStatus": "pending_live_acceptance_and_zapier_approval",
   "authentication": {
     "type": "custom",
     "header": "X-ThreadsWorks-API-Key",
-    "testEndpoint": "https://threadsworks.com/api/v1/automation/keys"
+    "testEndpoint": "https://threadsworks.com/api/v1/automation/auth"
   },
   "triggers": [
-    { "key": "draft_created", "event": "draft.created", "label": "New Draft Created" },
-    { "key": "post_scheduled", "event": "post.scheduled", "label": "Post Scheduled" },
-    { "key": "post_published", "event": "post.published", "label": "Post Successfully Published" },
-    { "key": "post_failed", "event": "post.failed", "label": "Post Failed to Publish" },
-    { "key": "content_generated", "event": "content.generated", "label": "New Content Generated" },
-    { "key": "smart_link_created", "event": "smart_link.created", "label": "New Smart Link Created" }
+    {
+      "key": "draft_created",
+      "event": "draft.created",
+      "label": "New Draft Created"
+    },
+    {
+      "key": "post_scheduled",
+      "event": "post.scheduled",
+      "label": "Post Scheduled"
+    },
+    {
+      "key": "smart_link_created",
+      "event": "smart_link.created",
+      "label": "New Smart Link Created"
+    }
   ],
   "actions": [
-    { "key": "create_draft", "method": "POST", "endpoint": "/api/v1/automation/drafts" },
-    { "key": "schedule_post", "method": "POST", "endpoint": "/api/v1/automation/schedule" },
-    { "key": "update_scheduled_post", "method": "PATCH", "endpoint": "/api/v1/automation/schedule/:postId" },
-    { "key": "cancel_scheduled_post", "method": "POST", "endpoint": "/api/v1/automation/schedule/:postId/cancel" },
-    { "key": "get_publishing_status", "method": "GET", "endpoint": "/api/v1/automation/posts/:postId/status" },
-    { "key": "add_smart_link", "method": "POST", "endpoint": "/api/v1/automation/smart-links" }
+    {
+      "key": "create_draft",
+      "method": "POST",
+      "endpoint": "/api/v1/automation/drafts"
+    },
+    {
+      "key": "schedule_post",
+      "method": "POST",
+      "endpoint": "/api/v1/automation/schedule"
+    },
+    {
+      "key": "update_scheduled_post",
+      "method": "PATCH",
+      "endpoint": "/api/v1/automation/schedule/:postId"
+    },
+    {
+      "key": "cancel_scheduled_post",
+      "method": "POST",
+      "endpoint": "/api/v1/automation/schedule/:postId/cancel"
+    },
+    {
+      "key": "get_publishing_status",
+      "method": "GET",
+      "endpoint": "/api/v1/automation/posts/:postId/status"
+    },
+    {
+      "key": "add_smart_link",
+      "method": "POST",
+      "endpoint": "/api/v1/automation/smart-links"
+    }
   ],
   "webhookVerification": {
     "signatureHeader": "X-ThreadsWorks-Signature",
