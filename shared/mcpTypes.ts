@@ -1,0 +1,79 @@
+/**
+ * ThreadsWorks ChatGPT / Remote MCP Integration Phase 1 — Shared Types & Feature Flag
+ *
+ * Feature flag is FAIL-CLOSED by default so production stays safely disabled
+ * until live Preview & MCP Inspector verification completes:
+ *   Server: MCP_SERVER_ENABLED=true
+ *   Client: VITE_MCP_ENABLED=true
+ */
+
+export type McpScope =
+  | "profile:read"
+  | "drafts:read"
+  | "drafts:write"
+  | "content:generate"
+  | "calendar:read"
+  | "schedule:write"
+  | "analytics:read";
+
+export const ALL_MCP_SCOPES: readonly McpScope[] = [
+  "profile:read",
+  "drafts:read",
+  "drafts:write",
+  "content:generate",
+  "calendar:read",
+  "schedule:write",
+  "analytics:read",
+] as const;
+
+export const MCP_SCOPE_DESCRIPTIONS: Record<McpScope, string> = {
+  "profile:read": "Read your Creator Context, brand voice, and subscription allowance (no billing mutations).",
+  "drafts:read": "Read your saved Threads drafts in Content Library.",
+  "drafts:write": "Create and edit Threads drafts in your Content Library.",
+  "content:generate": "Generate Threads posts using your Creator Context and monthly allowance.",
+  "calendar:read": "View your publishing calendar and open scheduling slots.",
+  "schedule:write": "Preview, schedule, and cancel scheduled posts (always requires explicit confirmation).",
+  "analytics:read": "Read your account's Threads post performance analytics.",
+};
+
+export interface McpConnectionSummary {
+  id: string;
+  clientId: string;
+  clientName: string;
+  platform: "chatgpt" | "claude" | "mcp_inspector" | "custom";
+  scopes: McpScope[];
+  status: "active" | "revoked";
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string;
+}
+
+export interface McpActivityLogEntry {
+  id: string;
+  uid: string;
+  clientId: string;
+  toolName: string;
+  status: "ok" | "denied" | "error";
+  latencyMs: number;
+  summary: string;
+  timestamp: string;
+}
+
+export function isMcpEnabled(): boolean {
+  if (typeof process !== "undefined" && process.env) {
+    return String(process.env.MCP_SERVER_ENABLED || "").trim().toLowerCase() === "true";
+  }
+  try {
+    const metaEnv = (import.meta as any)?.env;
+    return Boolean(metaEnv && String(metaEnv.VITE_MCP_ENABLED || "").trim().toLowerCase() === "true");
+  } catch {
+    return false;
+  }
+}
+
+export function getMcpBaseUrl(): string {
+  if (typeof process !== "undefined" && process.env?.MCP_PUBLIC_BASE_URL) {
+    return process.env.MCP_PUBLIC_BASE_URL.replace(/\/+$/, "");
+  }
+  return "https://threadsworks.com";
+}

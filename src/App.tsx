@@ -1856,5 +1856,23 @@ function AppContent() {
     }
   }
 
+  if (legalPath === "/connect") {
+    return (
+      <Suspense fallback={null}>
+        <LazyConnectIntegrationsPage
+          onNavigate={(targetPath) => {
+            if (window.location.pathname !== targetPath) {
+              window.history.pushState(null, "", targetPath);
+            }
+            setLegalPath(normalizeMarketingPath(targetPath));
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   return <MainApp />;
 }
+
+const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connect/ConnectIntegrationsPage"));
