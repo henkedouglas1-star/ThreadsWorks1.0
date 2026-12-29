@@ -285,7 +285,21 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
           }),
         })
       ).json();
-      const accessToken = tokRes.access_token as string;
+      const refresh = (base: string, token: string, clientId = reg.client_id) =>
+        fetch(`${base}/oauth/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token, client_id: clientId }),
+        });
+      assert.equal((await refresh(instanceA, tokRes.refresh_token, "wrong-client")).status, 400);
+      const rotatedResponse = await refresh(instanceA, tokRes.refresh_token);
+      assert.equal(rotatedResponse.status, 200);
+      const rotated = await rotatedResponse.json();
+      assert.notEqual(rotated.access_token, tokRes.access_token);
+      assert.notEqual(rotated.refresh_token, tokRes.refresh_token);
+      assert.equal(rotated.scope, tokRes.scope);
+      assert.equal((await refresh(instanceB, tokRes.refresh_token)).status, 400);
+      const accessToken = rotated.access_token as string;
       assert.ok(accessToken.startsWith("tw_mcp_"));
 
       // 3. Save draft on Instance A -> verify canonical website Content Library doc exists in Firestore `posts`
