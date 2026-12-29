@@ -131,7 +131,7 @@ export function AppHubLauncher({
   return (
     <div className="space-y-6 text-left max-w-full overflow-x-hidden">
       {/* Compact Creator OS Header (Two-Row Mobile / Single-Row Desktop) */}
-      <header className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 p-3.5 sm:p-5 shadow-xs dark:shadow-none space-y-4 min-w-0 max-w-full">
+      <header className="rounded-2xl tw-surface-elevated tw-texture-dots p-3.5 sm:p-5 space-y-4 min-w-0 max-w-full">
         <ResponsiveBrandHeader
           testId="apphub-header"
           brand={<ThreadsWorksLogo variant="full" size="sm" showTagline={false} />}

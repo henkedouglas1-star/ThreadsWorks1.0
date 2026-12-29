@@ -373,10 +373,10 @@ export function UpgradePage({
 
   return (
     <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 pb-24 space-y-10 overflow-x-hidden">
-      {/* Hero Header */}
-      <header className="space-y-4">
+      {/* Hero Header — Brand System V2 Ambient Mesh */}
+      <header className="relative overflow-hidden rounded-3xl tw-surface-elevated tw-surface-mesh p-5 sm:p-8 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/80 dark:bg-indigo-950/40 px-3 py-1 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+          <div className="inline-flex items-center gap-2 rounded-full border border-brand-border bg-brand-surface px-3 py-1 text-xs font-bold text-brand-text-strong">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             <span>ThreadsWorks & ContentPaysUs Memberships</span>
           </div>
@@ -388,7 +388,7 @@ export function UpgradePage({
                 type="button"
                 onClick={() => void loadCommerceData(true)}
                 disabled={refreshing}
-                className="inline-flex items-center gap-1.5 min-h-[36px] rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 min-h-[36px] rounded-xl border border-border-primary bg-bg-card px-3 py-1.5 text-xs font-semibold text-text-secondary hover:bg-bg-card-hover cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
                 <span>Refresh</span>
@@ -398,12 +398,12 @@ export function UpgradePage({
         </div>
 
         <div className="max-w-3xl space-y-2">
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-text-primary">
             {resolvedAppId === "threadsworks"
               ? "Unlock More of What You Can Create."
               : appConfig.upgradeHeadline}
           </h1>
-          <p className="text-sm sm:text-base text-slate-600 dark:text-zinc-400 leading-relaxed">
+          <p className="text-sm sm:text-base text-text-secondary leading-relaxed">
             Create faster, stay consistent, and grow your business with AI-powered tools built for creators.
           </p>
         </div>
@@ -562,7 +562,7 @@ export function UpgradePage({
                               ) : (
                                 <Clock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                               )}
-                              <span>{app.name}</span>
+                              <span>{app.name} — {app.availability}</span>
                             </span>
                           );
                         })}
@@ -571,7 +571,7 @@ export function UpgradePage({
                   ))}
                 </div>
                 <p className="text-[10px] text-slate-500 dark:text-zinc-400">
-                  Green = available today. Gray = in development / planned (automatically included as released).
+                  Available apps can be used today. In Development apps are included as they launch.
                 </p>
               </div>
             }

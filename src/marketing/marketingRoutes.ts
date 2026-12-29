@@ -838,16 +838,14 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     outputFile: "threads-scheduler.html",
     navLabel: "Threads Scheduler",
     kind: "feature",
-    title: "Threads Content Scheduling & Calendar | ThreadsWorks",
-    description:
-      "Organize your Meta Threads content calendar, schedule single posts and multi-part threads, and publish directly via the official Meta Threads API.",
+    title: "Threads Scheduler for Creators | ThreadsWorks",
+    description: "Compare what matters in a Threads scheduler for creators. See how to review drafts, plan a week of posts and check your calendar before publishing.",
     priority: "0.9",
     changefreq: "weekly",
-    platformNote: "Built for Meta Threads creators.",
-    h1: "Organize and Schedule Meta Threads Posts on One Calendar",
-    lead:
-      "Move finished drafts from your writer and Content Library straight onto a visual Meta Threads calendar, edit parts inline, and publish automatically through official Meta Threads OAuth.",
-    primaryCtaLabel: "START CREATING FREE",
+    platformNote: "For creators who write in batches",
+    h1: "Schedule a week of Threads posts in one sitting",
+    lead: "Write when you have time. Save your drafts, check the full week on one calendar and choose when each post goes live. Start with one post to make sure the right profile and time are selected.",
+    primaryCtaLabel: "Start scheduling free",
     workflowHeading: "From Drafted Post to Published Thread",
     workflowSteps: [
       {
@@ -869,9 +867,8 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
           "ThreadsWorks publishes due single posts and multi-part reply chains automatically to your connected profile."
       }
     ],
-    sectionsHeading: "Meta Threads Content Planning and Scheduling",
-    sectionsIntro:
-      "Stay consistent on Meta Threads without copying and pasting thread parts manually at the last minute.",
+    sectionsHeading: "How to choose a Threads scheduler",
+    sectionsIntro: "Try the same three tasks in each scheduler you compare. Save a rough idea, move a finished post to another day and check which account will publish it. Choose the one you can use comfortably from your phone.",
     features: [
       {
         heading: "Visual Threads Content Calendar",
@@ -1019,7 +1016,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     kind: "pricing",
     title: "ThreadsWorks Pricing — Free & Pro Creator Plans",
     description:
-      "Compare ThreadsWorks Free and Pro plans for AI Threads post writing, hook tools, Content Library access, and Meta Threads scheduling.",
+      "Compare ThreadsWorks Free, Pro, and ContentPaysBundle plans for AI content creation, Threads scheduling, and creator business tools.",
     priority: "0.8",
     changefreq: "weekly",
     platformNote: "Built for Meta Threads creators.",
@@ -1053,6 +1050,15 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
           "Unlimited scheduled Meta Threads posts",
           "All existing Pro features including multi-part threads and analytics",
           "Billing managed directly inside your account"
+        ]
+      },
+      {
+        heading: "ContentPaysBundle — $100/month",
+        body: "One membership for the available creator business applications across the ContentPaysUs ecosystem.",
+        highlights: [
+          "Includes ThreadsWorks Pro, ProductWorks Pro & ContentPaysClub",
+          "Access to available applications under one bill",
+          "New ecosystem applications included as they launch"
         ]
       }
     ],
@@ -1558,16 +1564,15 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     navLabel: "Content Planner",
     kind: "feature",
     interactiveToolId: "content-planner",
-    title: "Free Threads Content Planner & Calendar Builder | ThreadsWorks",
-    description:
-      "Build a balanced 1-week to 4-week Meta Threads content calendar free. Rotate insights, stories, questions, and offers without repeating yourself.",
+    title: "Free Threads Content Calendar and Planner | ThreadsWorks",
+    description: "Build a free Threads content calendar for one, two or four weeks. Choose three, five or seven posts per week and copy your plan without signing up.",
     priority: "0.9",
     changefreq: "weekly",
-    platformNote: "Free Interactive Tool · Build a weekly or 30-day Threads plan.",
-    h1: "Free Threads Content Planner & Calendar Builder",
-    lead: "Map out 1 to 4 weeks of varied Meta Threads posts in seconds—balancing Attention, Trust, and Sales goals—then turn your plan into scheduled posts.",
-    primaryCtaLabel: "START SCHEDULING FREE",
-    sectionsHeading: "Plan Once, Stay Consistent All Month",
+    platformNote: "Free planner · No signup needed to copy your calendar",
+    h1: "Build your free Threads content calendar",
+    lead: "Enter your topic and audience, then pick a posting pace. You can copy the full plan or start with a few ideas in ThreadsWorks. Planning here does not publish anything.",
+    primaryCtaLabel: "Build my calendar",
+    sectionsHeading: "From calendar ideas to finished posts",
     features: [
       {
         heading: "Built-In Format Rotation",
@@ -1579,6 +1584,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       }
     ],
     relatedLinks: [
+      { path: "/30-days-of-threads-posts", label: "30 Daily Writing Prompts", description: "Pick a daily prompt and draft your first post." },
       { path: "/guides/how-to-plan-a-month-of-threads-content", label: "30-Day Planning Guide", description: "Full 4-week Meta Threads content planning playbook." },
       { path: "/threads-scheduler", label: "Threads Scheduler", description: "Automate publishing for your planned calendar." },
       { path: "/create", label: "Free Threads Post Generator", description: "Turn any planned slot into finished drafts." },
@@ -1586,40 +1592,172 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
     ]
   },
   {
+    path: "/30-days-of-threads-posts",
+    outputFile: "30-days-of-threads-posts.html",
+    navLabel: "30 Days of Posts",
+    kind: "feature",
+    interactiveToolId: "post-generator",
+    title: "30 Days of Threads Posts | Free Prompts and Generator",
+    description: "Get 30 daily Threads writing prompts for creators. Pick a real customer question, draft a post with the free generator and plan your next week.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "A 30-day writing challenge for creators",
+    h1: "30 days of Threads posts from one audience problem",
+    lead: "Start with a question you hear often, like “How do I post consistently when I work full time?” Try it in the generator, then use the 30 prompts below to explore a different angle each day.",
+    primaryCtaLabel: "Try the free generator",
+    sectionsHeading: "One writing prompt for each day",
+    sectionsIntro: "Choose a prompt, add a detail from your own experience and put that thought into the generator above. Review each draft before you share it. The calendar is flexible, so skip any prompt that needs a story you cannot tell firsthand.",
+    features: [
+      {
+        heading: "Days 1–5 · Find the sticking point",
+        body: "A busy creator might have plenty of ideas and only ten minutes between shifts. Find out which part takes the longest.",
+        highlights: [
+          "Day 1. Ask readers where they usually get stuck.",
+          "Day 2. Describe the moment you first ran into the same problem.",
+          "Day 3. Name one task you used to underestimate.",
+          "Day 4. Ask which of two specific obstacles costs readers more time.",
+          "Day 5. Explain what you would try with just ten minutes."
+        ]
+      },
+      {
+        heading: "Days 6–10 · Teach one small skill",
+        body: "Show how to turn a note from a lunch break into a first draft.",
+        highlights: [
+          "Day 6. Share the first sentence you would write.",
+          "Day 7. Break your method into three steps.",
+          "Day 8. Show a rough draft beside your edited version.",
+          "Day 9. Explain one edit you almost skipped.",
+          "Day 10. Give readers a sentence they can finish themselves."
+        ]
+      },
+      {
+        heading: "Days 11–15 · Show your process",
+        body: "Use a real decision from this week, even if the result is still uncertain.",
+        highlights: [
+          "Day 11. Describe the simplest tool you use and why.",
+          "Day 12. Walk through a choice between two approaches.",
+          "Day 13. Share a shortcut that caused extra work.",
+          "Day 14. Explain what you leave out when time is tight.",
+          "Day 15. List the checks you make before sharing your work."
+        ]
+      },
+      {
+        heading: "Days 16–20 · Follow the conversation",
+        body: "Use public questions or your own observations. Leave out names and private details.",
+        highlights: [
+          "Day 16. Answer a question in one plain sentence.",
+          "Day 17. Explain an exception to yesterday’s advice.",
+          "Day 18. Ask an experienced reader how they handle that exception.",
+          "Day 19. Describe a point where reasonable people disagree.",
+          "Day 20. Rewrite your advice for someone starting today."
+        ]
+      },
+      {
+        heading: "Days 21–25 · Run a small experiment",
+        body: "Try drafting before work one day and after work another. Keep the task similar.",
+        highlights: [
+          "Day 21. State what you will change and what you will measure.",
+          "Day 22. Share your starting point and one constraint.",
+          "Day 23. Report what happened on the first attempt.",
+          "Day 24. Describe what changed on the second attempt.",
+          "Day 25. Explain what you learned and what is still unclear."
+        ]
+      },
+      {
+        heading: "Days 26–30 · Offer a next step",
+        body: "Give someone a practical way to use what you taught this month.",
+        highlights: [
+          "Day 26. Collect your three most useful lessons into a checklist.",
+          "Day 27. Show who could use the checklist today.",
+          "Day 28. Explain when someone might need more help.",
+          "Day 29. Describe one thing you can help with and invite a question.",
+          "Day 30. Ask which unfinished problem to tackle next month."
+        ]
+      }
+    ],
+    relatedLinks: [
+      { path: "/threads-content-planner", label: "Plan your week", description: "Give your favorite ideas a place on the calendar." },
+      { path: "/guides/how-to-plan-a-month-of-threads-content", label: "Build a monthly routine", description: "Organize your posts into four weekly themes." },
+      { path: "/threads-scheduler", label: "Schedule finished drafts", description: "Choose publishing times in ThreadsWorks." }
+    ]
+  },
+  {
+    path: "/compare/threadsworks-vs-windsor-ai",
+    outputFile: "compare/threadsworks-vs-windsor-ai.html",
+    navLabel: "Windsor.ai Comparison",
+    kind: "feature",
+    title: "Windsor.ai Alternative for Threads | ThreadsWorks",
+    description: "Compare ThreadsWorks and Windsor.ai for Threads. See when to use a writing calendar, when to use ChatGPT analytics and how the two can work together.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "A comparison by ThreadsWorks",
+    h1: "Is ThreadsWorks a good Windsor.ai alternative for Threads?",
+    lead: "Choose ThreadsWorks if you want to write, organize and schedule a week of Threads posts in one place. Choose Windsor.ai if you want to ask ChatGPT about your Threads data or compare results across marketing channels.",
+    primaryCtaLabel: "Try ThreadsWorks free",
+    sectionsHeading: "What do you want to do first?",
+    features: [
+      {
+        heading: "Prepare a week of posts",
+        body: "Try ThreadsWorks. Start with a customer question, write a few versions in your saved voice and keep the strongest drafts in your library. Use the calendar to spot gaps before you schedule them."
+      },
+      {
+        heading: "Work inside ChatGPT",
+        body: "Try Windsor.ai. Its Threads connector lets you ask about post performance and confirm actions such as publishing a post or replying. The ThreadsWorks workflow described here runs on our website."
+      },
+      {
+        heading: "Compare results across channels",
+        body: "Windsor.ai is a good fit if your weekly review combines Threads with other marketing data. Check which sources your plan covers before connecting accounts."
+      },
+      {
+        heading: "Turn results into next week’s drafts",
+        body: "You can use both. Find a post that sparked useful questions in Windsor.ai. Bring one question into ThreadsWorks, draft a follow-up and choose a time to publish it. You transfer the idea manually."
+      }
+    ],
+    faqs: [
+      { question: "Do I need a Windsor.ai account to use ThreadsWorks?", answer: "No. You can try the free planner on our website. To publish through ThreadsWorks, connect your Threads account and authorize publishing." },
+      { question: "How can I compare the tools before switching?", answer: "Try one real task in each. In Windsor.ai, find last week’s most replied-to post. In ThreadsWorks, turn its topic into three drafts and arrange them on your calendar. Keep the tool that saves time on the task you repeat most." }
+    ],
+    relatedLinks: [
+      { path: "/threads-content-planner", label: "Try the free planner", description: "Build a sample posting calendar." },
+      { path: "/30-days-of-threads-posts", label: "Try a writing prompt", description: "Turn a reader question into a draft." },
+      { path: "/pricing", label: "Check ThreadsWorks plans", description: "Review current allowances before you choose." }
+    ]
+  },
+  {
     path: "/compare/threadsworks-vs-buffer",
     outputFile: "compare/threadsworks-vs-buffer.html",
     navLabel: "Compare",
     kind: "feature",
-    title: "ThreadsWorks vs Buffer & Threads Schedulers | Comparison",
-    description:
-      "An honest comparison of ThreadsWorks ($7/mo Pro, free tier included) vs Buffer, Hootsuite, Typefully, and BlackTwist for Meta Threads creators.",
+    title: "Buffer Alternative for Threads Creators | ThreadsWorks",
+    description: "Compare Buffer and ThreadsWorks for scheduling Threads posts. Try a simple writing and calendar exercise before you move your existing queue.",
     priority: "0.8",
     changefreq: "monthly",
-    platformNote: "Honest Software Comparison · Verified ThreadsWorks pricing & scope.",
-    h1: "ThreadsWorks vs. Buffer and Multi-Network Threads Schedulers",
-    lead: "Choosing the right Threads tool depends on whether you want a dedicated AI writer + scheduler built exclusively for Meta Threads, or a general multi-network dashboard.",
-    primaryCtaLabel: "TRY THREADSWORKS FREE",
-    sectionsHeading: "Where Each Tool Fits Best",
-    sectionsIntro: "We verify our own pricing directly from production billing ($0 Free plan; $7/month or $59/year ThreadsWorks Pro) and note clearly when another tool is a better fit.",
+    platformNote: "A comparison by ThreadsWorks",
+    h1: "Looking for a Buffer alternative for Threads?",
+    lead: "Both tools schedule Threads posts. Buffer is a good fit when you publish across several networks. Try ThreadsWorks if most of your time goes into turning rough notes into Threads drafts and planning when to share them.",
+    primaryCtaLabel: "Try ThreadsWorks free",
+    sectionsHeading: "Compare one real week of work",
+    sectionsIntro: "Keep your current schedule in place while you test. Use drafts so you can compare the two workflows without publishing the same post twice.",
     features: [
       {
-        heading: "ThreadsWorks — Dedicated Meta Threads AI Writer + Scheduler",
-        body: "Built exclusively around Meta Threads: includes 15 free generated posts/month and up to 5 scheduled Threads posts/day on the Free plan, with Pro at $7/month ($59/year, 7-day free trial) for unlimited AI writing, hook locking, Content Library, Growth Operator, and official Meta OAuth scheduling."
+        heading: "Start with a question from a reader",
+        body: "Try “How do I keep posting when work gets busy?” In ThreadsWorks, draft a quick tip, a personal example and a question in your saved voice. Count how many edits you need before each sounds like you."
       },
       {
-        heading: "Buffer & Hootsuite — General Multi-Network Social Suites",
-        body: "General social suites like Buffer and Hootsuite are strong choices when a team needs to publish across many different social networks from one dashboard, with pricing that typically scales per channel or per seat."
+        heading: "Check how you reuse a post",
+        body: "If you often adapt the same idea for several networks, try selecting multiple channels in Buffer and adjusting the wording for each. Consider how much time that saves you each week."
       },
       {
-        heading: "Typefully & BlackTwist — Creator Writing & Scheduling Tools",
-        body: "Creator-focused tools like Typefully and BlackTwist emphasize clean writing editors and creator analytics. Choose ThreadsWorks if you want Threads-specific AI drafting, free browser utilities, and an affordable $7/month Pro tier connected to the ContentPaysUs creator business ecosystem."
+        heading: "Compare the cost at your usual posting pace",
+        body: `ThreadsWorks Free includes ${THREADSWORKS_PLAN_CONFIG.free.monthlyAllowanceLabel} and up to ${THREADSWORKS_PLAN_CONFIG.free.dailyScheduleLabel}. Pro costs ${THREADSWORKS_PLAN_CONFIG.pro.priceCombinedLabel}. Compare those limits with what you use on your current plan.`
       },
       {
-        heading: "Honest Tradeoff to Know Before Choosing",
-        body: "ThreadsWorks is intentionally focused on Meta Threads and creator business workflows. If your primary requirement today is cross-posting to multiple other social networks simultaneously, a general multi-network suite like Buffer or Hootsuite will fit that workflow better."
+        heading: "Check the queue before switching",
+        body: "Choose a cutoff date. Let existing posts finish in Buffer, then start your ThreadsWorks schedule after the last queued post. Check both calendars for overlap."
       }
     ],
     relatedLinks: [
+      { path: "/compare/threadsworks-vs-windsor-ai", label: "ThreadsWorks vs Windsor.ai", description: "Compare a Threads calendar with an AI data connector." },
       { path: "/pricing", label: "ThreadsWorks Pricing", description: "Review verified Free and $7/month Pro plan details." },
       { path: "/create", label: "Free Threads Post Generator", description: "Test the ThreadsWorks AI writer free right now." },
       { path: "/threads-scheduler", label: "Threads Scheduler", description: "See how official Meta Threads scheduling works." },
@@ -1668,6 +1806,7 @@ export const DISALLOWED_APP_PATHS: string[] = [
   "/dashboard",
   "/dashboard/content",
   "/article-generator",
+  "/article-to-audio",
   "/growth",
   "/growth-operator",
   "/post-responder",

@@ -6,6 +6,7 @@ Disallow: /apps
 Disallow: /dashboard
 Disallow: /dashboard/content
 Disallow: /article-generator
+Disallow: /article-to-audio
 Disallow: /growth
 Disallow: /growth-operator
 Disallow: /post-responder

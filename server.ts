@@ -76,6 +76,17 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import { createThreadsWorksMcpRouter } from "./server/mcp/mcpHttpRouter";
+import {
+  ArticleToAudioService,
+  FirebaseAudioBinaryStore,
+  createFirestoreArticleToAudioStore,
+  createInMemoryArticleToAudioStore
+} from "./server/articleToAudioService";
+import {
+  createArticleToAudioRouter,
+  createPublicArticleAudioRouter
+} from "./server/articleToAudioRoutes";
 import {
   createCreatorToolkitRouter,
   createPublicToolkitRouter
@@ -491,7 +502,31 @@ app.use("/api/public", createPublicGuestGeneratorRouter());
 const articleStudioStore = serverDb
   ? createFirestoreArticleStudioStore(serverDb)
   : createInMemoryArticleStudioStore();
-app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+const articleToAudioDataStore = serverDb
+  ? createFirestoreArticleToAudioStore(serverDb)
+  : createInMemoryArticleToAudioStore();
+const articleToAudioBinaryStore = new FirebaseAudioBinaryStore(firebaseConfig?.storageBucket);
+const articleToAudioService = new ArticleToAudioService({
+  dataStore: articleToAudioDataStore,
+  binaryStore: articleToAudioBinaryStore,
+  db: serverDb
+});
+app.use(
+  "/api/article-studio",
+  createArticleStudioRouter(serverDb, serverAuth, {
+    store: articleStudioStore,
+    audioService: articleToAudioService
+  })
+);
+app.use(
+  "/api/article-to-audio",
+  createArticleToAudioRouter(serverDb, serverAuth, {
+    service: articleToAudioService,
+    dataStore: articleToAudioDataStore,
+    binaryStore: articleToAudioBinaryStore,
+    bucketName: firebaseConfig?.storageBucket
+  })
+);
 const creatorToolkitStore = serverDb
   ? createFirestoreCreatorToolkitStore(serverDb)
   : createInMemoryCreatorToolkitStore();
@@ -502,6 +537,8 @@ app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, se
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
+app.use(createThreadsWorksMcpRouter(serverDb, serverAuth));
+app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }

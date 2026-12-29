@@ -172,12 +172,12 @@ export default function ThreadsWorksLogo({
         className={`relative group flex items-center justify-center ${onClick ? "cursor-pointer" : ""} ${className}`}
       >
         {/* Soft Ambient Glow Halo */}
-        <div className="absolute -inset-2.5 rounded-[2.2rem] sm:rounded-[2.6rem] bg-gradient-to-r from-purple-600 via-fuchsia-500 to-indigo-600 opacity-40 blur-xl group-hover:opacity-70 transition duration-500 pointer-events-none" />
+        <div className="absolute -inset-2.5 rounded-[2.2rem] sm:rounded-[2.6rem] tw-gradient-signature opacity-35 blur-xl group-hover:opacity-65 transition duration-500 pointer-events-none" />
         
-        {/* Black Rounded Squircle Container */}
+        {/* Deep Ink Rounded Squircle Container */}
         <div
           data-theme="dark"
-          className="dark relative flex items-center justify-center rounded-[2rem] sm:rounded-[2.4rem] border border-purple-400/30 bg-gradient-to-b from-[#1C0B3B] via-[#0B0318] to-[#04010A] p-3 sm:p-4 shadow-2xl shadow-purple-950/80 transition-transform duration-300 hover:scale-105"
+          className="dark relative flex items-center justify-center rounded-[2rem] sm:rounded-[2.4rem] border border-indigo-400/30 bg-gradient-to-b from-[#171B27] via-[#0E121D] to-[#080A10] p-3 sm:p-4 shadow-2xl shadow-indigo-950/70 transition-transform duration-300 hover:scale-105"
         >
           {SymbolSVG}
         </div>
@@ -206,13 +206,13 @@ export default function ThreadsWorksLogo({
           {SymbolSVG}
         </div>
 
-        {/* Wordmark: Threads (High-Contrast Ink/White) + Works (Deep/Luminous Violet Gradient) */}
+        {/* Wordmark: Threads (Crisp High-Contrast) + Works (Signature Electric Indigo-Violet-Blue Gradient) */}
         <div className="flex flex-col text-left min-w-0">
-          <div className={`font-sans font-black tracking-tight leading-none whitespace-nowrap text-slate-900 dark:text-white ${sizeStyles.text}`}>
-            Threads<span className="bg-gradient-to-r from-purple-700 via-violet-600 to-indigo-700 dark:from-purple-400 dark:via-fuchsia-300 dark:to-indigo-300 bg-clip-text text-transparent">Works</span>
+          <div className={`font-display font-extrabold tracking-[-0.03em] leading-none whitespace-nowrap text-slate-950 dark:text-white ${sizeStyles.text}`}>
+            Threads<span className="bg-gradient-to-r from-[#4F46E5] via-[#635BFF] to-[#3B82F6] dark:from-[#A5B4FC] dark:via-[#8B5CF6] dark:to-[#22D3EE] bg-clip-text text-transparent">Works</span>
           </div>
           {!showTagline && (
-            <span className={`font-mono font-bold tracking-[0.2em] sm:tracking-[0.25em] whitespace-nowrap text-brand-text-strong dark:text-purple-300/85 uppercase mt-0.5 ${sizeStyles.subtitle}`}>
+            <span className={`font-mono font-semibold tracking-[0.2em] sm:tracking-[0.24em] whitespace-nowrap text-brand-text-strong dark:text-indigo-300/85 uppercase mt-0.5 ${sizeStyles.subtitle}`}>
               CREATOR OS
             </span>
           )}
@@ -221,7 +221,7 @@ export default function ThreadsWorksLogo({
 
       {/* Optional Tagline */}
       {showTagline && (
-        <p className={`font-mono font-bold tracking-[0.25em] text-brand-text-strong dark:text-purple-300/90 uppercase mt-2.5 text-center sm:text-left ${sizeStyles.subtitle}`}>
+        <p className={`font-mono font-semibold tracking-[0.24em] text-brand-text-strong dark:text-indigo-300/90 uppercase mt-2.5 text-center sm:text-left ${sizeStyles.subtitle}`}>
           YOUR AI OPERATING SYSTEM FOR THREADS
         </p>
       )}
