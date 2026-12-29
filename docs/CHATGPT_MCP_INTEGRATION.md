@@ -40,3 +40,9 @@ Production remains safely disabled until live Preview & MCP Inspector verificati
 ## Remaining Blockers Before Production Enablement
 1. **Persistent OAuth Token Storage:** Phase 1 stores OAuth authorization codes, active MCP tokens, and approval tokens in server memory (`McpOAuthService` / `McpApprovalStore`), which resets on Cloud Run cold starts or multi-instance scaling. Before enabling `MCP_SERVER_ENABLED=true` across multi-instance production traffic, persist hashed tokens and approval records in Firestore (`mcp_oauth_tokens`, `mcp_approvals`) with TTL cleanup.
 2. **Live Preview Verification:** Deploy to Cloud Run Preview with `MCP_SERVER_ENABLED=true` and verify end-to-end with ChatGPT Custom Connector / MCP Inspector before enabling in Production.
+
+## Consolidation of the private draft pilot (#190)
+
+Use only the root SDK and /mcp router in #192. The pilot's separate listener, JWT verifier and dependency tree are retired. The existing opaque OAuth grant determines tool discovery and execution. Draft responses omit user IDs and retry keys. Browser requests must match the configured public origin. Non-browser clients can omit Origin. Use POST for stateless requests.
+
+Keep MCP disabled in production. Drafts, scheduling, usage and analytics still rely on in-memory behavior, generation uses templates, and preview tokens alone do not prove user confirmation. Verify durable storage, real service integration and separate user confirmation before enabling writes.

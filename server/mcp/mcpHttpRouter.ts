@@ -181,6 +181,7 @@ export function createThreadsWorksMcpRouter(
 
   // ── Official MCP Streamable HTTP Endpoint (/mcp) ──────────────────────────
   router.all("/mcp", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
     if (!checkEnabled()) {
       return res.status(503).json({
         jsonrpc: "2.0",
@@ -189,13 +190,16 @@ export function createThreadsWorksMcpRouter(
       });
     }
 
+    const origin = req.get("Origin");
+    if (origin && origin !== resolveBaseUrl()) return res.sendStatus(403);
+    if (req.method !== "POST") return res.set("Allow", "POST").sendStatus(405);
     const authHeader = String(req.headers.authorization || "");
     const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     const verified = oauth.verifyAccessToken(rawToken);
     if (!verified.ok || !verified.principal) {
       res.setHeader(
         "WWW-Authenticate",
-        `Bearer realm="threadsworks-mcp", resource_metadata="${resolveBaseUrl()}/.well-known/oauth-protected-resource"`
+        `Bearer realm="threadsworks-mcp", resource_metadata="${resolveBaseUrl()}/.well-known/oauth-protected-resource/mcp"`
       );
       return res.status(401).json({
         jsonrpc: "2.0",

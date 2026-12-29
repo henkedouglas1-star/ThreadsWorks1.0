@@ -123,13 +123,13 @@ test("End-to-end Remote MCP Server: OAuth 2.1 PKCE, Discovery, All 12 Tools, Cro
     assert.ok(goodReg.client_id);
 
     // Helper: complete full PKCE S256 OAuth flow for a Firebase user
-    async function issueTokenForUser(fbToken: string) {
+    async function issueTokenForUser(fbToken: string, scope = ALL_MCP_SCOPES.join(" ")) {
       const verifier = crypto.randomBytes(32).toString("base64url");
       const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
       const authRes = await fetch(
         `${base}/oauth/authorize?client_id=${encodeURIComponent(goodReg.client_id)}&redirect_uri=${encodeURIComponent(
           "https://chatgpt.com/connector_platform_oauth_redirect"
-        )}&scope=${encodeURIComponent(ALL_MCP_SCOPES.join(" "))}&state=st1&code_challenge=${challenge}&code_challenge_method=S256`,
+        )}&scope=${encodeURIComponent(scope)}&state=st1&code_challenge=${challenge}&code_challenge_method=S256`,
         { redirect: "manual" }
       );
       assert.equal(authRes.status, 302);
@@ -164,6 +164,21 @@ test("End-to-end Remote MCP Server: OAuth 2.1 PKCE, Discovery, All 12 Tools, Cro
     const freeToken = await issueTokenForUser("fb_free");
     const proToken = await issueTokenForUser("fb_pro");
 
+    const readToken = await issueTokenForUser("fb_free", "drafts:read");
+    const limited = await mcpRpc(base, readToken, "tools/list");
+    assert.deepEqual(limited.body.result.tools.map((t: any) => t.name), ["list_drafts"]);
+    assert.equal(limited.body.result.tools[0].annotations.readOnlyHint, true);
+    const denied = await mcpRpc(base, readToken, "tools/call", {
+      name: "save_draft", arguments: { title: "Denied", text: "No write grant" },
+    });
+    assert.ok(denied.body.error || denied.body.result?.isError);
+    const foreign = await fetch(base + "/mcp", {
+      method: "POST", headers: { Origin: "https://example.org", Authorization: "Bearer " + readToken },
+    });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.headers.get("cache-control"), "no-store");
+    assert.equal((await fetch(base + "/mcp")).status, 405);
+
     // 3. MCP Initialize & Tool Discovery (all 12 tools present)
     const init = await mcpRpc(base, proToken, "initialize", {
       protocolVersion: "2025-03-26",
@@ -197,6 +212,12 @@ test("End-to-end Remote MCP Server: OAuth 2.1 PKCE, Discovery, All 12 Tools, Cro
     });
     const savedDraft = JSON.parse(save1.body.result.content[0].text).draft;
     assert.ok(savedDraft.id);
+    assert.equal(savedDraft.userId, undefined);
+    assert.equal(savedDraft.idempotencyKey, undefined);
+    const own = await mcpRpc(base, proToken, "tools/call", { name: "list_drafts", arguments: {} });
+    assert.deepEqual(own.body.result.structuredContent.drafts, [savedDraft]);
+    const other = await mcpRpc(base, readToken, "tools/call", { name: "list_drafts", arguments: {} });
+    assert.deepEqual(other.body.result.structuredContent.drafts, []);
 
     const saveDup = await mcpRpc(base, proToken, "tools/call", {
       name: "save_draft",

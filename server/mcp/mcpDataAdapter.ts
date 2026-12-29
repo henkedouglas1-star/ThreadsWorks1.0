@@ -180,7 +180,7 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
     patch: { title?: string; text?: string; threadParts?: string[]; topic?: string }
   ): Promise<McpDraftRecord | null> {
     const existing = this.posts.get(postId);
-    if (!existing || existing.userId !== uid) return null;
+    if (!existing || existing.userId !== uid || existing.status !== "draft") return null;
     const nextParts =
       patch.text !== undefined || patch.threadParts !== undefined
         ? normalizeParts(patch.text ?? existing.text, patch.threadParts)
