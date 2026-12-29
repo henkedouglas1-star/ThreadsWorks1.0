@@ -24,3 +24,8 @@ Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.
    - Live GCP Cloud Tasks OIDC worker execution for ProductWorks (remains in honest client-driven advance fallback until verified).
    - Live physical iOS Safari / Android Chrome installed-PWA Google OAuth verification (Prompt 27).
    - Meta App Review live approval & post-approval OAuth verification.
+
+
+## Creator acquisition pages · 2026-12-28
+
+Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.

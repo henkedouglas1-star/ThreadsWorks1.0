@@ -1588,10 +1588,143 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       }
     ],
     relatedLinks: [
+      { path: "/30-days-of-threads-posts", label: "30 Daily Writing Prompts", description: "Pick a daily prompt and draft your first post." },
       { path: "/guides/how-to-plan-a-month-of-threads-content", label: "30-Day Planning Guide", description: "Full 4-week Meta Threads content planning playbook." },
       { path: "/threads-scheduler", label: "Threads Scheduler", description: "Automate publishing for your planned calendar." },
       { path: "/create", label: "Free Threads Post Generator", description: "Turn any planned slot into finished drafts." },
       { path: "/tools", label: "All Free Threads Tools", description: "See all 10 free Threads tools." }
+    ]
+  },
+  {
+    path: "/30-days-of-threads-posts",
+    outputFile: "30-days-of-threads-posts.html",
+    navLabel: "30 Days of Posts",
+    kind: "feature",
+    interactiveToolId: "post-generator",
+    title: "30 Days of Threads Posts | Free Prompts and Generator",
+    description: "Get 30 daily Threads writing prompts for creators. Pick a real customer question, draft a post with the free generator and plan your next week.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "A 30-day writing challenge for creators",
+    h1: "30 days of Threads posts from one audience problem",
+    lead: "Start with a question you hear often, like “How do I post consistently when I work full time?” Try it in the generator, then use the 30 prompts below to explore a different angle each day.",
+    primaryCtaLabel: "Try the free generator",
+    sectionsHeading: "One writing prompt for each day",
+    sectionsIntro: "Choose a prompt, add a detail from your own experience and put that thought into the generator above. Review each draft before you share it. The calendar is flexible, so skip any prompt that needs a story you cannot tell firsthand.",
+    features: [
+      {
+        heading: "Days 1–5 · Find the sticking point",
+        body: "A busy creator might have plenty of ideas and only ten minutes between shifts. Find out which part takes the longest.",
+        highlights: [
+          "Day 1. Ask readers where they usually get stuck.",
+          "Day 2. Describe the moment you first ran into the same problem.",
+          "Day 3. Name one task you used to underestimate.",
+          "Day 4. Ask which of two specific obstacles costs readers more time.",
+          "Day 5. Explain what you would try with just ten minutes."
+        ]
+      },
+      {
+        heading: "Days 6–10 · Teach one small skill",
+        body: "Show how to turn a note from a lunch break into a first draft.",
+        highlights: [
+          "Day 6. Share the first sentence you would write.",
+          "Day 7. Break your method into three steps.",
+          "Day 8. Show a rough draft beside your edited version.",
+          "Day 9. Explain one edit you almost skipped.",
+          "Day 10. Give readers a sentence they can finish themselves."
+        ]
+      },
+      {
+        heading: "Days 11–15 · Show your process",
+        body: "Use a real decision from this week, even if the result is still uncertain.",
+        highlights: [
+          "Day 11. Describe the simplest tool you use and why.",
+          "Day 12. Walk through a choice between two approaches.",
+          "Day 13. Share a shortcut that caused extra work.",
+          "Day 14. Explain what you leave out when time is tight.",
+          "Day 15. List the checks you make before sharing your work."
+        ]
+      },
+      {
+        heading: "Days 16–20 · Follow the conversation",
+        body: "Use public questions or your own observations. Leave out names and private details.",
+        highlights: [
+          "Day 16. Answer a question in one plain sentence.",
+          "Day 17. Explain an exception to yesterday’s advice.",
+          "Day 18. Ask an experienced reader how they handle that exception.",
+          "Day 19. Describe a point where reasonable people disagree.",
+          "Day 20. Rewrite your advice for someone starting today."
+        ]
+      },
+      {
+        heading: "Days 21–25 · Run a small experiment",
+        body: "Try drafting before work one day and after work another. Keep the task similar.",
+        highlights: [
+          "Day 21. State what you will change and what you will measure.",
+          "Day 22. Share your starting point and one constraint.",
+          "Day 23. Report what happened on the first attempt.",
+          "Day 24. Describe what changed on the second attempt.",
+          "Day 25. Explain what you learned and what is still unclear."
+        ]
+      },
+      {
+        heading: "Days 26–30 · Offer a next step",
+        body: "Give someone a practical way to use what you taught this month.",
+        highlights: [
+          "Day 26. Collect your three most useful lessons into a checklist.",
+          "Day 27. Show who could use the checklist today.",
+          "Day 28. Explain when someone might need more help.",
+          "Day 29. Describe one thing you can help with and invite a question.",
+          "Day 30. Ask which unfinished problem to tackle next month."
+        ]
+      }
+    ],
+    relatedLinks: [
+      { path: "/threads-content-planner", label: "Plan your week", description: "Give your favorite ideas a place on the calendar." },
+      { path: "/guides/how-to-plan-a-month-of-threads-content", label: "Build a monthly routine", description: "Organize your posts into four weekly themes." },
+      { path: "/threads-scheduler", label: "Schedule finished drafts", description: "Choose publishing times in ThreadsWorks." }
+    ]
+  },
+  {
+    path: "/compare/threadsworks-vs-windsor-ai",
+    outputFile: "compare/threadsworks-vs-windsor-ai.html",
+    navLabel: "Windsor.ai Comparison",
+    kind: "feature",
+    title: "Windsor.ai Alternative for Threads | ThreadsWorks",
+    description: "Compare ThreadsWorks and Windsor.ai for Threads. See when to use a writing calendar, when to use ChatGPT analytics and how the two can work together.",
+    priority: "0.8",
+    changefreq: "monthly",
+    platformNote: "A comparison by ThreadsWorks",
+    h1: "Is ThreadsWorks a good Windsor.ai alternative for Threads?",
+    lead: "Choose ThreadsWorks if you want to write, organize and schedule a week of Threads posts in one place. Choose Windsor.ai if you want to ask ChatGPT about your Threads data or compare results across marketing channels.",
+    primaryCtaLabel: "Try ThreadsWorks free",
+    sectionsHeading: "What do you want to do first?",
+    features: [
+      {
+        heading: "Prepare a week of posts",
+        body: "Try ThreadsWorks. Start with a customer question, write a few versions in your saved voice and keep the strongest drafts in your library. Use the calendar to spot gaps before you schedule them."
+      },
+      {
+        heading: "Work inside ChatGPT",
+        body: "Try Windsor.ai. Its Threads connector lets you ask about post performance and confirm actions such as publishing a post or replying. The ThreadsWorks workflow described here runs on our website."
+      },
+      {
+        heading: "Compare results across channels",
+        body: "Windsor.ai is a good fit if your weekly review combines Threads with Instagram or other marketing data. Check which sources your plan covers before connecting accounts."
+      },
+      {
+        heading: "Turn results into next week’s drafts",
+        body: "You can use both. Find a post that sparked useful questions in Windsor.ai. Bring one question into ThreadsWorks, draft a follow-up and choose a time to publish it. You transfer the idea manually."
+      }
+    ],
+    faqs: [
+      { question: "Do I need a Windsor.ai account to use ThreadsWorks?", answer: "No. You can try the free planner on our website. To publish through ThreadsWorks, connect your Threads account and authorize publishing." },
+      { question: "How can I compare the tools before switching?", answer: "Try one real task in each. In Windsor.ai, find last week’s most replied-to post. In ThreadsWorks, turn its topic into three drafts and arrange them on your calendar. Keep the tool that saves time on the task you repeat most." }
+    ],
+    relatedLinks: [
+      { path: "/threads-content-planner", label: "Try the free planner", description: "Build a sample posting calendar." },
+      { path: "/30-days-of-threads-posts", label: "Try a writing prompt", description: "Turn a reader question into a draft." },
+      { path: "/pricing", label: "Check ThreadsWorks plans", description: "Review current allowances before you choose." }
     ]
   },
   {
@@ -1629,6 +1762,7 @@ export const PUBLIC_MARKETING_ROUTES: PublicMarketingRoute[] = [
       }
     ],
     relatedLinks: [
+      { path: "/compare/threadsworks-vs-windsor-ai", label: "ThreadsWorks vs Windsor.ai", description: "Compare a Threads calendar with an AI data connector." },
       { path: "/pricing", label: "ThreadsWorks Pricing", description: "Review verified Free and $7/month Pro plan details." },
       { path: "/create", label: "Free Threads Post Generator", description: "Test the ThreadsWorks AI writer free right now." },
       { path: "/threads-scheduler", label: "Threads Scheduler", description: "See how official Meta Threads scheduling works." },
