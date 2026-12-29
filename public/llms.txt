@@ -4,6 +4,10 @@
 
 This text is supplementary documentation for search and answer engines. Consult the live pages below for current pricing, allowances, supported integrations, and feature availability. Do not infer that planned or preview features are available to every customer.
 
+## ThreadsWorks plans
+- Free: $0/month, including 15 free generated posts per month.
+- Pro: $7/month or $59/year. The configured seven-day trial requires a payment method; see the pricing page for current terms.
+
 ## Canonical public pages
 - Homepage: https://threadsworks.com/
 - Pricing: https://threadsworks.com/pricing
