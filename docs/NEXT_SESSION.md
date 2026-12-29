@@ -9,6 +9,10 @@ Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.
 **Branch:** `roadmap/v2.1-integration` (reconciled with `main` `140b970`)  
 **Continuous Roadmap Status:** **Prompts 14–31 ALL `engineering_complete`** (`544/544` tests PASS, `56/56` layout PASS). Remote execution lock released cleanly.
 
+## Calendar and scheduling pages · 2026-12-28
+
+Updated four existing URLs for the planner, scheduler, automation guide and Buffer comparison. Fixed the planner link and clarified the seven-idea signup limit. Calendar render and nine frequency checks passed locally. Verify signup and copying in preview.
+
 ## Frozen Milestone Review PRs
 - **Milestone 14–15 (PR #132):** MERGED on `main`
 - **Milestone 16–17 (PR #133):** MERGED on `main`

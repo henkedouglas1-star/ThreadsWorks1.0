@@ -9,6 +9,10 @@ Permanent chronological log maintained across all AI and human development sessi
 
 ---
 
+## Calendar and scheduling pages · 2026-12-28
+
+Updated four existing URLs for the planner, scheduler, automation guide and Buffer comparison. Fixed the planner link and clarified the seven-idea signup limit. Calendar render and nine frequency checks passed locally. Verify signup and copying in preview.
+
 ## Session 18 — 2026-12-25 (Threads OAuth Credential Hardening — Live Validation Pending)
 
 ### Production OAuth failure repair
