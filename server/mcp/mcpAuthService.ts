@@ -458,15 +458,15 @@ export class McpOAuthService {
   }) {
     const consumed = await this.store.consumeAuthCodeAtomically(sha256Hex(String(params.code || "")));
     if (!consumed.ok || !consumed.record) {
-      return { ok: false, error: consumed.error || "Invalid authorization code." };
+      return { ok: false as const, error: consumed.error || "Invalid authorization code." };
     }
     const record = consumed.record;
     if (record.clientId !== params.clientId || record.redirectUri !== params.redirectUri) {
-      return { ok: false, error: "Client ID or redirect URI mismatch." };
+      return { ok: false as const, error: "Client ID or redirect URI mismatch." };
     }
     const computedChallenge = sha256Base64Url(String(params.codeVerifier || ""));
     if (computedChallenge !== record.codeChallenge) {
-      return { ok: false, error: "PKCE code_verifier verification failed." };
+      return { ok: false as const, error: "PKCE code_verifier verification failed." };
     }
 
     const client = await this.store.getClient(record.clientId);
@@ -494,7 +494,7 @@ export class McpOAuthService {
     });
 
     return {
-      ok: true,
+      ok: true as const,
       accessToken,
       refreshToken,
       expiresIn,
