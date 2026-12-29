@@ -10,7 +10,9 @@ async function request(url: URL, token: string, body?: unknown, transport: typeo
     method: body === undefined ? "GET" : "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(15000)
+    signal: AbortSignal.timeout(15000),
+    redirect: "error",
+    cache: "no-store"
   });
   if (!response.ok) throw new MarketingProviderError(response.status);
   return response.json();
