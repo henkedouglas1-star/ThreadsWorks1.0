@@ -75,6 +75,7 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import { createAutomationSmartLinksCollabRouter } from "./server/automationSmartLinksCollabRoutes";
 import {
   ArticleToAudioService,
   FirebaseAudioBinaryStore,
@@ -535,6 +536,7 @@ app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, se
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
+app.use("/api/v1", createAutomationSmartLinksCollabRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));

@@ -1856,5 +1856,57 @@ function AppContent() {
     }
   }
 
+  const navigateRoot = (targetPath: string) => {
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+    setLegalPath(normalizeMarketingPath(targetPath));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (legalPath.startsWith("/links/")) {
+    const username = legalPath.slice("/links/".length);
+    return (
+      <Suspense fallback={null}>
+        <LazyPublicSmartLinksPage username={username} onNavigate={navigateRoot} />
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/smart-links") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazySmartLinksManagerView onNavigate={navigateRoot} />
+        </div>
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/integrations") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazyIntegrationsHubView onNavigate={navigateRoot} />
+        </div>
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/collaborate") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazyCollaborationSchedulerView onNavigate={navigateRoot} />
+        </div>
+      </Suspense>
+    );
+  }
+
   return <MainApp />;
 }
+
+const LazyPublicSmartLinksPage = React.lazy(() => import("./components/smartLinks/PublicSmartLinksPage"));
+const LazySmartLinksManagerView = React.lazy(() => import("./components/smartLinks/SmartLinksManagerView"));
+const LazyIntegrationsHubView = React.lazy(() => import("./components/automation/IntegrationsHubView"));
+const LazyCollaborationSchedulerView = React.lazy(() => import("./components/collaboration/CollaborationSchedulerView"));
