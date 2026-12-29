@@ -1803,10 +1803,22 @@ export const DISALLOWED_APP_PATHS: string[] = [
   "/api/",
   "/workspace",
   "/apps",
+  "/app-hub",
   "/dashboard",
   "/dashboard/content",
+  "/admin",
+  "/login",
+  "/signup",
+  "/auth",
+  "/connect",
   "/article-generator",
   "/article-to-audio",
+  "/campaign-generator",
+  "/content-requests",
+  "/social-video-maker",
+  "/creator-photo-studio",
+  "/thumbnail-studio",
+  "/creator-toolkit",
   "/growth",
   "/growth-operator",
   "/post-responder",
@@ -2027,19 +2039,46 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
   return [webPage, organization];
 }
 
+export function isPathDisallowedInRobots(rawPath: string): boolean {
+  const normalized = normalizeMarketingPath(rawPath);
+  return DISALLOWED_APP_PATHS.some((disallowed) => {
+    if (disallowed.endsWith("/")) {
+      return normalized.startsWith(disallowed) || normalized === disallowed.slice(0, -1);
+    }
+    return normalized === disallowed || normalized.startsWith(`${disallowed}/`);
+  });
+}
+
+export function isPathIndexableForSitemap(rawPath: string): boolean {
+  const normalized = normalizeMarketingPath(rawPath);
+  if (isPathDisallowedInRobots(normalized)) return false;
+  if (getLegacyPublicRedirect(normalized)) return false;
+  return true;
+}
+
 export function buildSitemapXml(
   lastModDate?: string,
-  publishedBlogArticles?: ReadonlyArray<{ slug: string; updatedAt?: string; publishedAt?: string }>
+  publishedBlogArticles?: ReadonlyArray<{ slug: string; updatedAt?: string; publishedAt?: string; indexable?: boolean }>
 ): string {
   const dateStr = lastModDate || new Date().toISOString().split("T")[0];
-  const marketingEntries = PUBLIC_MARKETING_ROUTES.map(
-    (route) => `  <url>
-    <loc>${getCanonicalUrl(route.path)}</loc>
-    <lastmod>${dateStr}</lastmod>
-    <changefreq>${route.changefreq}</changefreq>
-    <priority>${route.priority}</priority>
-  </url>`
-  );
+  const seenLocs = new Set<string>();
+  const toEntry = (path: string, lastmod: string, changefreq: string, priority: string): string | null => {
+    if (!isPathIndexableForSitemap(path)) return null;
+    const loc = getCanonicalUrl(path);
+    if (seenLocs.has(loc)) return null;
+    seenLocs.add(loc);
+    return `  <url>
+    <loc>${loc}</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>${changefreq}</changefreq>
+    <priority>${priority}</priority>
+  </url>`;
+  };
+
+  const marketingEntries = PUBLIC_MARKETING_ROUTES.map((route) =>
+    toEntry(route.path, dateStr, route.changefreq, route.priority)
+  ).filter((entry): entry is string => Boolean(entry));
+
   const guideEntries = [
     { path: GUIDES_HUB_META.path, priority: "0.9", lastmod: dateStr },
     ...PUBLIC_GUIDE_ARTICLES.map((article) => ({
@@ -2047,46 +2086,32 @@ export function buildSitemapXml(
       priority: "0.8",
       lastmod: article.dateModified || dateStr
     }))
-  ].map(
-    (entry) => `  <url>
-    <loc>${getCanonicalUrl(entry.path)}</loc>
-    <lastmod>${entry.lastmod}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>${entry.priority}</priority>
-  </url>`
+  ]
+    .map((entry) => toEntry(entry.path, entry.lastmod, "monthly", entry.priority))
+    .filter((entry): entry is string => Boolean(entry));
+
+  const indexableBlogArticles = (publishedBlogArticles || []).filter(
+    (art) => Boolean(art.slug) && art.indexable !== false
   );
   const blogEntries =
-    publishedBlogArticles && publishedBlogArticles.length > 0
+    indexableBlogArticles.length > 0
       ? [
-          `  <url>
-    <loc>${getCanonicalUrl("/blog")}</loc>
-    <lastmod>${dateStr}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
-  </url>`,
-          ...publishedBlogArticles.map((art) => {
+          toEntry("/blog", dateStr, "weekly", "0.9"),
+          ...indexableBlogArticles.map((art) => {
             const lm = (art.updatedAt || art.publishedAt || dateStr).slice(0, 10);
-            return `  <url>
-    <loc>${getCanonicalUrl(`/blog/${art.slug}`)}</loc>
-    <lastmod>${lm}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>`;
+            return toEntry(`/blog/${art.slug}`, lm, "weekly", "0.8");
           })
-        ]
+        ].filter((entry): entry is string => Boolean(entry))
       : [];
+
   const academyEntries = [
     { path: "/academy", priority: "0.9" },
     { path: "/academy/first-1000-followers", priority: "0.9" },
     { path: "/academy/first-sale", priority: "0.9" }
-  ].map(
-    (entry) => `  <url>
-    <loc>${getCanonicalUrl(entry.path)}</loc>
-    <lastmod>${dateStr}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>${entry.priority}</priority>
-  </url>`
-  );
+  ]
+    .map((entry) => toEntry(entry.path, dateStr, "weekly", entry.priority))
+    .filter((entry): entry is string => Boolean(entry));
+
   const entries = [...marketingEntries, ...guideEntries, ...blogEntries, ...academyEntries].join("\n");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
