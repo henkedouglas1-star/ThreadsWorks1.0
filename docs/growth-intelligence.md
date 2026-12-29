@@ -40,3 +40,20 @@ Use the least-privilege Google read-only scopes for the authorized account: Sear
 ## Current scope
 
 Phase 1 code and automated validation can be reviewed before live credential validation, but merge readiness is gated by the acceptance criteria above. Phase 2 authorized YouTube publishing requires a separate implementation, explicit channel confirmation, preview, idempotency and audit trail.
+
+## Standalone pre-merge provider acceptance (no deployment)
+
+The existing release pipeline intentionally only previews commits on `main`. Do not weaken that guard or merge just to verify provider credentials. From an authorized operator shell with access to this repository and Google Cloud, check out the exact reviewed PR commit in an isolated checkout, install dependencies, and run:
+
+```bash
+npm ci
+npm run growth:live-smoke -- --cloud-run
+```
+
+This command does **not** deploy, change traffic, alter IAM, write provider data, publish content, request indexing, or access Stripe/Threads credentials. It reads the existing Cloud Run service's 100%-traffic revision configuration and retrieves only the six allowlisted Growth Intelligence settings. Secret values are read into process memory via existing Secret Manager access; plaintext credentials are deliberately rejected. If the operator has no access, it fails closed. It invokes the same provider-read implementation as the dashboard, but does not spin up an HTTP service or simulate Firebase auth. No provider data, credential values, or raw CLI failures are printed.
+
+Alternatively, securely inject the six allowlisted settings into an isolated shell using an authorized secret store and use `npm run growth:live-smoke -- --env`. Do not paste secrets into chat, commit them, or include them in logs.
+
+Exit code 0 means all four provider reads and all nine inspections succeeded. Exit 1 means at least one read/inspection failed; exit 2 means configuration, permission, or local execution setup failed. The JSON records the actual checked-out commit, optional source revision, provider statuses, and counts of successful article inspections, including PASS/non-PASS verdicts. A non-PASS verdict triggers investigation, not automatic index changes.
+
+Attach only the sanitized JSON report to the PR. This resolves the dependency on deployment for pre-merge **provider** acceptance; it is not a substitute for authorized Firebase access checks, source-console comparison, dashboard/mobile smoke or production rollout approval. Those still require a separately authorized acceptance environment or a specifically approved change to the release sequence.
