@@ -362,7 +362,7 @@ export class McpOAuthService {
   }): Promise<{ ok: boolean; request?: PendingOAuthRequest; error?: string }> {
     const client = await this.store.getClient(params.clientId);
     if (!client) return { ok: false, error: "Unknown OAuth client_id." };
-    if (!client.redirectUris.includes(params.redirectUri) && !isAllowedOAuthRedirectUri(params.redirectUri)) {
+    if (!client.redirectUris.includes(params.redirectUri) || !isAllowedOAuthRedirectUri(params.redirectUri)) {
       return { ok: false, error: "Unauthorized redirect_uri." };
     }
     if (!params.codeChallenge || params.codeChallenge.length < 32) {
