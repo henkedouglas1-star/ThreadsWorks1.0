@@ -272,8 +272,7 @@ export function ContentPaysUsHome({
             </div>
 
             <h1 className="mt-6 font-display text-[clamp(2.5rem,5.4vw,4.5rem)] font-extrabold tracking-[-0.03em] text-slate-950 dark:text-white leading-[1.04]">
-              Turn your ideas into{" "}
-              <span className="tw-text-gradient-signature">Threads content.</span>
+              Turn your ideas into Threads content.
             </h1>
 
             <p className="mt-6 text-lg sm:text-xl leading-relaxed text-slate-600 dark:text-[#A7B0C0] max-w-2xl">
@@ -281,7 +280,7 @@ export function ContentPaysUsHome({
             </p>
 
             {/* Core 6-Step Creator Workflow Strip */}
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-xs font-mono font-medium text-slate-500 dark:text-[#8994A8]">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-xs font-mono font-medium text-text-muted">
               {["Idea", "Create", "Organize", "Schedule", "Publish", "Improve"].map((step, idx, arr) => (
                 <React.Fragment key={step}>
                   <span className="rounded-md bg-bg-card/85 border border-border-primary px-2 py-0.5 text-text-secondary">
@@ -394,7 +393,7 @@ export function ContentPaysUsHome({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
                     <span>Ready for Content Library · Auto-Schedule Calendar</span>
-                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                       Official Meta Threads Publishing
                     </span>
                   </div>

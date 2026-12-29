@@ -97,11 +97,11 @@
   --radius-container: 20px;
   --radius-modal: 22px;
 
-  /* Signature Gradients */
-  --gradient-signature: linear-gradient(135deg, #635bff 0%, #8b5cf6 52%, #3b82f6 100%);
-  --gradient-ai: linear-gradient(135deg, #8b5cf6 0%, #6366f1 55%, #22d3ee 100%);
-  --gradient-pro: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #a78bfa 100%);
-  --gradient-creative: linear-gradient(135deg, #3b82f6 0%, #6366f1 55%, #a855f7 100%);
+  /* Signature Gradients (every stop meets WCAG AA >= 4.5:1 with #ffffff text) */
+  --gradient-signature: linear-gradient(135deg, #635bff 0%, #7c3aed 52%, #2563eb 100%);
+  --gradient-ai: linear-gradient(135deg, #6d28d9 0%, #4f46e5 55%, #0e7490 100%);
+  --gradient-pro: linear-gradient(135deg, #4338ca 0%, #4f46e5 52%, #7c3aed 100%);
+  --gradient-creative: linear-gradient(135deg, #2563eb 0%, #635bff 55%, #9333ea 100%);
 
   /* Light Mode Surfaces — soft off-white canvas, crisp pure-white cards */
   --bg-app: #f8f9fc;
@@ -114,10 +114,10 @@
   --border-primary: #dce3ee;
   --border-secondary: #e2e8f0;
 
-  /* Light Mode Typography — WCAG 2.2 AA/AAA */
+  /* Light Mode Typography — WCAG 2.2 AA/AAA (>= 5.8:1 on #f1f4fa, >= 6.4:1 on #ffffff) */
   --text-primary: #111827;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #526071;
 
   /* Light Mode Brand & Semantic Tokens */
   --brand-text: #4f46e5;
@@ -176,7 +176,7 @@
   --zinc-800: #dce3ee;
   --zinc-805: #cbd5e1;
   --zinc-700: #94a3b8;
-  --zinc-600: #64748b;
+  --zinc-600: #526071;
   --zinc-550: #475569;
   --zinc-500: #475569;
   --zinc-400: #334155;

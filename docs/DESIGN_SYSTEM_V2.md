@@ -14,7 +14,7 @@ This document defines the canonical visual language, tokens, textures, typograph
   - Text: Primary `#F8FAFC`, Secondary `#A7B0C0`, Muted `#8994A8`
 - **Light Mode (70% Neutral Surfaces):**
   - Base `--bg-app`: `#F8F9FC` · Surface `--bg-card`: `#FFFFFF` · Secondary `--bg-sidebar`: `#F1F4FA` · Border `--border-secondary`: `#E2E8F0`
-  - Text: Primary `#111827`, Secondary `#475569`, Muted `#64748B`
+  - Text: Primary `#111827`, Secondary `#475569`, Muted `#526071` (WCAG AA >= 5.8:1 on `#F1F4FA`)
 
 ## 2. Typography (`index.html` + `src/index.css`)
 - **Display & Headings:** `Plus Jakarta Sans` (`--font-display`, `.font-display`, tight `-0.02em` tracking)
@@ -22,11 +22,11 @@ This document defines the canonical visual language, tokens, textures, typograph
 - **Technical & Analytics:** `JetBrains Mono` / `Geist Mono` (`--font-mono`, `.tabular-nums`)
 - **Mobile Form Safeguard:** Inputs/textareas/selects automatically enforce `font-size: 16px` below `640px` to prevent iOS Safari auto-zoom.
 
-## 3. Signature Gradients
-- `.tw-gradient-signature`: `#635BFF → #8B5CF6 → #3B82F6`
-- `.tw-gradient-ai`: `#8B5CF6 → #6366F1 → #22D3EE`
-- `.tw-gradient-pro`: `#4F46E5 → #7C3AED → #A78BFA`
-- `.tw-gradient-creative`: `#3B82F6 → #6366F1 → #A855F7`
+## 3. Signature Gradients (WCAG AA >= 4.5:1 with `#FFFFFF` text)
+- `.tw-gradient-signature`: `#635BFF → #7C3AED → #2563EB`
+- `.tw-gradient-ai`: `#6D28D9 → #4F46E5 → #0E7490`
+- `.tw-gradient-pro`: `#4338CA → #4F46E5 → #7C3AED`
+- `.tw-gradient-creative`: `#2563EB → #635BFF → #9333EA`
 - `.tw-text-gradient-signature`: Clipped gradient headline accent
 
 ## 4. Ten Reusable Textures & Materials
