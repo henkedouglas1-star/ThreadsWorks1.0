@@ -488,6 +488,16 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     assert.equal(genFail.body.result.isError, true);
 
+    // Unexpected provider errors must not leak secrets.
+    const originalGenerate = adapter.generatePosts.bind(adapter);
+    adapter.generatePosts = async () => { throw new Error("PRIVATE_PROVIDER_SECRET_TEST"); };
+    const unexpected = await mcpRpc(base, proTok, "tools/call", {
+      name: "generate_posts", arguments: { topic: "Security regression", count: 1 },
+    });
+    assert.equal(unexpected.body.result.isError, true);
+    assert.ok(!JSON.stringify(unexpected.body).includes("PRIVATE_PROVIDER_SECRET_TEST"));
+    adapter.generatePosts = originalGenerate;
+
     // Pro user previews -> confirms -> schedules -> cannot replay consumed token
     const slot = "2027-03-10T16:00:00.000Z";
     const prev = await mcpRpc(base, proTok, "tools/call", {
@@ -495,6 +505,9 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
       arguments: { action: "schedule_posts", posts: [{ text: "Approved post", scheduledFor: slot }] },
     });
     const token = JSON.parse(prev.body.result.content[0].text).approvalToken;
+    const details = await approvals.getForUser("u_pro", token);
+    assert.deepEqual(details?.approvalPayload, [{ postId: "", text: "Approved post", scheduledFor: slot }]);
+    assert.equal(await approvals.getForUser("u_free", token), null);
 
     await fetch(`${base}/api/mcp/approvals/${token}/confirm`, {
       method: "POST",
