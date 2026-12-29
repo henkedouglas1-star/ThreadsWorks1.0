@@ -153,29 +153,29 @@ const BUILTIN_CLIENTS: Record<string, RegisteredOAuthClient> = {
 };
 
 export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
-  constructor(private db: Firestore) {}
+  constructor(private db: Firestore, private namespace = "mcp") {}
 
   async getClient(clientId: string): Promise<RegisteredOAuthClient | null> {
     if (BUILTIN_CLIENTS[clientId]) return BUILTIN_CLIENTS[clientId];
-    const snap = await this.db.collection("mcp_oauth_clients").doc(clientId).get();
+    const snap = await this.db.collection(`${this.namespace}_oauth_clients`).doc(clientId).get();
     return snap.exists ? (snap.data() as RegisteredOAuthClient) : null;
   }
 
   async saveClient(client: RegisteredOAuthClient): Promise<void> {
-    await this.db.collection("mcp_oauth_clients").doc(client.clientId).set(client);
+    await this.db.collection(`${this.namespace}_oauth_clients`).doc(client.clientId).set(client);
   }
 
   async getPendingRequest(requestId: string): Promise<PendingOAuthRequest | null> {
-    const snap = await this.db.collection("mcp_oauth_requests").doc(requestId).get();
+    const snap = await this.db.collection(`${this.namespace}_oauth_requests`).doc(requestId).get();
     return snap.exists ? (snap.data() as PendingOAuthRequest) : null;
   }
 
   async savePendingRequest(req: PendingOAuthRequest): Promise<void> {
-    await this.db.collection("mcp_oauth_requests").doc(req.requestId).set(req);
+    await this.db.collection(`${this.namespace}_oauth_requests`).doc(req.requestId).set(req);
   }
 
   async consumePendingRequest(requestId: string): Promise<PendingOAuthRequest | null> {
-    const ref = this.db.collection("mcp_oauth_requests").doc(requestId);
+    const ref = this.db.collection(`${this.namespace}_oauth_requests`).doc(requestId);
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists) return null;
@@ -186,11 +186,11 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
   }
 
   async saveAuthCode(code: IssuedAuthCode): Promise<void> {
-    await this.db.collection("mcp_oauth_codes").doc(code.codeHash).set(code);
+    await this.db.collection(`${this.namespace}_oauth_codes`).doc(code.codeHash).set(code);
   }
 
   async consumeAuthCodeAtomically(codeHash: string): Promise<{ ok: boolean; record?: IssuedAuthCode; error?: string }> {
-    const ref = this.db.collection("mcp_oauth_codes").doc(codeHash);
+    const ref = this.db.collection(`${this.namespace}_oauth_codes`).doc(codeHash);
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists) return { ok: false, error: "Invalid authorization code." };
@@ -203,12 +203,12 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
   }
 
   async saveToken(token: StoredMcpToken): Promise<void> {
-    await this.db.collection("mcp_oauth_tokens").doc(token.connectionId).set(token);
+    await this.db.collection(`${this.namespace}_oauth_tokens`).doc(token.connectionId).set(token);
   }
 
   async findTokenByAccessHash(accessTokenHash: string): Promise<StoredMcpToken | null> {
     const snap = await this.db
-      .collection("mcp_oauth_tokens")
+      .collection(`${this.namespace}_oauth_tokens`)
       .where("accessTokenHash", "==", accessTokenHash)
       .limit(1)
       .get();
@@ -217,7 +217,7 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
 
   async findTokenByRefreshHash(refreshTokenHash: string): Promise<StoredMcpToken | null> {
     const snap = await this.db
-      .collection("mcp_oauth_tokens")
+      .collection(`${this.namespace}_oauth_tokens`)
       .where("refreshTokenHash", "==", refreshTokenHash)
       .limit(1)
       .get();
@@ -225,7 +225,7 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
   }
 
   async rotateRefreshToken(connectionId: string, clientId: string, oldHash: string, next: Pick<StoredMcpToken, "accessTokenHash" | "refreshTokenHash" | "expiresAtMs">): Promise<boolean> {
-    const ref = this.db.collection("mcp_oauth_tokens").doc(connectionId);
+    const ref = this.db.collection(`${this.namespace}_oauth_tokens`).doc(connectionId);
     return this.db.runTransaction(async tx => {
       const snap = await tx.get(ref);
       if (!snap.exists) return false;
@@ -237,7 +237,7 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
   }
 
   async revokeTokenById(connectionId: string, expectedUid?: string): Promise<boolean> {
-    const ref = this.db.collection("mcp_oauth_tokens").doc(connectionId);
+    const ref = this.db.collection(`${this.namespace}_oauth_tokens`).doc(connectionId);
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists) return false;
@@ -249,12 +249,12 @@ export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
   }
 
   async touchTokenLastUsed(connectionId: string, iso: string): Promise<void> {
-    await this.db.collection("mcp_oauth_tokens").doc(connectionId).update({ lastUsedAt: iso });
+    await this.db.collection(`${this.namespace}_oauth_tokens`).doc(connectionId).update({ lastUsedAt: iso });
   }
 
   async listTokensByUser(uid: string): Promise<StoredMcpToken[]> {
     const snap = await this.db
-      .collection("mcp_oauth_tokens")
+      .collection(`${this.namespace}_oauth_tokens`)
       .where("uid", "==", uid)
       .limit(50)
       .get();
@@ -320,7 +320,7 @@ export class InMemoryMcpOAuthPersistence implements McpOAuthPersistence {
 }
 
 export class McpOAuthService {
-  constructor(private store: McpOAuthPersistence) {}
+  constructor(private store: McpOAuthPersistence, private allowedUid: (uid: string) => boolean = () => true) {}
 
   getProtectedResourceMetadata(baseUrl = getMcpBaseUrl()) {
     return {
@@ -421,6 +421,7 @@ export class McpOAuthService {
     email?: string;
     approvedScopes?: McpScope[];
   }): Promise<{ ok: boolean; redirectUrl?: string; code?: string; error?: string }> {
+    if (!this.allowedUid(params.uid)) return { ok: false, error: "Account not authorized." };
     const req = await this.store.consumePendingRequest(params.requestId);
     if (!req || Date.now() > req.expiresAtMs) {
       return { ok: false, error: "Authorization request expired or not found." };
@@ -461,6 +462,7 @@ export class McpOAuthService {
       return { ok: false as const, error: consumed.error || "Invalid authorization code." };
     }
     const record = consumed.record;
+    if (!this.allowedUid(record.uid)) return { ok: false as const, error: "Invalid authorization code." };
     if (record.clientId !== params.clientId || record.redirectUri !== params.redirectUri) {
       return { ok: false as const, error: "Client ID or redirect URI mismatch." };
     }
@@ -509,7 +511,7 @@ export class McpOAuthService {
     if (!raw.startsWith("tw_mcpr_") || !params.clientId) return invalid;
     const oldHash = sha256Hex(raw);
     const token = await this.store.findTokenByRefreshHash(oldHash);
-    if (!token || token.revoked || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
+    if (!token || token.revoked || !this.allowedUid(token.uid) || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
     const accessToken = `tw_mcp_${crypto.randomBytes(28).toString("base64url")}`;
     const refreshToken = `tw_mcpr_${crypto.randomBytes(28).toString("base64url")}`;
     const now = Date.now();
@@ -530,7 +532,7 @@ export class McpOAuthService {
       return { ok: false, statusCode: 401, error: "Invalid MCP access token." };
     }
     const found = await this.store.findTokenByAccessHash(sha256Hex(clean));
-    if (!found || found.revoked) {
+    if (!found || found.revoked || !this.allowedUid(found.uid)) {
       return { ok: false, statusCode: 401, error: "Access token is invalid or revoked." };
     }
     if (Date.now() > found.expiresAtMs) {
