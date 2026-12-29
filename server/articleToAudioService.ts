@@ -63,6 +63,8 @@ export interface TtsSynthesisRequest {
   styleDirection: string;
   languageCode: string;
   preferStudioModel?: boolean;
+  // Internal callback: every actual provider model attempt must be admitted separately.
+  runProviderAttempt?: (model: string, run: () => Promise<TtsSynthesisResponse>) => Promise<TtsSynthesisResponse>;
 }
 
 export interface TtsSynthesisResponse {
@@ -89,6 +91,9 @@ export interface AudioMonthlyUsageRecord {
   failedGenerations: number;
   estimatedCostUsd: number;
   billedJobIds: string[];
+  // Estimated minutes are debited before sending a provider request. Unsettled
+  // reservations survive a process restart and are never silently refunded.
+  pendingReservations?: Record<string, { minutes: number; costUsd: number }>;
   updatedAt: string;
 }
 
@@ -109,6 +114,31 @@ export interface ArticleToAudioDataStore {
   // Monthly Usage
   getUsage(userId: string, monthKey: string): Promise<AudioMonthlyUsageRecord | null>;
   saveUsage(record: AudioMonthlyUsageRecord): Promise<void>;
+  mutateUsage(userId: string, monthKey: string, mutate: (record: AudioMonthlyUsageRecord) => AudioMonthlyUsageRecord): Promise<void>;
+  claimEpisodeWork(episodeId: string, token: string, nowMs: number): Promise<boolean>;
+  renewEpisodeWork(episodeId: string, token: string, nowMs: number): Promise<boolean>;
+  releaseEpisodeWork(episodeId: string, token: string): Promise<void>;
+}
+const EPISODE_LEASE_MS = 2 * 60 * 60 * 1000;
+
+function newUsageRecord(userId: string, monthKey: string): AudioMonthlyUsageRecord {
+  return { userId, monthKey, minutesUsed: 0, completedGenerations: 0, failedGenerations: 0,
+    estimatedCostUsd: 0, billedJobIds: [], updatedAt: new Date().toISOString() };
+}
+
+function allowanceExceeded(): Error {
+  return Object.assign(new Error("Monthly audio allowance reached. Reduce the script length or wait for the next monthly allowance."), { code: "ALLOWANCE_EXCEEDED" });
+}
+
+function isAllowanceExceeded(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === "ALLOWANCE_EXCEEDED";
+}
+
+// A character-based floor covers languages that do not separate words with spaces.
+function quotaMinutes(text: string, speed = 1): number {
+  const clampedSpeed = Math.max(0.75, Math.min(1.35, Number(speed) || 1));
+  return Math.max(0.1, estimateDurationAndCost(text, clampedSpeed).estimatedDurationSeconds / 60,
+    text.trim().length / (900 * clampedSpeed));
 }
 
 function stripUndefinedDeep<T>(value: T): T {
@@ -278,6 +308,7 @@ export function createFirestoreArticleToAudioStore(db: Firestore): ArticleToAudi
   const showsCol = db.collection("article_to_audio_shows");
   const episodesCol = db.collection("article_to_audio_episodes");
   const usageCol = db.collection("article_to_audio_usage");
+  const leasesCol = db.collection("article_to_audio_leases");
 
   return {
     async listShows(userId) {
@@ -328,6 +359,41 @@ export function createFirestoreArticleToAudioStore(db: Firestore): ArticleToAudi
     },
     async saveUsage(record) {
       await usageCol.doc(`${record.userId}_${record.monthKey}`).set(stripUndefinedDeep(record));
+    },
+    async mutateUsage(userId, monthKey, mutate) {
+      const ref = usageCol.doc(`${userId}_${monthKey}`);
+      await db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        const current = doc.exists ? doc.data() as AudioMonthlyUsageRecord : newUsageRecord(userId, monthKey);
+        tx.set(ref, stripUndefinedDeep(mutate(current)));
+      });
+    },
+    async claimEpisodeWork(episodeId, token, nowMs) {
+      const ref = leasesCol.doc(episodeId);
+      return db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        const lease = doc.data();
+        if (lease && Number(lease.expiresAtMs) > nowMs && lease.token !== token) return false;
+        tx.set(ref, { token, expiresAtMs: nowMs + EPISODE_LEASE_MS });
+        return true;
+      });
+    },
+    async renewEpisodeWork(episodeId, token, nowMs) {
+      const ref = leasesCol.doc(episodeId);
+      return db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        const lease = doc.data();
+        if (!lease || lease.token !== token || Number(lease.expiresAtMs) <= nowMs) return false;
+        tx.set(ref, { token, expiresAtMs: nowMs + EPISODE_LEASE_MS });
+        return true;
+      });
+    },
+    async releaseEpisodeWork(episodeId, token) {
+      const ref = leasesCol.doc(episodeId);
+      await db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        if (doc.data()?.token === token) tx.delete(ref);
+      });
     }
   };
 }
@@ -336,6 +402,7 @@ export function createInMemoryArticleToAudioStore(): ArticleToAudioDataStore {
   const shows = new Map<string, AudioShowProfile>();
   const episodes = new Map<string, AudioEpisodeProject>();
   const usage = new Map<string, AudioMonthlyUsageRecord>();
+  const leases = new Map<string, { token: string; expiresAtMs: number }>();
 
   return {
     async listShows(userId) {
@@ -384,6 +451,26 @@ export function createInMemoryArticleToAudioStore(): ArticleToAudioDataStore {
     },
     async saveUsage(record) {
       usage.set(`${record.userId}_${record.monthKey}`, structuredClone(stripUndefinedDeep(record)));
+    },
+    async mutateUsage(userId, monthKey, mutate) {
+      const key = `${userId}_${monthKey}`;
+      const current = structuredClone(usage.get(key) ?? newUsageRecord(userId, monthKey));
+      usage.set(key, structuredClone(stripUndefinedDeep(mutate(current))));
+    },
+    async claimEpisodeWork(episodeId, token, nowMs) {
+      const lease = leases.get(episodeId);
+      if (lease && lease.expiresAtMs > nowMs && lease.token !== token) return false;
+      leases.set(episodeId, { token, expiresAtMs: nowMs + EPISODE_LEASE_MS });
+      return true;
+    },
+    async renewEpisodeWork(episodeId, token, nowMs) {
+      const lease = leases.get(episodeId);
+      if (!lease || lease.token !== token || lease.expiresAtMs <= nowMs) return false;
+      leases.set(episodeId, { token, expiresAtMs: nowMs + EPISODE_LEASE_MS });
+      return true;
+    },
+    async releaseEpisodeWork(episodeId, token) {
+      if (leases.get(episodeId)?.token === token) leases.delete(episodeId);
     }
   };
 }
@@ -609,62 +696,66 @@ export async function defaultGeminiTtsSynthesizer(
 
   for (const model of modelsToTry) {
     try {
-      const speechConfig: Record<string, unknown> = {};
-      if (req.languageCode) {
-        speechConfig.languageCode = req.languageCode;
-      }
+      const run = async (): Promise<TtsSynthesisResponse> => {
+        const speechConfig: Record<string, unknown> = {};
+        if (req.languageCode) {
+          speechConfig.languageCode = req.languageCode;
+        }
 
-      let contentsPayload: unknown;
-      if (req.twoSpeaker && req.secondaryVoiceId) {
-        speechConfig.multiSpeakerVoiceConfig = {
-          speakerVoiceConfigs: [
-            {
-              speaker: "Host A",
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: req.voiceId } }
-            },
-            {
-              speaker: "Host B",
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: req.secondaryVoiceId } }
-            }
-          ]
-        };
-        const prompt = req.styleDirection
-          ? `Read the following two-host conversation naturally. Delivery direction: ${req.styleDirection}\n\n${req.text}`
-          : req.text;
-        contentsPayload = [{ role: "user", parts: [{ text: prompt }] }];
-      } else {
-        speechConfig.voiceConfig = {
-          prebuiltVoiceConfig: { voiceName: req.voiceId }
-        };
-        const prompt = req.styleDirection
-          ? `Read the following transcript verbatim without adding commentary. Delivery direction: ${req.styleDirection}\n\n${req.text}`
-          : req.text;
-        contentsPayload = [{ role: "user", parts: [{ text: prompt }] }];
-      }
+        let contentsPayload: unknown;
+        if (req.twoSpeaker && req.secondaryVoiceId) {
+          speechConfig.multiSpeakerVoiceConfig = {
+            speakerVoiceConfigs: [
+              {
+                speaker: "Host A",
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: req.voiceId } }
+              },
+              {
+                speaker: "Host B",
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: req.secondaryVoiceId } }
+              }
+            ]
+          };
+          const prompt = req.styleDirection
+            ? `Read the following two-host conversation naturally. Delivery direction: ${req.styleDirection}\n\n${req.text}`
+            : req.text;
+          contentsPayload = [{ role: "user", parts: [{ text: prompt }] }];
+        } else {
+          speechConfig.voiceConfig = {
+            prebuiltVoiceConfig: { voiceName: req.voiceId }
+          };
+          const prompt = req.styleDirection
+            ? `Read the following transcript verbatim without adding commentary. Delivery direction: ${req.styleDirection}\n\n${req.text}`
+            : req.text;
+          contentsPayload = [{ role: "user", parts: [{ text: prompt }] }];
+        }
 
-      const response: any = await ai.models.generateContent({
-        model,
-        contents: contentsPayload as any,
-        config: {
-          responseModalities: ["AUDIO"],
-          speechConfig
-        } as any
-      });
+        const response: any = await ai.models.generateContent({
+          model,
+          contents: contentsPayload as any,
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig
+          } as any
+        });
 
-      const parts = response?.candidates?.[0]?.content?.parts || [];
-      const audioPart = parts.find((p: any) => p?.inlineData?.data);
-      if (!audioPart?.inlineData?.data) {
-        throw new Error(`Model ${model} returned no inline audio data.`);
-      }
+        const parts = response?.candidates?.[0]?.content?.parts || [];
+        const audioPart = parts.find((p: any) => p?.inlineData?.data);
+        if (!audioPart?.inlineData?.data) {
+          throw new Error(`Model ${model} returned no inline audio data.`);
+        }
 
-      const audioBuffer = Buffer.from(audioPart.inlineData.data, "base64");
-      const mimeType = String(audioPart.inlineData.mimeType || "audio/wav");
-      if (audioBuffer.length < 16) {
-        throw new Error(`Model ${model} returned an empty audio payload.`);
-      }
+        const audioBuffer = Buffer.from(audioPart.inlineData.data, "base64");
+        const mimeType = String(audioPart.inlineData.mimeType || "audio/wav");
+        if (audioBuffer.length < 16) {
+          throw new Error(`Model ${model} returned an empty audio payload.`);
+        }
 
-      return { audioBuffer, mimeType, modelUsed: model };
+        return { audioBuffer, mimeType, modelUsed: model };
+      };
+      return req.runProviderAttempt ? await req.runProviderAttempt(model, run) : await run();
     } catch (err) {
+      if (isAllowanceExceeded(err) || ["LEASE_LOST", "GENERATION_CANCELED"].includes((err as { code?: string } | null)?.code || "")) throw err;
       lastError = err;
     }
   }
@@ -760,6 +851,7 @@ export class ArticleToAudioService {
   private readonly binaryStore: AudioBinaryStore;
   private readonly db: Firestore | null;
   private readonly ttsSynthesizer: TtsSynthesizerFn;
+  private readonly usesDefaultSynthesizer: boolean;
   private readonly scriptOptimizer: ScriptAiOptimizerFn;
   private readonly resolveUserTierFn?: (userId: string) => Promise<"free" | "pro" | "bundle" | "owner">;
   private readonly env: NodeJS.ProcessEnv;
@@ -773,6 +865,7 @@ export class ArticleToAudioService {
     this.binaryStore = options.binaryStore;
     this.db = options.db ?? null;
     this.ttsSynthesizer = options.ttsSynthesizer ?? defaultGeminiTtsSynthesizer;
+    this.usesDefaultSynthesizer = !options.ttsSynthesizer;
     this.scriptOptimizer = options.scriptOptimizer ?? defaultScriptAiOptimizer;
     this.resolveUserTierFn = options.resolveUserTier;
     this.env = options.env ?? process.env;
@@ -808,45 +901,94 @@ export class ArticleToAudioService {
     };
   }
 
+  private async checkQuota(userId: string, minutes: number): Promise<void> {
+    if (minutes <= 0) return;
+    const tier = await this.resolveTier(userId);
+    const limit = getMonthlyMinutesLimitForTier(tier, this.env);
+    const current = await this.dataStore.getUsage(userId, getCurrentMonthKey());
+    if ((current?.minutesUsed ?? 0) + minutes > limit + 1e-9) throw allowanceExceeded();
+  }
+
   private async recordUsageOutcome(input: {
     userId: string;
     jobId: string;
-    minutesDelta: number;
-    costUsdDelta: number;
     succeeded: boolean;
   }): Promise<void> {
     const monthKey = getCurrentMonthKey();
-    const existing = (await this.dataStore.getUsage(input.userId, monthKey)) || {
-      userId: input.userId,
-      monthKey,
-      minutesUsed: 0,
-      completedGenerations: 0,
-      failedGenerations: 0,
-      estimatedCostUsd: 0,
-      billedJobIds: [],
-      updatedAt: new Date().toISOString()
-    };
-
-    if (!input.succeeded) {
-      existing.failedGenerations += 1;
+    await this.dataStore.mutateUsage(input.userId, monthKey, (existing) => {
+      if (input.succeeded) {
+        if (existing.billedJobIds.includes(input.jobId)) return existing;
+        existing.completedGenerations += 1;
+        existing.billedJobIds = [...existing.billedJobIds.slice(-199), input.jobId];
+      } else {
+        existing.failedGenerations += 1;
+      }
       existing.updatedAt = new Date().toISOString();
-      await this.dataStore.saveUsage(existing);
-      return;
-    }
+      return existing;
+    });
+  }
 
-    // Idempotency guard: never charge user allowance twice for retries of the same job
-    if (existing.billedJobIds.includes(input.jobId)) {
-      return;
-    }
+  private async guardedSynthesis(userId: string, request: TtsSynthesisRequest, speed = 1, work?: { episodeId: string; lease: string }): Promise<TtsSynthesisResponse> {
+    const runProviderAttempt = async (model: string, run: () => Promise<TtsSynthesisResponse>) => {
+      if (work && !await this.dataStore.renewEpisodeWork(work.episodeId, work.lease, Date.now())) {
+        throw Object.assign(new Error("Audio generation lease was lost."), { code: "LEASE_LOST" });
+      }
+      if (work && (this.canceledJobs.has(work.episodeId) || (await this.dataStore.getEpisode(work.episodeId))?.status === "canceled")) {
+        throw Object.assign(new Error("Audio generation canceled."), { code: "GENERATION_CANCELED" });
+      }
+      const tier = await this.resolveTier(userId);
+      const monthKey = getCurrentMonthKey();
+      const limit = getMonthlyMinutesLimitForTier(tier, this.env);
+      const minutes = quotaMinutes(request.text, speed);
+      const rate = model === GEMINI_TTS_LITE_MODEL || model.includes("lite") ?
+        ESTIMATED_COST_PER_MIN_LITE_USD : ESTIMATED_COST_PER_MIN_STUDIO_USD;
+      const id = crypto.randomUUID();
+      const costUsd = minutes * rate;
 
-    existing.minutesUsed = Number((existing.minutesUsed + Math.max(0, input.minutesDelta)).toFixed(3));
-    existing.estimatedCostUsd = Number(
-      (existing.estimatedCostUsd + Math.max(0, input.costUsdDelta)).toFixed(4)
-    );
-    existing.completedGenerations += 1;
-    existing.billedJobIds = [...existing.billedJobIds.slice(-199), input.jobId];
-    existing.updatedAt = new Date().toISOString();
-    await this.dataStore.saveUsage(existing);
+      // Atomic debit before the external request. Concurrent Cloud Run instances,
+      // retries, and model fallbacks all compete for the same monthly ledger.
+      await this.dataStore.mutateUsage(userId, monthKey, (record) => {
+        if (record.minutesUsed + minutes > limit + 1e-9) throw allowanceExceeded();
+        record.minutesUsed += minutes;
+        record.estimatedCostUsd += costUsd;
+        record.pendingReservations = { ...record.pendingReservations, [id]: { minutes, costUsd } };
+        record.updatedAt = new Date().toISOString();
+        return record;
+      });
+
+      let actualMinutes: number | undefined;
+      try {
+        const result = await run();
+        const raw = extractPcmFromProviderAudio(result.audioBuffer, result.mimeType);
+        actualMinutes = raw.samples.length / raw.sampleRate / 60;
+        return result;
+      } finally {
+        // Reconcile the measured provider output on success. If the provider's
+        // outcome is unknown (including an interrupted process), retain the
+        // estimate: refunding ambiguous attempts would permit free retry loops.
+        await this.dataStore.mutateUsage(userId, monthKey, (record) => {
+          const pending = record.pendingReservations?.[id];
+          if (!pending) return record;
+          if (actualMinutes !== undefined && Number.isFinite(actualMinutes)) {
+            record.minutesUsed = Math.max(0, record.minutesUsed - pending.minutes + actualMinutes);
+            record.estimatedCostUsd = Math.max(0, record.estimatedCostUsd - pending.costUsd + actualMinutes * rate);
+          }
+          delete record.pendingReservations![id];
+          record.updatedAt = new Date().toISOString();
+          return record;
+        });
+      }
+    };
+    if (this.usesDefaultSynthesizer) {
+      return this.ttsSynthesizer({ ...request, runProviderAttempt });
+    }
+    return runProviderAttempt(request.preferStudioModel ? GEMINI_TTS_PRIMARY_MODEL : GEMINI_TTS_LITE_MODEL,
+      () => this.ttsSynthesizer(request));
+  }
+
+  private async acquireEpisodeLease(episodeId: string): Promise<string | null> {
+    const token = crypto.randomUUID();
+    return await this.dataStore.claimEpisodeWork(episodeId, token, Date.now()) ? token : null;
   }
 
   // =========================================================================
@@ -936,6 +1078,7 @@ export class ArticleToAudioService {
   // =========================================================================
 
   async generateVoicePreview(input: {
+    userId: string;
     voiceId: string;
     personality?: VoicePersonalityId;
     languageCode?: string;
@@ -961,7 +1104,7 @@ export class ArticleToAudioService {
       ? `Voice personality: ${persOpt.label} — ${persOpt.direction}`
       : "Warm, natural, clear speaking voice.";
 
-    const raw = await this.ttsSynthesizer({
+    const raw = await this.guardedSynthesis(input.userId, {
       text: sampleText,
       voiceId: voice.id,
       styleDirection,
@@ -1321,110 +1464,119 @@ export class ArticleToAudioService {
     episodeId: string,
     options?: { idempotencyKey?: string; awaitCompletion?: boolean }
   ): Promise<{ episode: AudioEpisodeProject; deduplicated: boolean }> {
-    const ep = await this.getEpisodeForOwner(userId, episodeId);
+    await this.getEpisodeForOwner(userId, episodeId);
+    const lease = await this.acquireEpisodeLease(episodeId);
+    if (!lease) return { episode: await this.getEpisodeForOwner(userId, episodeId), deduplicated: true };
+    let handedOff = false;
+    try {
+      const ep = await this.getEpisodeForOwner(userId, episodeId);
 
-    // Duplicate-request guard: idempotency key check
-    if (options?.idempotencyKey) {
-      const existingByKey = await this.dataStore.findEpisodeByIdempotencyKey(
-        userId,
-        options.idempotencyKey
-      );
-      if (
-        existingByKey &&
-        existingByKey.id === ep.id &&
-        (this.activeJobs.has(ep.id) || existingByKey.status === "ready")
-      ) {
-        return { episode: existingByKey, deduplicated: true };
+      // Duplicate-request guard: idempotency key check
+      if (options?.idempotencyKey) {
+        const existingByKey = await this.dataStore.findEpisodeByIdempotencyKey(
+          userId,
+          options.idempotencyKey
+        );
+        if (
+          existingByKey &&
+          existingByKey.id === ep.id &&
+          (this.activeJobs.has(ep.id) || existingByKey.status === "ready")
+        ) {
+          return { episode: existingByKey, deduplicated: true };
+        }
+        ep.idempotencyKey = options.idempotencyKey;
       }
-      ep.idempotencyKey = options.idempotencyKey;
-    }
 
-    // Active job lock prevents duplicate concurrent generation
-    if (this.activeJobs.has(ep.id)) {
-      return { episode: ep, deduplicated: true };
-    }
+      // Active job lock prevents duplicate concurrent generation
+      if (this.activeJobs.has(ep.id)) {
+        return { episode: ep, deduplicated: true };
+      }
 
-    const scriptToSpeak = (ep.preparedScript || ep.rawContent || "").trim();
-    if (!scriptToSpeak) {
-      throw new Error("Cannot generate audio from an empty script.");
-    }
-    if (scriptToSpeak.length > MAX_AUDIO_EPISODE_CHARS) {
-      throw new Error(`Script exceeds the ${MAX_AUDIO_EPISODE_CHARS.toLocaleString()} character limit.`);
-    }
+      const scriptToSpeak = (ep.preparedScript || ep.rawContent || "").trim();
+      if (!scriptToSpeak) {
+        throw new Error("Cannot generate audio from an empty script.");
+      }
+      if (scriptToSpeak.length > MAX_AUDIO_EPISODE_CHARS) {
+        throw new Error(`Script exceeds the ${MAX_AUDIO_EPISODE_CHARS.toLocaleString()} character limit.`);
+      }
 
-    // Server-side allowance check
-    const allowance = await this.getAllowanceSnapshot(userId);
-    const estMinutes = Math.max(0.1, ep.estimatedDurationSeconds / 60);
-    if (allowance.remainingMinutes < Math.min(estMinutes, 0.25) || allowance.remainingMinutes <= 0) {
-      const err: any = new Error(
-        `Monthly audio allowance reached (${allowance.minutesUsed}/${allowance.monthlyMinutesLimit} min used on ${allowance.tier} plan).`
+      // Apply show intro/closing deduplication if linked to a show
+      let showProfile: AudioShowProfile | null = null;
+      if (ep.showId) {
+        showProfile = await this.dataStore.getShow(ep.showId);
+        if (showProfile && showProfile.userId !== userId) showProfile = null;
+      }
+
+      const finalScript = applyShowIntroAndClosing(
+        scriptToSpeak,
+        showProfile?.introTemplate,
+        showProfile?.closingTemplate
       );
-      err.code = "ALLOWANCE_EXCEEDED";
-      throw err;
+
+      const twoSpeaker = ep.scriptPrepMode === "two_host_conversation";
+      const segmented = segmentScriptForTts(finalScript, { twoSpeaker });
+      if (finalScript.length > MAX_AUDIO_EPISODE_CHARS) {
+        throw new Error(`Script including show intro and closing exceeds the ${MAX_AUDIO_EPISODE_CHARS.toLocaleString()} character limit.`);
+      }
+      if (segmented.length === 0) {
+        throw new Error("No speakable segments could be extracted from the script.");
+      }
+      await this.checkQuota(userId, segmented.reduce((sum, seg) => sum + quotaMinutes(seg.text, ep.voiceSettings.speakingSpeed), 0));
+
+      const now = new Date().toISOString();
+      const jobId = `job_${crypto.randomBytes(6).toString("hex")}`;
+
+      // Preserve previous successful audio refs until the new render completes
+      if (ep.audioStorageRef) ep.previousAudioStorageRef = ep.audioStorageRef;
+      if (ep.wavStorageRef) ep.previousWavStorageRef = ep.wavStorageRef;
+
+      ep.preparedScript = finalScript;
+      const metrics = estimateDurationAndCost(finalScript, ep.voiceSettings.speakingSpeed,
+        twoSpeaker || ["podcast_episode", "audiobook", "storytelling"].includes(ep.format));
+      ep.wordCount = metrics.wordCount;
+      ep.characterCount = metrics.characterCount;
+      ep.estimatedDurationSeconds = metrics.estimatedDurationSeconds;
+      ep.estimatedCostUsd = metrics.estimatedCostUsd;
+      ep.billingChargeJobId = jobId;
+      ep.status = "preparing_script";
+      ep.stageLabel = "Preparing Script";
+      ep.errorMessage = null;
+      ep.totalSegments = segmented.length;
+      ep.completedSegments = 0;
+      ep.segments = segmented.map((seg) => ({
+        index: seg.index,
+        id: `seg_${seg.index}_${crypto.randomBytes(3).toString("hex")}`,
+        text: seg.text,
+        speaker: seg.speaker,
+        status: "pending",
+        durationSeconds: 0,
+        attempts: 0,
+        updatedAt: now
+      }));
+      ep.updatedAt = now;
+
+      await this.dataStore.saveEpisode(ep);
+
+      this.canceledJobs.delete(ep.id);
+      this.activeJobs.add(ep.id);
+
+      const runPromise = this.executeGenerationPipeline(ep.id, showProfile, lease).finally(async () => {
+        this.activeJobs.delete(ep.id);
+        await this.dataStore.releaseEpisodeWork(ep.id, lease);
+      });
+      handedOff = true;
+
+      if (options?.awaitCompletion) {
+        await runPromise;
+        const latest = await this.getEpisodeForOwner(userId, episodeId);
+        return { episode: latest, deduplicated: false };
+      }
+
+      void runPromise.catch((error) => console.error("[ArticleToAudio] Background job failed:", error));
+      return { episode: ep, deduplicated: false };
+    } finally {
+      if (!handedOff) await this.dataStore.releaseEpisodeWork(episodeId, lease);
     }
-
-    // Apply show intro/closing deduplication if linked to a show
-    let showProfile: AudioShowProfile | null = null;
-    if (ep.showId) {
-      showProfile = await this.dataStore.getShow(ep.showId);
-      if (showProfile && showProfile.userId !== userId) showProfile = null;
-    }
-
-    const finalScript = applyShowIntroAndClosing(
-      scriptToSpeak,
-      showProfile?.introTemplate,
-      showProfile?.closingTemplate
-    );
-
-    const twoSpeaker = ep.scriptPrepMode === "two_host_conversation";
-    const segmented = segmentScriptForTts(finalScript, { twoSpeaker });
-    if (segmented.length === 0) {
-      throw new Error("No speakable segments could be extracted from the script.");
-    }
-
-    const now = new Date().toISOString();
-    const jobId = `job_${crypto.randomBytes(6).toString("hex")}`;
-
-    // Preserve previous successful audio refs until the new render completes
-    if (ep.audioStorageRef) ep.previousAudioStorageRef = ep.audioStorageRef;
-    if (ep.wavStorageRef) ep.previousWavStorageRef = ep.wavStorageRef;
-
-    ep.preparedScript = finalScript;
-    ep.billingChargeJobId = jobId;
-    ep.status = "preparing_script";
-    ep.stageLabel = "Preparing Script";
-    ep.errorMessage = null;
-    ep.totalSegments = segmented.length;
-    ep.completedSegments = 0;
-    ep.segments = segmented.map((seg) => ({
-      index: seg.index,
-      id: `seg_${seg.index}_${crypto.randomBytes(3).toString("hex")}`,
-      text: seg.text,
-      speaker: seg.speaker,
-      status: "pending",
-      durationSeconds: 0,
-      attempts: 0,
-      updatedAt: now
-    }));
-    ep.updatedAt = now;
-
-    await this.dataStore.saveEpisode(ep);
-
-    this.canceledJobs.delete(ep.id);
-    this.activeJobs.add(ep.id);
-
-    const runPromise = this.executeGenerationPipeline(ep.id, showProfile).finally(() => {
-      this.activeJobs.delete(ep.id);
-    });
-
-    if (options?.awaitCompletion) {
-      await runPromise;
-      const latest = await this.getEpisodeForOwner(userId, episodeId);
-      return { episode: latest, deduplicated: false };
-    }
-
-    void runPromise;
-    return { episode: ep, deduplicated: false };
   }
 
   async resumeGeneration(
@@ -1432,41 +1584,55 @@ export class ArticleToAudioService {
     episodeId: string,
     options?: { awaitCompletion?: boolean }
   ): Promise<AudioEpisodeProject> {
-    const ep = await this.getEpisodeForOwner(userId, episodeId);
-    if (this.activeJobs.has(ep.id)) return ep;
-    if (ep.segments.length === 0) {
-      const started = await this.startGeneration(userId, episodeId, {
-        awaitCompletion: options?.awaitCompletion
+    await this.getEpisodeForOwner(userId, episodeId);
+    const lease = await this.acquireEpisodeLease(episodeId);
+    if (!lease) return this.getEpisodeForOwner(userId, episodeId);
+    let handedOff = false;
+    try {
+      const ep = await this.getEpisodeForOwner(userId, episodeId);
+      if (this.activeJobs.has(ep.id) || ep.status === "ready") return ep;
+      if (ep.segments.length === 0) {
+        await this.dataStore.releaseEpisodeWork(episodeId, lease);
+        handedOff = true;
+        const started = await this.startGeneration(userId, episodeId, {
+          awaitCompletion: options?.awaitCompletion
+        });
+        return started.episode;
+      }
+
+      let showProfile: AudioShowProfile | null = null;
+      if (ep.showId) {
+        showProfile = await this.dataStore.getShow(ep.showId);
+        if (showProfile && showProfile.userId !== userId) showProfile = null;
+      }
+
+      const pending = ep.segments.filter(seg => seg.status !== "completed" || !seg.storageRef);
+      await this.checkQuota(userId, pending.reduce((sum, seg) => sum + quotaMinutes(seg.text, ep.voiceSettings.speakingSpeed), 0));
+      ep.status = "generating_audio";
+      ep.stageLabel = "Generating Audio";
+      ep.errorMessage = null;
+      ep.updatedAt = new Date().toISOString();
+      await this.dataStore.saveEpisode(ep);
+
+      this.canceledJobs.delete(ep.id);
+      this.activeJobs.add(ep.id);
+
+      const runPromise = this.executeGenerationPipeline(ep.id, showProfile, lease).finally(async () => {
+        this.activeJobs.delete(ep.id);
+        await this.dataStore.releaseEpisodeWork(ep.id, lease);
       });
-      return started.episode;
+      handedOff = true;
+
+      if (options?.awaitCompletion) {
+        await runPromise;
+        return this.getEpisodeForOwner(userId, episodeId);
+      }
+
+      void runPromise.catch((error) => console.error("[ArticleToAudio] Background job failed:", error));
+      return ep;
+    } finally {
+      if (!handedOff) await this.dataStore.releaseEpisodeWork(episodeId, lease);
     }
-
-    let showProfile: AudioShowProfile | null = null;
-    if (ep.showId) {
-      showProfile = await this.dataStore.getShow(ep.showId);
-      if (showProfile && showProfile.userId !== userId) showProfile = null;
-    }
-
-    ep.status = "generating_audio";
-    ep.stageLabel = "Generating Audio";
-    ep.errorMessage = null;
-    ep.updatedAt = new Date().toISOString();
-    await this.dataStore.saveEpisode(ep);
-
-    this.canceledJobs.delete(ep.id);
-    this.activeJobs.add(ep.id);
-
-    const runPromise = this.executeGenerationPipeline(ep.id, showProfile).finally(() => {
-      this.activeJobs.delete(ep.id);
-    });
-
-    if (options?.awaitCompletion) {
-      await runPromise;
-      return this.getEpisodeForOwner(userId, episodeId);
-    }
-
-    void runPromise;
-    return ep;
   }
 
   async cancelGeneration(userId: string, episodeId: string): Promise<AudioEpisodeProject> {
@@ -1496,79 +1662,90 @@ export class ArticleToAudioService {
     segmentIndex: number,
     updatedText?: string
   ): Promise<AudioEpisodeProject> {
-    const ep = await this.getEpisodeForOwner(userId, episodeId);
-    if (this.activeJobs.has(ep.id)) {
-      throw new Error("Episode is currently generating. Wait for it to finish or cancel first.");
-    }
-    const seg = ep.segments.find((s) => s.index === segmentIndex);
-    if (!seg) throw new Error("Segment not found.");
-
-    if (typeof updatedText === "string" && updatedText.trim()) {
-      seg.text = updatedText.trim().slice(0, SEGMENT_HARD_MAX_CHARS);
-    }
-
-    let showProfile: AudioShowProfile | null = null;
-    if (ep.showId) {
-      showProfile = await this.dataStore.getShow(ep.showId);
-      if (showProfile && showProfile.userId !== userId) showProfile = null;
-    }
-
-    // Preserve previous master audio until replacement succeeds
-    const prevMp3Ref = ep.audioStorageRef;
-    const prevWavRef = ep.wavStorageRef;
-
-    this.activeJobs.add(ep.id);
-    this.canceledJobs.delete(ep.id);
+    await this.getEpisodeForOwner(userId, episodeId);
+    const lease = await this.acquireEpisodeLease(episodeId);
+    if (!lease) throw new Error("Episode is currently generating. Wait for it to finish or cancel first.");
     try {
-      const styleDirection = buildVoiceStyleDirection({
-        format: ep.format,
-        customFormatInstructions: ep.customFormatInstructions,
-        personality: ep.voicePersonality,
-        voiceSettings: ep.voiceSettings,
-        showInstructions: showProfile?.customInstructions
-      });
+      const ep = await this.getEpisodeForOwner(userId, episodeId);
+      if (this.activeJobs.has(ep.id)) {
+        throw new Error("Episode is currently generating. Wait for it to finish or cancel first.");
+      }
+      const seg = ep.segments.find((s) => s.index === segmentIndex);
+      if (!seg) throw new Error("Segment not found.");
 
-      seg.status = "generating";
-      seg.errorMessage = undefined;
-      seg.updatedAt = new Date().toISOString();
-      await this.dataStore.saveEpisode(ep);
+      if (typeof updatedText === "string" && updatedText.trim()) {
+        seg.text = updatedText.trim().slice(0, SEGMENT_HARD_MAX_CHARS);
+      }
 
-      const synth = await this.synthesizeSegmentWithRetry(ep, seg, styleDirection);
-      const parsed = extractPcmFromProviderAudio(synth.audioBuffer, synth.mimeType);
-      const normalized = normalizeAndTrimPcm(parsed.samples, parsed.sampleRate);
-      const segWav = encodePcmToWav(normalized, STANDARD_SAMPLE_RATE);
+      let showProfile: AudioShowProfile | null = null;
+      if (ep.showId) {
+        showProfile = await this.dataStore.getShow(ep.showId);
+        if (showProfile && showProfile.userId !== userId) showProfile = null;
+      }
 
-      const segKey = `private/article-to-audio/${ep.userId}/${ep.id}/segments/seg_${seg.index}_v${ep.version + 1}.wav`;
-      await this.binaryStore.put(segKey, segWav, "audio/wav");
+      await this.checkQuota(userId, quotaMinutes(seg.text, ep.voiceSettings.speakingSpeed));
 
-      seg.storageRef = segKey;
-      seg.status = "completed";
-      seg.durationSeconds = Number((normalized.length / STANDARD_SAMPLE_RATE).toFixed(2));
-      seg.updatedAt = new Date().toISOString();
+      // Preserve previous master audio until replacement succeeds
+      const prevMp3Ref = ep.audioStorageRef;
+      const prevWavRef = ep.wavStorageRef;
 
-      // Rebuild preparedScript from segments so edits stay in sync
-      ep.preparedScript = ep.segments.map((s) => s.text).join("\n\n");
+      this.activeJobs.add(ep.id);
+      this.canceledJobs.delete(ep.id);
+      try {
+        const styleDirection = buildVoiceStyleDirection({
+          format: ep.format,
+          customFormatInstructions: ep.customFormatInstructions,
+          personality: ep.voicePersonality,
+          voiceSettings: ep.voiceSettings,
+          showInstructions: showProfile?.customInstructions
+        });
 
-      // Re-stitch all completed segments into a new version
-      await this.stitchAndFinalizeEpisode(ep, ep.version + 1);
+        seg.status = "generating";
+        seg.errorMessage = undefined;
+        seg.updatedAt = new Date().toISOString();
+        await this.dataStore.saveEpisode(ep);
 
-      // Keep previous version references recorded for safety
-      ep.previousAudioStorageRef = prevMp3Ref ?? ep.previousAudioStorageRef ?? null;
-      ep.previousWavStorageRef = prevWavRef ?? ep.previousWavStorageRef ?? null;
-      await this.dataStore.saveEpisode(ep);
-      return ep;
-    } catch (err: any) {
-      seg.status = "failed";
-      seg.errorMessage = err?.message || "Segment regeneration failed.";
-      seg.updatedAt = new Date().toISOString();
-      // Previous master audio remains intact!
-      ep.audioStorageRef = prevMp3Ref;
-      ep.wavStorageRef = prevWavRef;
-      ep.updatedAt = new Date().toISOString();
-      await this.dataStore.saveEpisode(ep);
-      throw err;
+        const synth = await this.synthesizeSegmentWithRetry(ep, seg, styleDirection, lease);
+        if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) throw new Error("Audio generation lease was lost.");
+        const parsed = extractPcmFromProviderAudio(synth.audioBuffer, synth.mimeType);
+        const normalized = normalizeAndTrimPcm(parsed.samples, parsed.sampleRate);
+        const segWav = encodePcmToWav(normalized, STANDARD_SAMPLE_RATE);
+
+        const segKey = `private/article-to-audio/${ep.userId}/${ep.id}/segments/seg_${seg.index}_v${ep.version + 1}.wav`;
+        await this.binaryStore.put(segKey, segWav, "audio/wav");
+
+        seg.storageRef = segKey;
+        seg.status = "completed";
+        seg.durationSeconds = Number((normalized.length / STANDARD_SAMPLE_RATE).toFixed(2));
+        seg.updatedAt = new Date().toISOString();
+
+        // Rebuild preparedScript from segments so edits stay in sync
+        ep.preparedScript = ep.segments.map((s) => s.text).join("\n\n");
+
+        // Re-stitch all completed segments into a new version
+        await this.stitchAndFinalizeEpisode(ep, ep.version + 1);
+
+        // Keep previous version references recorded for safety
+        ep.previousAudioStorageRef = prevMp3Ref ?? ep.previousAudioStorageRef ?? null;
+        ep.previousWavStorageRef = prevWavRef ?? ep.previousWavStorageRef ?? null;
+        await this.dataStore.saveEpisode(ep);
+        return ep;
+      } catch (err: any) {
+        if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) throw err;
+        seg.status = "failed";
+        seg.errorMessage = err?.message || "Segment regeneration failed.";
+        seg.updatedAt = new Date().toISOString();
+        // Previous master audio remains intact!
+        ep.audioStorageRef = prevMp3Ref;
+        ep.wavStorageRef = prevWavRef;
+        ep.updatedAt = new Date().toISOString();
+        await this.dataStore.saveEpisode(ep);
+        throw err;
+      } finally {
+        this.activeJobs.delete(ep.id);
+      }
     } finally {
-      this.activeJobs.delete(ep.id);
+      await this.dataStore.releaseEpisodeWork(episodeId, lease);
     }
   }
 
@@ -1576,6 +1753,7 @@ export class ArticleToAudioService {
     ep: AudioEpisodeProject,
     seg: AudioSegmentRecord,
     styleDirection: string,
+    lease: string,
     maxAttempts: number = 2
   ): Promise<TtsSynthesisResponse> {
     const twoSpeaker = ep.scriptPrepMode === "two_host_conversation";
@@ -1589,7 +1767,7 @@ export class ArticleToAudioService {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       seg.attempts += 1;
       try {
-        return await this.ttsSynthesizer({
+        return await this.guardedSynthesis(ep.userId, {
           text: seg.text,
           voiceId: ep.voiceId,
           secondaryVoiceId: ep.secondaryVoiceId,
@@ -1597,8 +1775,9 @@ export class ArticleToAudioService {
           styleDirection,
           languageCode: ep.voiceSettings.languageCode || "en-US",
           preferStudioModel: preferStudio
-        });
+        }, ep.voiceSettings.speakingSpeed, { episodeId: ep.id, lease });
       } catch (err) {
+        if (isAllowanceExceeded(err) || ["LEASE_LOST", "GENERATION_CANCELED"].includes((err as { code?: string } | null)?.code || "")) throw err;
         lastErr = err;
         if (attempt < maxAttempts) {
           await new Promise((r) => setTimeout(r, 250 * attempt));
@@ -1610,7 +1789,8 @@ export class ArticleToAudioService {
 
   private async executeGenerationPipeline(
     episodeId: string,
-    showProfile: AudioShowProfile | null
+    showProfile: AudioShowProfile | null,
+    lease: string
   ): Promise<void> {
     const ep = await this.dataStore.getEpisode(episodeId);
     if (!ep) return;
@@ -1630,7 +1810,8 @@ export class ArticleToAudioService {
       await this.dataStore.saveEpisode(ep);
 
       for (const seg of ep.segments) {
-        if (this.canceledJobs.has(ep.id)) {
+        if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) return;
+        if (this.canceledJobs.has(ep.id) || (await this.dataStore.getEpisode(ep.id))?.status === "canceled") {
           ep.status = "canceled";
           ep.stageLabel = "Canceled";
           ep.updatedAt = new Date().toISOString();
@@ -1649,7 +1830,8 @@ export class ArticleToAudioService {
         await this.dataStore.saveEpisode(ep);
 
         try {
-          const synth = await this.synthesizeSegmentWithRetry(ep, seg, styleDirection, 2);
+          const synth = await this.synthesizeSegmentWithRetry(ep, seg, styleDirection, lease, 2);
+          if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) return;
           const parsed = extractPcmFromProviderAudio(synth.audioBuffer, synth.mimeType);
           const normalized = normalizeAndTrimPcm(parsed.samples, parsed.sampleRate);
           const segWav = encodePcmToWav(normalized, STANDARD_SAMPLE_RATE);
@@ -1666,6 +1848,14 @@ export class ArticleToAudioService {
           ep.updatedAt = new Date().toISOString();
           await this.dataStore.saveEpisode(ep);
         } catch (segErr: any) {
+          if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) return;
+          if (this.canceledJobs.has(ep.id) || (await this.dataStore.getEpisode(ep.id))?.status === "canceled") {
+            ep.status = "canceled";
+            ep.stageLabel = "Canceled";
+            ep.updatedAt = new Date().toISOString();
+            await this.dataStore.saveEpisode(ep);
+            return;
+          }
           seg.status = "failed";
           seg.errorMessage = segErr?.message || "Segment generation failed.";
           seg.updatedAt = new Date().toISOString();
@@ -1677,15 +1867,14 @@ export class ArticleToAudioService {
           await this.recordUsageOutcome({
             userId: ep.userId,
             jobId: ep.billingChargeJobId || ep.id,
-            minutesDelta: 0,
-            costUsdDelta: 0,
             succeeded: false
           });
           return;
         }
       }
 
-      if (this.canceledJobs.has(ep.id)) {
+      if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) return;
+      if (this.canceledJobs.has(ep.id) || (await this.dataStore.getEpisode(ep.id))?.status === "canceled") {
         ep.status = "canceled";
         ep.stageLabel = "Canceled";
         ep.updatedAt = new Date().toISOString();
@@ -1702,7 +1891,8 @@ export class ArticleToAudioService {
         await this.dataStore.saveShow(showProfile);
       }
 
-      // Charge allowance idempotently once per job
+      // Record episode completion once. Provider usage was already reserved
+      // and reconciled per actual attempt; do not charge the stitched audio again.
       const minutesGenerated = ep.durationSeconds / 60;
       const preferStudio =
         ep.scriptPrepMode === "two_host_conversation" ||
@@ -1720,11 +1910,10 @@ export class ArticleToAudioService {
       await this.recordUsageOutcome({
         userId: ep.userId,
         jobId: ep.billingChargeJobId || ep.id,
-        minutesDelta: minutesGenerated,
-        costUsdDelta: actualCostUsd,
         succeeded: true
       });
     } catch (err: any) {
+      if (!await this.dataStore.renewEpisodeWork(ep.id, lease, Date.now())) return;
       ep.status = "failed";
       ep.stageLabel = "Failed";
       ep.errorMessage = "Audio processing encountered an error. Your draft and completed segments are preserved—please retry or resume.";
@@ -1733,8 +1922,6 @@ export class ArticleToAudioService {
       await this.recordUsageOutcome({
         userId: ep.userId,
         jobId: ep.billingChargeJobId || ep.id,
-        minutesDelta: 0,
-        costUsdDelta: 0,
         succeeded: false
       });
       console.error("[ArticleToAudio] Pipeline error:", err instanceof Error ? err.message : err);
