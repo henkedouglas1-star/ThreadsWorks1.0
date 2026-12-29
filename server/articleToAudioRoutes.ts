@@ -299,6 +299,7 @@ export function createArticleToAudioRouter(
         return res.status(429).json({ error: "Too many voice preview requests. Please wait a moment." });
       }
       const mp3 = await service.generateVoicePreview({
+        userId: user.uid,
         voiceId: String(req.body?.voiceId || "Orus"),
         personality: req.body?.personality,
         languageCode: req.body?.languageCode,
