@@ -3,6 +3,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { Type, ThinkingLevel } from "@google/genai";
 import { getAI, callGenerateContentWithRetry } from "./geminiClient";
 import { wrapUntrustedUserSource } from "./productworksService";
+import { analyzeDiscoverability } from "./smartSeo/smartSEOService";
 import {
   CONTENT_REQUEST_GOALS,
   type ContentRequestDestination,
@@ -248,16 +249,26 @@ export async function generateStructuredContentRequest(
 
   try {
     const ai = getAI();
+    const seoIdeaPlan = analyzeDiscoverability({
+      topic: input.roughIdea,
+      contentRequest: input.mainProblem || input.roughIdea,
+      audience: input.audience,
+      productsOrServices: input.offer,
+      desiredOutcome: input.desiredTransformation,
+      writingStyle: input.tone,
+      workflow: "idea_generator",
+    });
     const prompt = [
       "You are the ThreadsWorks Content Request Architect.",
       "Turn the user's rough idea and Creator Context into ONE crisp, specific, ready-to-run content request.",
+      seoIdeaPlan.enabled ? seoIdeaPlan.promptDirective : "",
       "Rules:",
       "- Never generate vague instructions like 'Write engaging content about my business'.",
       "- Do NOT specify a post count in the finalRequest (the receiving generator controls quantity).",
       "- Avoid generic motivational filler, unsupported claims, fake testimonials, or invented statistics.",
       "- Make the finalRequest concrete, actionable, conversational, and directly executable by the destination generator.",
       wrapUntrustedUserSource("content_request_input", JSON.stringify(input)),
-    ].join("\n");
+    ].filter(Boolean).join("\n");
 
     const res = await callGenerateContentWithRetry(
       ai,
