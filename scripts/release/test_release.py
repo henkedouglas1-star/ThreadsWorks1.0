@@ -213,6 +213,35 @@ else:
             self.assertEqual(data["recipient"], "henkedouglas1@gmail.com")
             self.assertEqual(data["notificationDelivery"], "not_configured")
 
+    def test_release_preview_mcp_is_manual_opt_in_and_fails_closed(self):
+        workflow = (ROOT / ".github/workflows/cloud-run-preview-deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("enable_preview_mcp:", workflow)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.enable_preview_mcp && secrets.MCP_PREVIEW_TEST_UIDS || ''", workflow)
+        self.assertIn("steps.mcp_config.outputs.enabled == 'true' && secrets.MCP_PREVIEW_TEST_UIDS || ''", workflow)
+        self.assertIn("needs.deploy-preview.outputs.mcp_enabled == 'false'", workflow)
+        block = workflow.split("- name: Configure restricted Preview MCP", 1)[1].split("- name: Deploy zero-traffic tagged preview revision", 1)[0]
+        script = block.split("run: |\n", 1)[1]
+        script = "\n".join(line[10:] for line in script.splitlines())
+        for requested, uids, expected, enabled in (
+            ("false", "", 0, "false"),
+            ("false", "test-uid", 0, "false"),
+            ("true", "test-uid", 0, "true"),
+            ("true", "", 1, None),
+            ("true", "invalid uid", 1, None),
+        ):
+            with self.subTest(requested=requested, uids_present=bool(uids)):
+                with tempfile.TemporaryDirectory() as directory:
+                    output = Path(directory) / "outputs"
+                    result = subprocess.run(
+                        ["bash", "-c", script], capture_output=True, text=True, timeout=5,
+                        env={**os.environ, "MCP_REQUESTED": requested, "MCP_PREVIEW_TEST_UIDS": uids,
+                             "PREVIEW_HOST": "preview---threadsworks-test-uw.a.run.app",
+                             "GITHUB_OUTPUT": str(output)},
+                    )
+                    self.assertEqual(result.returncode, expected)
+                    if enabled is not None:
+                        self.assertIn(f"enabled={enabled}", output.read_text(encoding="utf-8"))
+
     def test_autonomous_workflows_enforce_concurrency_and_emergency_stop(self):
         auto_merge = (ROOT / ".github/workflows/autonomous-auto-merge.yml").read_text(encoding="utf-8")
         self.assertIn("AUTO_RELEASE_EMERGENCY_STOP", auto_merge)

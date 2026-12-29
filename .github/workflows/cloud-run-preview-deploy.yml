@@ -19,6 +19,11 @@ on:
         required: false
         default: "preview"
         type: string
+      enable_preview_mcp:
+        description: "Opt in to isolated MCP test-account Preview (not eligible for production promotion)"
+        required: false
+        default: false
+        type: boolean
       configure_founder_uid_if_authorized:
         description: "Attempt authorized Firebase Auth lookup to set CONTENTPAYS_FOUNDER_UID without printing it"
         required: false
@@ -374,13 +379,15 @@ jobs:
         id: mcp_config
         shell: bash
         env:
-          MCP_PREVIEW_TEST_UIDS: ${{ secrets.MCP_PREVIEW_TEST_UIDS }}
+          MCP_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_preview_mcp }}
+          MCP_PREVIEW_TEST_UIDS: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_preview_mcp && secrets.MCP_PREVIEW_TEST_UIDS || '' }}
           PREVIEW_HOST: ${{ steps.firebase_auth.outputs.expected_preview_host }}
         run: |
           set -euo pipefail
           [[ "$PREVIEW_HOST" =~ ^[a-z0-9-]+---[a-z0-9-]+(\.[a-z0-9-]+)*\.run\.app$ ]] || { echo "Invalid tagged Preview host"; exit 1; }
           enabled=false
-          if [[ -n "$MCP_PREVIEW_TEST_UIDS" ]]; then
+          if [[ "$MCP_REQUESTED" == true ]]; then
+            [[ -n "$MCP_PREVIEW_TEST_UIDS" ]] || { echo "MCP Preview requested without dedicated test accounts"; exit 1; }
             [[ "$MCP_PREVIEW_TEST_UIDS" =~ ^[A-Za-z0-9_-]{1,128}(:[A-Za-z0-9_-]{1,128})*$ ]] || { echo "Invalid Preview test UID configuration"; exit 1; }
             enabled=true
           fi
@@ -390,7 +397,7 @@ jobs:
         id: deploy
         shell: bash
         env:
-          MCP_PREVIEW_TEST_UIDS: ${{ secrets.MCP_PREVIEW_TEST_UIDS }}
+          MCP_PREVIEW_TEST_UIDS: ${{ steps.mcp_config.outputs.enabled == 'true' && secrets.MCP_PREVIEW_TEST_UIDS || '' }}
           MCP_ENABLED: ${{ steps.mcp_config.outputs.enabled }}
           MCP_BASE_URL: ${{ steps.mcp_config.outputs.base_url }}
         run: |
