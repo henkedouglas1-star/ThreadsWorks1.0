@@ -24,6 +24,7 @@ export interface StoredApproval {
   action: ApprovalAction;
   payloadHash: string;
   previewSummary: string;
+  approvalPayload?: unknown;
   userConfirmed: boolean;
   confirmedByUid: string | null;
   confirmedAt: string | null;
@@ -145,6 +146,7 @@ export class FirestoreMcpApprovalStore implements McpApprovalStore {
       action,
       payloadHash,
       previewSummary: String(previewSummary || "").slice(0, 400),
+      approvalPayload: payload,
       userConfirmed: false,
       confirmedByUid: null,
       confirmedAt: null,
@@ -177,6 +179,7 @@ export class FirestoreMcpApprovalStore implements McpApprovalStore {
       if (!snap.exists) return { ok: false, errorCode: "APPROVAL_NOT_FOUND", error: "Approval request not found." };
       const data = snap.data() as StoredApproval;
       if (data.uid !== uid) return { ok: false, errorCode: "APPROVAL_OWNER_MISMATCH", error: "Cannot confirm another user's approval." };
+      if (data.approvalPayload === undefined) return { ok: false, errorCode: "APPROVAL_PREVIEW_REQUIRED", error: "Request a fresh approval with full action details." };
       if (data.consumed) return { ok: false, errorCode: "APPROVAL_ALREADY_USED", error: "Approval was already consumed." };
       if (Date.now() > data.expiresAtMs) return { ok: false, errorCode: "APPROVAL_EXPIRED", error: "Approval expired." };
       tx.update(ref, {
@@ -240,6 +243,7 @@ export class InMemoryMcpApprovalStore implements McpApprovalStore {
       action,
       payloadHash,
       previewSummary: String(previewSummary || "").slice(0, 400),
+      approvalPayload: payload,
       userConfirmed: false,
       confirmedByUid: null,
       confirmedAt: null,
@@ -263,7 +267,8 @@ export class InMemoryMcpApprovalStore implements McpApprovalStore {
     const data = this.approvals.get(hash);
     if (!data) return { ok: false, errorCode: "APPROVAL_NOT_FOUND", error: "Approval request not found." };
     if (data.uid !== uid) return { ok: false, errorCode: "APPROVAL_OWNER_MISMATCH", error: "Cannot confirm another user's approval." };
-    if (data.consumed) return { ok: false, errorCode: "APPROVAL_ALREADY_USED", error: "Approval was already consumed." };
+    if (data.approvalPayload === undefined) return { ok: false, errorCode: "APPROVAL_PREVIEW_REQUIRED", error: "Request a fresh approval with full action details." };
+      if (data.consumed) return { ok: false, errorCode: "APPROVAL_ALREADY_USED", error: "Approval was already consumed." };
     if (Date.now() > data.expiresAtMs) return { ok: false, errorCode: "APPROVAL_EXPIRED", error: "Approval expired." };
     this.approvals.set(hash, {
       ...data,
