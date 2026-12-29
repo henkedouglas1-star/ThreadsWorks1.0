@@ -1,5 +1,5 @@
 /**
- * Educational Resource Center Registry (/guides + 10 priority articles)
+ * Educational Resource Center Registry (/guides + creator guides)
  *
  * Single source of truth used by:
  * - Build-time static pre-rendering (scripts/prerender-marketing.ts)
@@ -44,6 +44,7 @@ export interface PublicGuideArticle {
   steps: GuideStep[];
   examplesHeading: string;
   examples: GuideExample[];
+  setupLinks?: { label: string; url: string }[];
   platformNotes: string[];
   honestLimitations: string[];
   recommendedTools: GuideToolLink[];
@@ -282,55 +283,48 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-automate-threads-content-creation",
     outputFile: "guides/how-to-automate-threads-content-creation.html",
     category: "Automation",
-    title: "How to Automate Threads Content Creation Without Sounding Like a Bot",
-    description:
-      "Build a repeatable, human-approved automation system for Meta Threads—batch drafting, organizing, and scheduled publishing via official API.",
-    h1: "How to Automate Threads Content Creation",
-    directAnswer:
-      "The right way to automate Threads is to automate the repetitive workflow—turning ideas into drafts, formatting, and scheduled publishing via the official Meta Threads API—while keeping a human approval step before anything goes live.",
-    readTimeMinutes: 5,
+    title: "How to Automate Threads Content | A Three-Post Routine",
+    description: "Turn a reader question into three Threads drafts, review each for accuracy and schedule a week of posts. Includes a practical pre-publish checklist.",
+    h1: "How to automate Threads content one week at a time",
+    directAnswer: "Pick one reader question, draft three different answers and schedule the ones you approve. Start with a single scheduled post. Check it on your Threads profile before you fill the rest of the week.",
+    readTimeMinutes: 3,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
-    stepsHeading: "Build a Human-Approved Threads Automation Workflow",
+    dateModified: "2026-12-28",
+    stepsHeading: "Turn one question into three posts",
     steps: [
       {
-        title: "1. Centralize your voice, audience, and offer once",
-        body: "Set up your Creator Profile so you never have to re-explain your niche, tone, or call to action every time you generate posts."
+        title: "1. Choose a question you can answer from experience",
+        body: "For example, a creator asks how to post during a busy workweek. Write down one thing they could do on a short break. Remove personal details if the question came from a private message."
       },
       {
-        title: "2. Capture raw ideas throughout the week",
-        body: "Save client questions, observations, and replies into your Content Ideas list instead of trying to invent topics on the spot."
+        title: "2. Draft a tip, a demonstration and a question",
+        body: "Give your writer one task at a time. Ask for a specific action, show what it looks like and invite readers to describe their own routine. Save each draft separately."
       },
       {
-        title: "3. Batch-generate structured drafts",
-        body: "Convert saved ideas into 4-post, 7-post, or 30-post batches with automatic angle rotation so your feed stays varied."
+        title: "3. Read each post on its own",
+        body: "Someone who sees Wednesday’s post may have missed Monday’s. Replace vague references with the actual tip. Remove any claims or personal stories you cannot verify."
       },
       {
-        title: "4. Review and approve before queuing",
-        body: "Spend 10 minutes approving, trimming, or regenerating any draft that does not sound like you. Never auto-publish unreviewed AI output."
+        title: "4. Schedule the first post",
+        body: "Connect the intended Threads profile. Check the date, local time and final text on your calendar. After the post goes live, verify it on your profile before scheduling the others."
       },
       {
-        title: "5. Let the scheduler publish reliably in the background",
-        body: "ThreadsWorks publishes queued posts automatically on schedule using Meta's official API, freeing your daily time for real conversations."
+        title: "5. Review the queue before adding more",
+        body: "Look for duplicate drafts and outdated offers. If a post seems late, check its status and your live profile before retrying. Pick a question from the replies for next week."
       }
     ],
-    examplesHeading: "What to Automate vs. What to Keep Human",
+    examplesHeading: "A sample week for a creator with limited time",
     examples: [
-      {
-        label: "Automate Safely",
-        content: "- First-draft generation from your saved ideas\n- Formatting and character-limit checks\n- Calendar slot assignment and background publishing"
-      },
-      {
-        label: "Always Keep Human",
-        content: "- Final approval of every post before scheduling\n- Real-time replies and follow-up conversations\n- Personal stories, opinions, and customer proof"
-      }
+      { label: "Monday · Quick tip", content: "Keep a note called “Questions I answered today.” When you sit down to write, pick one and give the shortest useful answer." },
+      { label: "Wednesday · Demonstration", content: "A note that says “post more” gives me nothing to write. “What can I draft on a ten-minute break?” gives me a question I can answer." },
+      { label: "Friday · Conversation", content: "When you finally have ten minutes to write, which part takes the longest? Picking an idea, starting the post or deciding it’s finished?" }
     ],
     platformNotes: [
-      "ThreadsWorks uses official Meta Threads OAuth for scheduled publishing—never browser scraping or password sharing.",
-      "Background scheduling runs server-side so posts publish on time even when your laptop or phone is offline."
+      "You can draft before connecting an account. Scheduled publishing needs an authorized Threads connection.",
+      "ThreadsWorks runs scheduled publishing on the server. You can close your browser after confirming the schedule."
     ],
     honestLimitations: [
-      "Meta's official Threads API does not allow unapproved spam automation, and ThreadsWorks intentionally requires explicit user approval before publishing posts or replies."
+      "An expired connection or a publishing error can interrupt the schedule. Check the result before you reuse a time slot."
     ],
     recommendedTools: [
       { path: "/threads-scheduler", label: "Threads Scheduler", description: "Automated background publishing via official Meta OAuth." },
@@ -417,15 +411,13 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-write-threads-posts-in-your-own-voice",
     outputFile: "guides/how-to-write-threads-posts-in-your-own-voice.html",
     category: "Content Creation",
-    title: "How to Write Threads Posts in Your Own Voice",
-    description:
-      "Keep your authentic tone on Meta Threads even when using AI. Learn how to capture your cadence, banned words, and real point of view.",
-    h1: "How to Write Threads Posts in Your Own Voice",
-    directAnswer:
-      "Writing in your own voice comes down to three repeatable habits: capture 3–5 real examples of how you actually speak, list the buzzwords you never use, and write to one specific person instead of 'everyone online.'",
+    title: "How to Make ChatGPT Write Threads Posts in Your Voice",
+    description: "Build a reusable ChatGPT prompt from your own writing samples. Compare two versions of a Threads post and edit the draft until it sounds like you.",
+    h1: "How to Make ChatGPT Write Threads Posts in Your Voice",
+    directAnswer: "Give ChatGPT three short posts you wrote, one idea and a list of phrases you avoid. Ask it to describe your style before drafting. That gives you a chance to correct its assumptions.",
     readTimeMinutes: 5,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
+    dateModified: "2026-12-28",
     stepsHeading: "How to Lock In Your Authentic Voice",
     steps: [
       {
@@ -604,20 +596,18 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     path: "/guides/how-to-analyze-your-threads-performance",
     outputFile: "guides/how-to-analyze-your-threads-performance.html",
     category: "Growth & Analytics",
-    title: "How to Analyze Your Threads Performance (Metrics That Matter)",
-    description:
-      "Learn which Meta Threads metrics actually drive audience growth and customer conversations—and how to turn weekly insights into better posts.",
-    h1: "How to Analyze Your Threads Performance",
-    directAnswer:
-      "Don't judge a Threads post by views alone. Track replies per post, reposts/quotes, profile visits, and direct inquiries—then double down on the specific topics and opening hooks that consistently generate real conversations.",
+    title: "How to Analyze Threads Engagement | Free Reply Calculator",
+    description: "Compare replies per 1,000 views on two Threads posts. Use the free calculator and a weekly review to decide which conversation to follow up on.",
+    h1: "How to Analyze Threads Engagement",
+    directAnswer: "To compare posts with different reach, divide replies by views and multiply by 1,000. Use the same time window for both posts, then read the replies to see which conversation is worth continuing.",
     readTimeMinutes: 5,
     datePublished: "2026-12-24",
-    dateModified: "2026-12-24",
+    dateModified: "2026-12-28",
     stepsHeading: "A 15-Minute Weekly Threads Analytics Review",
     steps: [
       {
         title: "1. Identify your top 3 posts by replies, not just impressions",
-        body: "Replies signal genuine resonance and trigger further distribution on Threads. Note the exact topic and opening line of each top-reply post."
+        body: "Look for specific questions, objections or stories. A long exchange with one person can inflate the count, so read the replies before drawing conclusions."
       },
       {
         title: "2. Spot your highest-share and repost angles",
@@ -657,9 +647,9 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
       "how-to-promote-digital-products-on-threads"
     ],
     ctaHeading: "Turn what works into your next week of content",
-    ctaBody: "Connect Meta Threads inside ThreadsWorks to review real post insights alongside your AI writer and calendar.",
-    ctaLabel: "Generate My Posts Free",
-    ctaPath: "/create"
+    ctaBody: "Pick one question from your replies and plan a week of posts that answer it from different angles.",
+    ctaLabel: "Plan My Week Free",
+    ctaPath: "/threads-content-planner"
   },
   {
     slug: "how-to-stay-consistent-on-threads-working-full-time",
@@ -721,6 +711,134 @@ export const PUBLIC_GUIDE_ARTICLES: PublicGuideArticle[] = [
     ctaBody: "Batch your week in minutes and schedule up to 5 posts per day free on ThreadsWorks.",
     ctaLabel: "Generate My Posts Free",
     ctaPath: "/create"
+  },
+  {
+    slug: "how-to-connect-threads-to-chatgpt",
+    path: "/guides/how-to-connect-threads-to-chatgpt",
+    outputFile: "guides/how-to-connect-threads-to-chatgpt.html",
+    category: "Growth & Analytics",
+    title: "How to Connect Threads to ChatGPT Using Windsor.ai",
+    description: "Connect your Threads profile to ChatGPT through Windsor.ai, check that the right account is linked and find a question worth answering in your next post.",
+    h1: "How to connect Threads to ChatGPT",
+    directAnswer: "For live Threads data, connect your profile to Windsor.ai, then connect Windsor.ai in ChatGPT. This uses a separate service. ThreadsWorks does not currently offer a public ChatGPT connector. If you only want help writing, you can skip account linking and paste a draft into ChatGPT.",
+    readTimeMinutes: 3,
+    datePublished: "2026-12-28",
+    dateModified: "2026-12-28",
+    stepsHeading: "Connect one profile and check the result",
+    steps: [
+      {
+        title: "1. Choose your Threads profile in Windsor.ai",
+        body: "Sign in to Windsor.ai and open Threads in its data sources. Review the requested permissions and authorize the profile you want to use. If you manage several accounts, select just the one you want to test."
+      },
+      {
+        title: "2. Link the same Windsor.ai account in ChatGPT",
+        body: "Open ChatGPT Settings, choose Plugins and search for Windsor.ai. Install it if prompted, then select Connect and sign in to the Windsor.ai account you just used. Review the permissions before accepting."
+      },
+      {
+        title: "3. Check one post you recognize",
+        body: "Start a new chat and use the first prompt below. Compare the profile, publication date and opening words with a post on your Threads profile. If they differ, check the account selection before continuing."
+      },
+      {
+        title: "4. Choose one question for your next post",
+        body: "Look for a reply that asks how you did something. Remove names and private details. Answer that one question in a draft, then decide whether to add it to your calendar."
+      }
+    ],
+    setupLinks: [
+      { label: "Open Windsor.ai’s Threads setup instructions", url: "https://windsor.ai/documentation/connectors/threads/" },
+      { label: "Check OpenAI’s app connection instructions", url: "https://help.openai.com/en/articles/11487775-connected-apps-in-chatgpt" }
+    ],
+    examplesHeading: "Two prompts to test the connection",
+    examples: [
+      {
+        label: "Verify your account",
+        content: "Use Windsor.ai to show my connected Threads profile and the date and first line of my most recent post in the last 30 days. If several profiles appear, ask me to choose one. Read only. Do not publish or reply."
+      },
+      {
+        label: "Find a follow-up topic",
+        content: "From that same profile, list my three posts with the most replies over the last 30 days. Show each post link and reply count. Summarize one question a reader actually asked, without their name. If replies are unavailable, say so. Do not post anything."
+      }
+    ],
+    platformNotes: [
+      "Windsor.ai and ThreadsWorks use separate connections. Connecting one does not give the other access.",
+      "You can draft from a topic or a short excerpt without sharing account credentials. Never put passwords, access tokens or sign-in codes in a prompt."
+    ],
+    honestLimitations: [
+      "Plugin availability can depend on your workspace. If the option is missing, check with your administrator or use a short, anonymized excerpt instead.",
+      "An empty result can mean the date range contains no posts. Try a period when you know you published before reconnecting."
+    ],
+    recommendedTools: [
+      { path: "/threads-content-planner", label: "Free content planner", description: "Give your follow-up idea a place in the week." },
+      { path: "/tools/threads-character-counter", label: "Character counter", description: "Check the length of a finished draft." }
+    ],
+    relatedSlugs: ["how-to-schedule-threads-posts-with-chatgpt", "how-to-analyze-your-threads-performance", "how-to-write-threads-posts-in-your-own-voice"],
+    ctaHeading: "Turn a reader’s question into your next draft",
+    ctaBody: "Bring one question to the free writer and compare a few ways to answer it.",
+    ctaLabel: "Draft a follow-up",
+    ctaPath: "/create"
+  },
+  {
+    slug: "how-to-schedule-threads-posts-with-chatgpt",
+    path: "/guides/how-to-schedule-threads-posts-with-chatgpt",
+    outputFile: "guides/how-to-schedule-threads-posts-with-chatgpt.html",
+    category: "Scheduling",
+    title: "How to Schedule Threads Posts With ChatGPT Drafts",
+    description: "Draft a week of Threads posts in ChatGPT, copy approved text into ThreadsWorks and verify the scheduled dates, profile and time zone before publishing.",
+    h1: "How to schedule Threads posts with ChatGPT drafts",
+    directAnswer: "Write the posts in ChatGPT, then copy each approved draft into ThreadsWorks and schedule it on the calendar. A date in a ChatGPT response is only a suggestion. The post enters your queue when you schedule it in ThreadsWorks.",
+    readTimeMinutes: 3,
+    datePublished: "2026-12-28",
+    dateModified: "2026-12-28",
+    stepsHeading: "Try one post before scheduling the week",
+    steps: [
+      {
+        title: "1. Ask for separate drafts",
+        body: "Give ChatGPT a topic, a reader and one fact from your own experience. Ask it to keep suggested dates and editorial notes outside the post text so you can copy just the words you want to publish."
+      },
+      {
+        title: "2. Check the first draft",
+        body: "Read it aloud. Replace generic advice with one action your reader can take. Verify every claim and remove any invented results. Copy the post without its heading, date or quotation marks."
+      },
+      {
+        title: "3. Choose the account and time in ThreadsWorks",
+        body: "Open ThreadsWorks and connect your intended Threads profile if needed. Paste the text into a draft, open the scheduling controls and choose a future date and time. Check the time zone and the account before you confirm."
+      },
+      {
+        title: "4. Verify the calendar entry",
+        body: "Open the calendar again and find the post by its first line. Check that it appears once at the expected time. If it is missing, check your drafts and scheduled list before trying again."
+      },
+      {
+        title: "5. Confirm delivery",
+        body: "After the scheduled time, open your Threads profile and check the published text. If it is missing, check the connection and posting status before rescheduling. Once the first post works, repeat the process for your remaining drafts."
+      }
+    ],
+    examplesHeading: "Plan three posts around one question",
+    examples: [
+      {
+        label: "Copy this into ChatGPT",
+        content: "I help [audience] with [problem]. One thing I tried was [real example]. Draft three standalone Threads posts for next week. Give me a practical tip for Monday, a demonstration for Wednesday and an open question for Friday. Keep each under 500 characters. Put the day above each draft on its own line. Do not invent results or publish anything."
+      },
+      {
+        label: "Example Monday post to paste into the editor",
+        content: "Before you close your laptop today, write down one question you answered at work. Tomorrow, open that note and explain your answer in three sentences. That’s your first draft."
+      }
+    ],
+    platformNotes: [
+      "You can follow this workflow without connecting ChatGPT to your Threads account. ThreadsWorks needs an authorized Threads connection for publishing.",
+      "Check the actual calendar date when you plan around a weekend or travel between time zones."
+    ],
+    honestLimitations: [
+      "ThreadsWorks does not currently import this chat or schedule posts directly from ChatGPT. Copy edits into the calendar yourself.",
+      "Changing the ChatGPT draft later leaves the scheduled version unchanged. Review the saved text in ThreadsWorks."
+    ],
+    recommendedTools: [
+      { path: "/tools/threads-character-counter", label: "Check your draft", description: "Count the characters in the text you intend to publish." },
+      { path: "/threads-content-planner", label: "Plan a week", description: "Map out topics before writing the next batch." }
+    ],
+    relatedSlugs: ["how-to-connect-threads-to-chatgpt", "how-to-schedule-posts-on-threads", "how-to-create-a-week-of-threads-content"],
+    ctaHeading: "Ready to put the first draft on your calendar?",
+    ctaBody: "Keep your approved text handy and check how the ThreadsWorks scheduler works before connecting your profile.",
+    ctaLabel: "Explore the Threads scheduler",
+    ctaPath: "/threads-scheduler"
   }
 ];
 
