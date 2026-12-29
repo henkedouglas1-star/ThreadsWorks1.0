@@ -115,6 +115,7 @@ import { runProductWorksWorkerSweep } from "./server/productworksService";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
 import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
 import { createBillingRouter } from "./server/billingRoutes";
+import { createUnifiedRouter } from "./server/unifiedRoutes";
 import {
   createPreviewAuthHandoffRouter,
   isPreviewAuthHandoffEnvironment,
@@ -532,8 +533,10 @@ app.use("/api/creator-toolkit", createCreatorToolkitRouter(serverDb, serverAuth,
 app.use("/api/public/toolkit", createPublicToolkitRouter(creatorToolkitStore));
 app.use("/api/social-video", createSocialVideoRouter(serverDb, serverAuth));
 app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, serverAuth));
+app.use("/api/thumbnail-studio", createThumbnailStudioRouter(serverDb, serverAuth));
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
+app.use("/api/unified", createUnifiedRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {

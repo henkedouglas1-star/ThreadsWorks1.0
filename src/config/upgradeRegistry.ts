@@ -23,6 +23,7 @@ import type {
   CommercePlanDefinition,
   CommerceUsageSnapshot
 } from "../types/commerce";
+import { hasConsolidatedAppAccess } from "../../shared/unifiedEntitlementMapper";
 
 export type AppAccessState =
   | "Free"
@@ -355,7 +356,8 @@ export function resolveAppAccessState(
     isOwner ||
     activePlans.includes(cfg.planId) ||
     (cfg.appId === "threadsworks" && Boolean(entitlements?.isProSubscriber)) ||
-    accessibleApps.includes(cfg.appId);
+    accessibleApps.includes(cfg.appId) ||
+    hasConsolidatedAppAccess(cfg.appId, entitlements ?? {});
 
   if (isBundle && cfg.bundleEligible && !activePlans.includes(cfg.planId)) {
     return "Included in Bundle";
