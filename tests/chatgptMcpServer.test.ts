@@ -541,3 +541,31 @@ test("Draft retries, recent results and edits respect the website publishing sta
   assert.equal(await a.updateDraft("u", id, { text: "No" }), null);
   assert.equal((await ref.get()).data().singlePost, "New");
 });
+
+test("OAuth refresh rejects concurrent replay, expired credentials and revoked connections", async () => {
+  const store = new InMemoryMcpOAuthPersistence();
+  const oauth = new McpOAuthService(store);
+  const raw = "tw_mcpr_test_refresh";
+  const hash = crypto.createHash("sha256").update(raw).digest("hex");
+  const token = {
+    connectionId: "refresh-test", uid: "owner", clientId: "client",
+    clientName: "Test", platform: "custom" as const,
+    scopes: ["profile:read" as const], accessTokenHash: "old-access",
+    refreshTokenHash: hash, revoked: false, createdAt: new Date().toISOString(),
+    lastUsedAt: null, expiresAtMs: Date.now() - 1000,
+    refreshExpiresAtMs: Date.now() + 60000,
+  };
+  await store.saveToken(token);
+  const results = await Promise.all([
+    oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" }),
+    oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" }),
+  ]);
+  assert.equal(results.filter(r => r.ok).length, 1);
+  const winner = results.find(r => r.ok);
+  assert.ok(winner && winner.ok);
+  assert.equal(await oauth.disconnectConnection("other", token.connectionId), false);
+  assert.equal(await oauth.disconnectConnection("owner", token.connectionId), true);
+  assert.equal((await oauth.exchangeRefreshToken({ refreshToken: winner.refreshToken, clientId: "client" })).ok, false);
+  await store.saveToken({ ...token, refreshExpiresAtMs: Date.now() - 1000 });
+  assert.equal((await oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" })).ok, false);
+});
