@@ -517,3 +517,7 @@ Implemented exact scheduling in the shared transaction and optional account nati
 ## Preview verification race (PR #156)
 
 Retry a temporarily missing preview tag for up to 12 observations. Unexpected production traffic, duplicate tags, nonzero preview traffic or a preview tag on production fail immediately. Existing MCP configuration and protected deployment gates remain unchanged. Live verification pending CI and protected deployment.
+
+## Serving revision evidence after inspection 52768385842
+
+The approved inspection reported 100% traffic to threadsworks-00359-nqx and a service template image of `scratch`. The inspection now reads the resolved digest from the serving revision status and reports only the MCP flag state and a comparison against the reviewed monthly Stripe price. Secret-backed values remain unknown. All 29 local release tests passed on fix/serving-revision-inspection. After review, run the protected read-only inspection again. No deployment or secret access was performed by this change.
