@@ -240,14 +240,14 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
 
   async getSubscription(uid: string, email?: string): Promise<McpSubscriptionSummary> {
     const [usage, entitlements, owner, schedAllowance] = await Promise.all([
-      getGenerationUsage(this.db, uid, email),
+      getGenerationUsage(this.db, uid, email, true),
       getUserEntitlements(this.db, uid).catch(() => null),
       hasOwnerEntitlement(uid).catch(() => false),
       resolveSchedulingAllowance(this.db, uid, email ? { email } : null).catch(() => null),
     ]);
 
-    const isBundle = Boolean(owner || entitlements?.hasBundle);
-    const isPro = Boolean(isBundle || usage.isPro || entitlements?.isPro);
+    const isBundle = Boolean(owner || entitlements?.isBundleSubscriber);
+    const isPro = Boolean(isBundle || usage.isPro || entitlements?.isProSubscriber);
     const freeMonthlyLimit = THREADSWORKS_PLAN_CONFIG.free.generatedPostsPerMonth;
     const dailyLimit = isPro
       ? null
@@ -568,7 +568,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
       if (reservationId) {
         await commitGeneration(this.db, uid, reservationId, posts.length);
       }
-      const updatedUsage = await getGenerationUsage(this.db, uid, input.email);
+      const updatedUsage = await getGenerationUsage(this.db, uid, input.email, true);
       return {
         posts,
         remainingGenerations: updatedUsage.isPro ? null : Math.max(0, updatedUsage.remaining),
