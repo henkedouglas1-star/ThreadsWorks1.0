@@ -37,6 +37,7 @@ import { buildGatedWriteContext, resolveWritingLengthPlan, resolveEffectivePostC
 import { planSmallBatchAiDecideParts, buildRollingLedger, planBatchSlots, buildCompactExclusionSummary, detectFormulaicOpener, checkDraftNovelty } from "./server/writeDiversityEngine";
 import { composeBatchWriterSystemInstruction, composeReviewerSystemInstruction, composeSingleWriteSystemInstruction } from "./server/writePromptComposer";
 import { normalizeViralMode, normalizeQuickRewriteAction, getQuickRewriteInstruction, getViralModeDirective, sanitizeVoiceSamples, scoreReplyMagnet, BATCH_FORMAT_VARIETY, CONTENT_QUALITY_CORE_STANDARD, buildBatchDiversityPlan } from "./server/viralContentEngine";
+import { analyzeDiscoverability, deriveCreatorSeoPreferences, finalizePostWithDiscoverability, normalizeDiscoverabilityMode } from "./server/smartSeo/smartSEOService";
 import { createGrowthOperatorRouter } from "./server/growthOperatorRoutes";
 import { THREADSWORKS_MODELS } from "./server/aiCostOptimizationEngine";
 import {
@@ -76,6 +77,18 @@ import {
   createArticleStudioRouter,
   createPublicBlogApiRouter
 } from "./server/articleStudioRoutes";
+import { createThreadsWorksMcpRouter } from "./server/mcp/mcpHttpRouter";
+import { createCustomerExperienceRouter } from "./server/customerExperienceRoutes";
+import {
+  ArticleToAudioService,
+  FirebaseAudioBinaryStore,
+  createFirestoreArticleToAudioStore,
+  createInMemoryArticleToAudioStore
+} from "./server/articleToAudioService";
+import {
+  createArticleToAudioRouter,
+  createPublicArticleAudioRouter
+} from "./server/articleToAudioRoutes";
 import {
   createCreatorToolkitRouter,
   createPublicToolkitRouter
@@ -491,7 +504,31 @@ app.use("/api/public", createPublicGuestGeneratorRouter());
 const articleStudioStore = serverDb
   ? createFirestoreArticleStudioStore(serverDb)
   : createInMemoryArticleStudioStore();
-app.use("/api/article-studio", createArticleStudioRouter(serverDb, serverAuth, { store: articleStudioStore }));
+const articleToAudioDataStore = serverDb
+  ? createFirestoreArticleToAudioStore(serverDb)
+  : createInMemoryArticleToAudioStore();
+const articleToAudioBinaryStore = new FirebaseAudioBinaryStore(firebaseConfig?.storageBucket);
+const articleToAudioService = new ArticleToAudioService({
+  dataStore: articleToAudioDataStore,
+  binaryStore: articleToAudioBinaryStore,
+  db: serverDb
+});
+app.use(
+  "/api/article-studio",
+  createArticleStudioRouter(serverDb, serverAuth, {
+    store: articleStudioStore,
+    audioService: articleToAudioService
+  })
+);
+app.use(
+  "/api/article-to-audio",
+  createArticleToAudioRouter(serverDb, serverAuth, {
+    service: articleToAudioService,
+    dataStore: articleToAudioDataStore,
+    binaryStore: articleToAudioBinaryStore,
+    bucketName: firebaseConfig?.storageBucket
+  })
+);
 const creatorToolkitStore = serverDb
   ? createFirestoreCreatorToolkitStore(serverDb)
   : createInMemoryCreatorToolkitStore();
@@ -502,6 +539,9 @@ app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, se
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
+app.use(createThreadsWorksMcpRouter(serverDb, serverAuth));
+app.use("/api/cx", createCustomerExperienceRouter(serverDb, serverAuth));
+app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
 }
@@ -6268,8 +6308,34 @@ async function executeBatchGenerationCore(params: {
     };
 
     // Compact, contradiction-free instructions composed per business relevance, CTA mode & viralMode.
+    // Smart SEO & Content Discoverability V1 (0 extra AI calls; graceful fallback)
+    const discoverabilityMode = normalizeDiscoverabilityMode(body.discoverabilityMode);
+    const smartSeoPlan = analyzeDiscoverability(
+      {
+        topic: contentRequest,
+        contentRequest,
+        audience: resolvedContext?.audience,
+        productsOrServices: resolvedContext?.offer,
+        desiredOutcome: resolvedContext?.desiredResult,
+        writingStyle: resolvedContext?.writingStyle,
+        creatorSeoPreferences: deriveCreatorSeoPreferences({
+          creatorContext: resolvedContext,
+          explicitPreferences: body.creatorSeoPreferences,
+        }),
+        mode: discoverabilityMode,
+        workflow: postCount > 1 ? "batch_generator" : "content_generator",
+        businessRelevance: gated.businessRelevance,
+        characterLimit,
+        userId: activeUserId,
+      },
+      postCount
+    );
     // composeBatchWriterSystemInstruction(gated, viralMode) already enforces: "Do not invent anecdotes to add specificity."
-    const systemInstruction = composeBatchWriterSystemInstruction(gated, viralMode);
+    const systemInstruction = composeBatchWriterSystemInstruction(
+      gated,
+      viralMode,
+      smartSeoPlan.enabled ? smartSeoPlan.promptDirective : undefined
+    );
     const reviewerSystemInstruction = composeReviewerSystemInstruction();
 
     const staticSettings = {
@@ -6777,7 +6843,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       const cleanFirstReply = typeof post.firstReply === "string" && post.firstReply.trim().length >= 8
         ? post.firstReply.trim().slice(0, 260)
         : undefined;
-      return {
+      const basePost = {
         ...post,
         id: `post_v3_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         category: category !== "auto" ? category : post.category || "trust",
@@ -6787,6 +6853,13 @@ Return ONLY a single JSON draft object matching the schema.`;
         replyMagnet: scoreReplyMagnet(post),
         generationMethod: "GeneratorV3"
       };
+      return smartSeoPlan.enabled
+        ? finalizePostWithDiscoverability(basePost, smartSeoPlan, {
+            characterLimit,
+            sourceRequestText: contentRequest,
+            slotPlan: smartSeoPlan.batchPlan[idx],
+          })
+        : basePost;
     });
     // Validate the actual normalized payload too; downstream normalization must not weaken the universal contract.
     validateUniversalBatch(finalPosts, {
@@ -7169,7 +7242,31 @@ async function executeDurableGenerationStep(params: {
         chunkCount
       };
       const viralMode = normalizeViralMode(body.viralMode);
-      const systemInstruction = composeBatchWriterSystemInstruction(gated, viralMode);
+      const durableSmartSeoPlan = analyzeDiscoverability(
+        {
+          topic: contentRequest,
+          contentRequest,
+          audience: resolvedContext?.audience,
+          productsOrServices: resolvedContext?.offer,
+          desiredOutcome: resolvedContext?.desiredResult,
+          writingStyle: resolvedContext?.writingStyle,
+          creatorSeoPreferences: deriveCreatorSeoPreferences({
+            creatorContext: resolvedContext,
+            explicitPreferences: body.creatorSeoPreferences,
+          }),
+          mode: normalizeDiscoverabilityMode(body.discoverabilityMode),
+          workflow: postCount > 1 ? "batch_generator" : "content_generator",
+          businessRelevance: gated.businessRelevance,
+          characterLimit,
+          userId: activeUserId,
+        },
+        postCount
+      );
+      const systemInstruction = composeBatchWriterSystemInstruction(
+        gated,
+        viralMode,
+        durableSmartSeoPlan.enabled ? durableSmartSeoPlan.promptDirective : undefined
+      );
       const reviewerSystemInstruction = composeReviewerSystemInstruction();
       const staticSettings = {
         category,
@@ -7829,7 +7926,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       const cleanFirstReply = typeof post.firstReply === "string" && post.firstReply.trim().length >= 8
         ? post.firstReply.trim().slice(0, 260)
         : undefined;
-      return {
+      const basePost = {
         ...post,
         id: `post_v3_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         category: category !== "auto" ? category : post.category || "trust",
@@ -7839,6 +7936,32 @@ Return ONLY a single JSON draft object matching the schema.`;
         replyMagnet: scoreReplyMagnet(post),
         generationMethod: "GeneratorV3"
       };
+      const finalizeDurableSeoPlan = analyzeDiscoverability(
+        {
+          topic: contentRequest,
+          contentRequest,
+          audience: body.audience,
+          productsOrServices: body.offer,
+          desiredOutcome: body.desiredResult,
+          writingStyle: body.writingStyle,
+          creatorSeoPreferences: deriveCreatorSeoPreferences({
+            creatorContext: body,
+            explicitPreferences: body.creatorSeoPreferences,
+          }),
+          mode: normalizeDiscoverabilityMode(body.discoverabilityMode),
+          workflow: postCount > 1 ? "batch_generator" : "content_generator",
+          characterLimit,
+          userId: activeUserId,
+        },
+        postCount
+      );
+      return finalizeDurableSeoPlan.enabled
+        ? finalizePostWithDiscoverability(basePost, finalizeDurableSeoPlan, {
+            characterLimit,
+            sourceRequestText: contentRequest,
+            slotPlan: finalizeDurableSeoPlan.batchPlan[idx],
+          })
+        : basePost;
     });
 
     validateUniversalBatch(finalPosts, {
@@ -9026,7 +9149,28 @@ app.post("/api/optimize-post", async (req: any, res: any) => {
     const allowedUrls = ctaOff ? [] : Array.from(new Set([...gated.allowedUrls, ...originalUrls]));
 
     const ai = getAI();
-    const systemInstruction = composeSingleWriteSystemInstruction("OPTIMIZE_POST", gated);
+    const normalizedRewriteAction = normalizeQuickRewriteAction(body.rewriteAction);
+    const optimizeSeoPlan = analyzeDiscoverability({
+      topic: topicText,
+      contentRequest: currentParts.join("\n\n"),
+      audience: body.audience || body.creatorContext?.audience,
+      productsOrServices: body.offer || body.creatorContext?.offer,
+      writingStyle: body.writingStyle || body.creatorContext?.writingStyle,
+      creatorSeoPreferences: deriveCreatorSeoPreferences({
+        creatorContext: body.creatorContext || body,
+        explicitPreferences: body.creatorSeoPreferences,
+      }),
+      mode: normalizeDiscoverabilityMode(body.discoverabilityMode),
+      workflow: normalizedRewriteAction === "improve_discovery" ? "improve_discovery" : "content_generator",
+      businessRelevance: gated.businessRelevance,
+      characterLimit: configuredLimit,
+      userId: req.authenticatedUid || body.userId,
+    });
+    const systemInstruction = composeSingleWriteSystemInstruction(
+      "OPTIMIZE_POST",
+      gated,
+      optimizeSeoPlan.enabled ? optimizeSeoPlan.promptDirective : undefined
+    );
 
     const responseSchema = {
       type: Type.OBJECT,
@@ -9135,20 +9279,28 @@ app.post("/api/optimize-post", async (req: any, res: any) => {
       });
     }
 
+    const baseOptimizedPost = {
+      ...validatedPost,
+      id: post.id,
+      category: effectiveCategory,
+      explanation: parsed.explanation || post.explanation || "",
+      hookVariants: Array.isArray(post.hookVariants) ? post.hookVariants : undefined,
+      firstReply: typeof post.firstReply === "string" ? post.firstReply : undefined,
+      replyMagnet: scoreReplyMagnet(validatedPost),
+      generatorVersion: "V3"
+    };
+    const finalOptimizedPost = optimizeSeoPlan.enabled
+      ? finalizePostWithDiscoverability(baseOptimizedPost, optimizeSeoPlan, {
+          characterLimit: configuredLimit,
+          sourceRequestText: currentParts.join("\n\n"),
+        })
+      : baseOptimizedPost;
+
     return res.json({
-      optimizedPost: {
-        ...validatedPost,
-        id: post.id,
-        category: effectiveCategory,
-        explanation: parsed.explanation || post.explanation || "",
-        hookVariants: Array.isArray(post.hookVariants) ? post.hookVariants : undefined,
-        firstReply: typeof post.firstReply === "string" ? post.firstReply : undefined,
-        replyMagnet: scoreReplyMagnet(validatedPost),
-        generatorVersion: "V3"
-      },
+      optimizedPost: finalOptimizedPost,
       scores: parsed.scores,
       optimizationsApplied: Array.isArray(parsed.optimizationsApplied) ? parsed.optimizationsApplied : [],
-      rewriteAction: normalizeQuickRewriteAction(body.rewriteAction),
+      rewriteAction: normalizedRewriteAction,
       generatorVersion: "V3"
     });
   } catch (err: any) {

@@ -1,14 +1,8 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 
-## Blog discovery and AI referrals · 2026-12-28
+## Interactive creator guides · 2026-12-28
 
-The public blog API and server-rendered HTML share server/relatedArticles.ts. Published manual selections win. The ten launch articles have three suggested next reads each, with a same-category fallback. If a slug changes, update the topic map and the reachability test in tests/blogDiscovery.test.ts.
-
-Analytics uses the existing GA4 integration. The first recorded landing in a tab can supply ai_source from an explicit utm_source or, if absent, a recognized HTTPS referrer. Labels are chatgpt, gemini, perplexity, claude and copilot. Untagged app visits that hide referrers remain unknown. These labels are attribution hints, never proof of a recommendation. The article_click event distinguishes related, resource and cta via mode. No destination URL or article text is added. Existing privacy controls apply.
-
-Before rollout compare the same published slug in initial HTML and the public API, then test public and editor-preview clicks. After release check GA4 DebugView with an opted-in browser landing on /blog/best-ai-tool-for-threads?utm_source=chatgpt.com and clicking a related article then the CTA. Expect the original landing_page and ai_source on both events and no editor preview clicks. Check for existing event-scoped custom dimensions before registering ai_source, landing_page and mode. Compare page_view and article_click counts by landing page and source. Do not report completed signups or revenue until verified conversion events are wired and independently tested.
-
-Local validation used pinned main sources over an earlier local dependency checkout. TypeScript, production build and 28 focused tests passed. Full local suite blocked by review of possible Firestore access. CI, preview, GA4 reporting and production verification remain separate.
+Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
 
 ## Discovery phase 1 · 2026-12-28 · PR #179
 
@@ -18,6 +12,10 @@ Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.
 Permanent chronological log maintained across all AI and human development sessions.
 
 ---
+
+## Calendar and scheduling pages · 2026-12-28
+
+Updated four existing URLs for the planner, scheduler, automation guide and Buffer comparison. Fixed the planner link and clarified the seven-idea signup limit. Calendar render and nine frequency checks passed locally. Verify signup and copying in preview.
 
 ## Session 18 — 2026-12-25 (Threads OAuth Credential Hardening — Live Validation Pending)
 
@@ -42,6 +40,10 @@ Permanent chronological log maintained across all AI and human development sessi
 Update the Cloud Run production variable/secret named `THREADS_APP_SECRET` with the current Meta App Secret matching T-Works App ID `2270750866796278`. Rotate the Meta App Secret first because the old fallback was present in the prior source. Do not place the secret in GitHub source, browser-visible configuration, logs, or chat.
 
 ---
+
+## ChatGPT guides · 2026-12-28
+
+Two guides cover Windsor.ai account linking and manual transfer of ChatGPT drafts to the ThreadsWorks calendar. Keep the distinction until native account linking and scheduling are verified. Check both guide URLs and setup links at preview.
 
 ## Session 1 — 2026-12-01 (Google Antigravity — Master Handoff, Phase 1 Audit & Phase 2 Persistent Memory)
 
@@ -484,3 +486,8 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
     - Editable campaign briefs, ad copy, and creative variants (`status: "draft"`, `liveLaunched: false`, `spendExecutedCents: 0`), sensitive protected-class targeting guard (`422`), default-off live ad launch/spend (`403 live_ad_spend_disabled`), read-only authorized metrics normalization with attribution windows, missing-permission clarity, and token-revocation handling.
     - Final roadmap audit verified all 18 Prompts (14–31) regression test suites present and passing.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **544/544 PASS** (`tests/adsworksPrompt31.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `python3 scripts/roadmap/test_controller.py` PASS.
+
+
+## Creator acquisition pages · 2026-12-28
+
+Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.

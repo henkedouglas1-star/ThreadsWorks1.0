@@ -474,7 +474,7 @@ export default function PublicFreeToolWidget({
       .join("\n\n");
 
     return (
-      <div className="rounded-3xl border border-purple-500/30 bg-zinc-950/90 p-5 sm:p-7 shadow-xl shadow-purple-950/20">
+      <div id="free-generator-workspace" className="scroll-mt-24 rounded-3xl border border-purple-500/30 bg-zinc-950/90 p-5 sm:p-7 shadow-xl shadow-purple-950/20">
         <div className="flex items-center gap-2 text-sm font-bold text-white mb-4">
           <ListChecks className="h-4 w-4 text-purple-400" />
           <span>Interactive Threads Content Planner &amp; Calendar Builder</span>
@@ -532,7 +532,7 @@ export default function PublicFreeToolWidget({
             >
               <option value={1}>1 Week ({plannerPostsPerWeek} posts)</option>
               <option value={2}>2 Weeks ({plannerPostsPerWeek * 2} posts)</option>
-              <option value={4}>1 Month ({plannerPostsPerWeek * 4} posts)</option>
+              <option value={4}>4 Weeks ({plannerPostsPerWeek * 4} posts)</option>
             </select>
           </div>
         </div>
@@ -567,7 +567,7 @@ export default function PublicFreeToolWidget({
             className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-purple-500 cursor-pointer"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Turn Plan Into AI Posts Free
+            {plan.length > 7 ? "Save first 7 ideas at signup" : `Save ${plan.length} ideas at signup`}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>

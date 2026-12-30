@@ -646,6 +646,32 @@ const CORE_TOOL_ENTRIES: AppHubEntry[] = [
     ]
   },
   {
+    id: "article-to-audio",
+    name: "Article to Audio",
+    shortName: "Audio Studio",
+    section: "core-tools",
+    icon: "sparkles",
+    accent: "indigo",
+    tagline: "Turn your written content into natural, professional audio in minutes.",
+    description:
+      "Turn articles, newsletters, lessons, stories, and recurring shows into natural-sounding downloadable MP3 and WAV episodes with AI script optimization and reusable show profiles.",
+    availability: "Available",
+    requiresMembership: false,
+    canonicalRoute: "/article-to-audio",
+    legacyRoutes: ["/audio-studio", "/article-audio"],
+    action: { type: "tab", tab: "article-to-audio" },
+    keywords: [
+      "article to audio",
+      "audio studio",
+      "podcast",
+      "text to speech",
+      "narration",
+      "mp3",
+      "voice studio",
+      "audiobook"
+    ]
+  },
+  {
     id: "creator-toolkit",
     name: "Creator Toolkit",
     shortName: "Toolkit",

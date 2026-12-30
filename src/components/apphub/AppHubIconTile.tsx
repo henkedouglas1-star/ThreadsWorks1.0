@@ -102,6 +102,7 @@ export function getAccentContainerClass(accent: AppHubAccent): string {
 interface AppHubIconTileProps {
   entry: AppHubEntry;
   membershipState: AppHubMembershipState;
+  accessState?: string;
   isFavorite: boolean;
   customAriaLabel?: string;
   badgeText?: string;
@@ -113,6 +114,7 @@ interface AppHubIconTileProps {
 export function AppHubIconTile({
   entry,
   membershipState,
+  accessState,
   isFavorite,
   customAriaLabel,
   badgeText,
@@ -123,6 +125,21 @@ export function AppHubIconTile({
   const Icon = APP_HUB_ICON_MAP[entry.icon] || Sparkles;
   const isInDev = membershipState === "In Development";
   const isLocked = membershipState === "Membership Required";
+  const isLimitReached = accessState === "Limit Reached";
+  const isIncludedInBundle = accessState === "Included in Bundle";
+  const isProOwned = accessState === "Pro";
+
+  const statusPill = isLimitReached
+    ? { label: "Limit Reached", cls: "text-rose-600 dark:text-rose-400" }
+    : isLocked
+      ? { label: "Upgrade", cls: "text-amber-700 dark:text-amber-400" }
+      : isInDev
+        ? { label: "Beta", cls: "text-indigo-700 dark:text-indigo-400" }
+        : isIncludedInBundle
+          ? { label: "Bundle", cls: "text-purple-700 dark:text-purple-400" }
+          : isProOwned
+            ? { label: "Pro", cls: "text-emerald-700 dark:text-emerald-400" }
+            : null;
 
   return (
     <div className="group relative flex flex-col items-center">
@@ -145,7 +162,7 @@ export function AppHubIconTile({
           {/* Subtle Status Dot */}
           {isLocked && (
             <span
-              title="Membership required"
+              title="Upgrade available"
               className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-white ring-2 ring-white dark:ring-zinc-900"
             >
               <Lock className="h-2.5 w-2.5" aria-hidden="true" />
@@ -169,16 +186,10 @@ export function AppHubIconTile({
           {entry.shortName}
         </span>
 
-        {/* Ultra-compact status sub-label only when In Development or Membership Required */}
-        {(isInDev || isLocked) && (
-          <span
-            className={`text-[9px] font-semibold uppercase tracking-wide leading-none ${
-              isLocked
-                ? "text-amber-700 dark:text-amber-400"
-                : "text-indigo-700 dark:text-indigo-400"
-            }`}
-          >
-            {isLocked ? "Pro" : "Beta"}
+        {/* Ultra-compact accurate access state sub-label */}
+        {statusPill && (
+          <span className={`text-[9px] font-semibold uppercase tracking-wide leading-none ${statusPill.cls}`}>
+            {statusPill.label}
           </span>
         )}
       </button>

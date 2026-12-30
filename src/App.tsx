@@ -8,6 +8,8 @@ import Sidebar from "./components/Sidebar";
 import TopNav from "./components/TopNav";
 import { Sparkles, CircleIcon } from "lucide-react";
 import { ContentPersistenceProvider } from "./context/ContentPersistenceContext";
+import { AppEntitlementProvider } from "./context/AppEntitlementContext";
+import { UpgradeModal } from "./components/upgrade/UpgradeModal";
 import { PrivacyPolicyModal, TermsOfServiceModal } from "./components/LegalModals";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ThreadsConnectionProvider } from "./context/ThreadsConnectionContext";
@@ -89,6 +91,7 @@ import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntell
 import PreviewEditionView from "./components/PreviewEditionView";
 const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
 const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
+const ArticleToAudioView = lazyWithRetry(() => import("./components/ArticleToAudioView"));
 const CreatorToolkitView = lazyWithRetry(() => import("./components/CreatorToolkitView"));
 const ThumbnailStudioView = lazyWithRetry(() => import("./components/ThumbnailStudioView"));
 const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
@@ -146,6 +149,9 @@ const urlToTab: Record<string, string> = {
   "/article-generator": "article-generator",
   "/dashboard/content": "article-generator",
   "/seo-content-studio": "article-generator",
+  "/article-to-audio": "article-to-audio",
+  "/audio-studio": "article-to-audio",
+  "/article-audio": "article-to-audio",
   "/creator-toolkit": "creator-toolkit",
   "/monetize/creator-toolkit": "creator-toolkit",
   "/my-toolkit": "creator-toolkit",
@@ -233,6 +239,7 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
     if (resolved.entry?.id === "article-generator") return "article-generator";
+    if (resolved.entry?.id === "article-to-audio") return "article-to-audio";
     if (resolved.entry?.id === "creator-toolkit") return "creator-toolkit";
     if (resolved.entry?.id === "thumbnail-studio") return "thumbnail-studio";
     if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
@@ -249,6 +256,7 @@ const tabToUrl: Record<string, string> = {
   create: "/create",
   growth: "/growth",
   "article-generator": "/article-generator",
+  "article-to-audio": "/article-to-audio",
   "creator-toolkit": "/creator-toolkit",
   "thumbnail-studio": "/thumbnail-studio",
   "social-video-maker": "/social-video-maker",
@@ -289,6 +297,10 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   "article-generator": {
     title: "Article Generator & SEO Content Studio | ThreadsWorks",
     description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
+  },
+  "article-to-audio": {
+    title: "Article to Audio Studio | ThreadsWorks",
+    description: "Turn your written content into natural, professional audio in minutes with reusable show profiles and downloadable MP3/WAV episodes."
   },
   "creator-toolkit": {
     title: "Creator Toolkit | ThreadsWorks",
@@ -1675,6 +1687,15 @@ function MainApp() {
               </div>
             )}
 
+            {activeTab === "article-to-audio" && (
+              <div className="animate-fade-in">
+                <ArticleToAudioView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
             {activeTab === "creator-toolkit" && (
               <div className="animate-fade-in">
                 <CreatorToolkitView
@@ -1769,6 +1790,14 @@ function MainApp() {
         </div>
       </main>
       <MobileBottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      <UpgradeModal
+        onNavigateToPricing={(appId) => {
+          if (appId && typeof window !== "undefined") {
+            window.history.pushState(null, "", `/pricing?app=${encodeURIComponent(appId)}`);
+          }
+          setActiveTab("pricing");
+        }}
+      />
       <PrivacyPolicyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
       <TermsOfServiceModal isOpen={termsOpen} onClose={() => setTermsOpen(false)} />
     </div>
@@ -1784,9 +1813,11 @@ export default function App() {
   return (
     <ThemeProvider>
       <ThreadsConnectionProvider>
-        <ContentPersistenceProvider>
-          <AppContent />
-        </ContentPersistenceProvider>
+        <AppEntitlementProvider>
+          <ContentPersistenceProvider>
+            <AppContent />
+          </ContentPersistenceProvider>
+        </AppEntitlementProvider>
       </ThreadsConnectionProvider>
     </ThemeProvider>
   );
@@ -1828,5 +1859,67 @@ function AppContent() {
     }
   }
 
-  return <MainApp />;
+  if (legalPath === "/connect") {
+    return (
+      <Suspense fallback={null}>
+        <LazyConnectIntegrationsPage
+          onNavigate={(targetPath) => {
+            if (window.location.pathname !== targetPath) {
+              window.history.pushState(null, "", targetPath);
+            }
+            setLegalPath(normalizeMarketingPath(targetPath));
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  const navigateRoot = (targetPath: string) => {
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+    setLegalPath(normalizeMarketingPath(targetPath));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (legalPath.startsWith("/share/")) {
+    const shareId = legalPath.slice("/share/".length);
+    return (
+      <Suspense fallback={null}>
+        <LazyPublicSharePreviewPage shareId={shareId} onNavigate={navigateRoot} />
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/support" || legalPath === "/admin/support") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazySupportPortalView
+            mode={legalPath === "/admin/support" ? "admin" : "customer"}
+            onNavigate={navigateRoot}
+          />
+        </div>
+      </Suspense>
+    );
+  }
+
+  return (
+    <>
+      <MainApp />
+      <Suspense fallback={null}>
+        <LazyAskThreadsWorksWidget
+          currentPath={legalPath}
+          isAuthenticated={Boolean(auth.currentUser)}
+          onNavigate={navigateRoot}
+        />
+      </Suspense>
+    </>
+  );
 }
+
+const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connect/ConnectIntegrationsPage"));
+const LazyPublicSharePreviewPage = React.lazy(() => import("./components/sharing/PublicSharePreviewPage"));
+const LazySupportPortalView = React.lazy(() => import("./components/support/SupportPortalView"));
+const LazyAskThreadsWorksWidget = React.lazy(() => import("./components/assistant/AskThreadsWorksWidget"));

@@ -40,7 +40,20 @@ export type AnalyticsEventName =
   | "begin_checkout"
   | "purchase"
   | "generate_product"
-  | "download_product";
+  | "download_product"
+  | "upgrade_viewed"
+  | "upgrade_modal_opened"
+  | "upgrade_modal_dismissed"
+  | "upgrade_cta_clicked"
+  | "plan_selected"
+  | "usage_limit_reached"
+  | "checkout_started"
+  | "checkout_cancelled"
+  | "checkout_completed"
+  | "subscription_activated"
+  | "subscription_cancelled"
+  | "bundle_upgrade_selected"
+  | "premium_feature_attempted";
 
 export interface AnalyticsEventParams {
   page_path?: string;
@@ -55,6 +68,13 @@ export interface AnalyticsEventParams {
   item_count?: number;
   error_category?: string;
   ai_source?: string;
+  application_id?: string;
+  feature_id?: string;
+  entry_point?: string;
+  current_plan?: string;
+  selected_plan?: string;
+  usage_percentage?: number;
+  device_category?: "mobile" | "tablet" | "desktop";
   landing_page?: string;
   utm_source?: string;
   utm_medium?: string;
@@ -217,6 +237,22 @@ export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Recor
   if (typeof params.transaction_id === "string" && /^(cs_|pi_|in_|sub_)[a-zA-Z0-9_]{8,}$/.test(params.transaction_id)) {
     safe.transaction_id = params.transaction_id;
   }
+  for (const idKey of ["application_id", "feature_id", "entry_point", "current_plan", "selected_plan"] as const) {
+    if (typeof params[idKey] === "string" && /^[a-z0-9_-]{2,64}$/i.test(params[idKey].trim())) {
+      safe[idKey] = params[idKey].trim();
+    }
+  }
+  if (
+    typeof params.usage_percentage === "number" &&
+    Number.isFinite(params.usage_percentage) &&
+    params.usage_percentage >= 0 &&
+    params.usage_percentage <= 100
+  ) {
+    safe.usage_percentage = Math.round(params.usage_percentage);
+  }
+  if (["mobile", "tablet", "desktop"].includes(params.device_category)) {
+    safe.device_category = params.device_category;
+  }
 
   for (const attrKey of ["landing_page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const) {
     const val = sanitizeToken(params[attrKey], 80);
@@ -224,6 +260,14 @@ export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Recor
   }
 
   return safe;
+}
+
+export function detectDeviceCategory(): "mobile" | "tablet" | "desktop" {
+  if (typeof window === "undefined") return "desktop";
+  const w = window.innerWidth || 1280;
+  if (w < 640) return "mobile";
+  if (w < 1024) return "tablet";
+  return "desktop";
 }
 
 export function isDuplicateEvent(
@@ -237,6 +281,10 @@ export function isDuplicateEvent(
     cleanParams.tool_id || "",
     cleanParams.mode || "",
     cleanParams.plan_id || "",
+    cleanParams.application_id || "",
+    cleanParams.feature_id || "",
+    cleanParams.selected_plan || "",
+    cleanParams.entry_point || "",
     cleanParams.transaction_id || ""
   ].join("|");
   const prev = recentEvents.get(key);
