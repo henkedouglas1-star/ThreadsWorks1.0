@@ -82,9 +82,10 @@ export default function WritingProviderSettings() {
             onChange={event => { void save(event.target.value as Provider); }}
           >
             <option value="gemini">Google Gemini (default)</option>
-            <option value="openai" disabled={!settings.openaiAvailable}>OpenAI (GPT){settings.openaiAvailable ? " — pilot" : " — unavailable"}</option>
+            <option value="openai" disabled={!settings.openaiAvailable}>OpenAI (GPT){settings.openaiAvailable ? "" : " — unavailable"}</option>
           </select>
           {settings.provider === "openai" && !settings.openaiAvailable && <p role="status" className="text-xs text-text-muted">OpenAI is unavailable. Select Gemini to resume new generations.</p>}
+          {settings.provider === "openai" && settings.openaiAvailable && <p className="text-xs text-text-muted">OpenAI is subject to shared daily capacity. Gemini remains available.</p>}
           {saving && <p role="status" className="text-xs text-text-muted">Saving…</p>}
         </>
       ) : error ? (

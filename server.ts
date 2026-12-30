@@ -6051,9 +6051,9 @@ function autoDecideCategory(requestText: string): "attention" | "trust" | "sales
 }
 
 // REST route for category-specific batch Threads content generation (Attention, Trust, Sales)
-// Optional founder-only OpenAI pilot. Existing generation and billing remain the default.
+// Public, authenticated writing-provider selection. Existing generation and billing remain the default.
 async function getVerifiedWritingProvider(uid: string | null): Promise<WritingProvider> {
-  if (!uid || uid !== process.env.CONTENTPAYS_FOUNDER_UID?.trim() || !await hasOwnerEntitlement(uid)) return "gemini";
+  if (!uid || uid === "anonymous") return "gemini";
   if (!serverDb) throw new Error("Writing preferences unavailable.");
   return readWritingProvider(serverDb, uid);
 }
@@ -6063,9 +6063,8 @@ app.get("/api/settings/writing-provider", async (req, res) => {
   const uid = await resolveOptionalVerifiedUid(req);
   if (!uid) return res.status(401).json({ error: "Sign in to continue." });
   try {
-    const eligible = await hasOwnerEntitlement(uid);
-    const provider = eligible ? await getVerifiedWritingProvider(uid) : "gemini";
-    return res.json({ provider, openaiAvailable: eligible && openAIWritingAvailable() });
+    const provider = await getVerifiedWritingProvider(uid);
+    return res.json({ provider, openaiAvailable: openAIWritingAvailable() });
   } catch {
     return res.status(503).json({ error: "Writing preferences unavailable." });
   }
@@ -6078,15 +6077,12 @@ app.put("/api/settings/writing-provider", async (req, res) => {
   const provider = req.body?.provider;
   if (provider !== "gemini" && provider !== "openai") return res.status(400).json({ error: "Unknown writing provider." });
   try {
-    const eligible = await hasOwnerEntitlement(uid);
-    if (provider === "openai" && (!eligible || !openAIWritingAvailable())) {
-      return res.status(403).json({ error: "OpenAI writing is not available for this account." });
+    if (provider === "openai" && !openAIWritingAvailable()) {
+      return res.status(503).json({ error: "OpenAI writing is currently unavailable." });
     }
-    if (eligible) {
-      if (!serverDb) throw new Error("Writing preferences unavailable.");
-      await saveWritingProvider(serverDb, uid, provider);
-    }
-    return res.json({ provider, openaiAvailable: eligible && openAIWritingAvailable() });
+    if (!serverDb) throw new Error("Writing preferences unavailable.");
+    await saveWritingProvider(serverDb, uid, provider);
+    return res.json({ provider, openaiAvailable: openAIWritingAvailable() });
   } catch {
     return res.status(503).json({ error: "Could not save writing provider. Try again." });
   }
@@ -6098,8 +6094,8 @@ function createBatchWritingCaller(provider: WritingProvider, uid: string): (para
     return params => callGenerateContentWithRetry(ai, params);
   }
   return async params => {
-    // Re-check the server-side owner and feature gate on each paid call, including resumed jobs.
-    if (!serverDb || !await hasOwnerEntitlement(uid) || !openAIWritingAvailable()) {
+    // The provider is selected only after verified authentication; resumed jobs carry server-owned state.
+    if (!serverDb || !uid || uid === "anonymous" || !openAIWritingAvailable()) {
       throw new GenerationPipelineError("PROVIDER_ERROR", "OpenAI writing is unavailable. Select Gemini in Settings.", { httpStatus: 503, retryable: false });
     }
     return callOpenAIWriting(params, () => reserveOpenAIWritingCall(serverDb, uid));

@@ -2,7 +2,7 @@
 
 ## Universal writing provider V1 · 2026-12-30
 
-Founder-only OpenAI writing candidate added to existing sync and durable post generation. Seven focused offline tests passed. Full CI, independent review, real provider acceptance and approved preview/production remain pending. Enable only on verified candidate with the existing secret and explicit pilot flag. See [pilot checklist](WRITING_PROVIDER_PILOT.md).
+Public authenticated OpenAI writing candidate added to existing sync and durable post generation at founder request. Eight focused offline tests passed. Full CI, independent review, real provider acceptance and approved preview/production remain pending. Existing server-mounted key activates the public option; shared 20-call daily cap and explicit false kill switch protect spend. See [pilot checklist](WRITING_PROVIDER_PILOT.md).
 
 ## Interactive creator guides · 2026-12-28
 

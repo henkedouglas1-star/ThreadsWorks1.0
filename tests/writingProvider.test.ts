@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildOpenAIWritingRequest, callOpenAIWriting, convertWritingSchema, dailyWritingCallLimit,
+import { buildOpenAIWritingRequest, callOpenAIWriting, convertWritingSchema, dailyWritingCallLimit, globalDailyWritingCallLimit,
   normalizeWritingProvider, openAIWritingAvailable, parseOpenAIWritingResponse, reserveOpenAIWritingCall } from "../server/writingProvider.ts";
 
 const pilot = { THREADSWORKS_OPENAI_WRITING_ENABLED: "true", OPENAI_API_KEY: "test-only-key", OPENAI_WRITING_MODEL: "test-model" };
@@ -13,11 +13,14 @@ test("default and availability are fail-closed", () => {
   assert.equal(normalizeWritingProvider(undefined), "gemini");
   assert.equal(normalizeWritingProvider("arbitrary"), "gemini");
   assert.equal(normalizeWritingProvider("openai"), "openai");
-  assert.equal(openAIWritingAvailable({ OPENAI_API_KEY: "test" }), false);
+  assert.equal(openAIWritingAvailable({ OPENAI_API_KEY: "test" }), true);
+  assert.equal(openAIWritingAvailable({ OPENAI_API_KEY: "test", THREADSWORKS_OPENAI_WRITING_ENABLED: "false" }), false);
   assert.equal(openAIWritingAvailable({ THREADSWORKS_OPENAI_WRITING_ENABLED: "true" }), false);
   assert.equal(openAIWritingAvailable(pilot), true);
   assert.equal(dailyWritingCallLimit({}), 20);
   assert.equal(dailyWritingCallLimit({ OPENAI_WRITING_DAILY_CALL_LIMIT: "10000" }), 100);
+  assert.equal(globalDailyWritingCallLimit({}), 20);
+  assert.equal(globalDailyWritingCallLimit({ OPENAI_WRITING_GLOBAL_DAILY_CALL_LIMIT: "10000" }), 1000);
 });
 
 test("strict JSON schema wraps arrays and converts optional fields to nullable", () => {
@@ -72,21 +75,37 @@ test("provider failures do not leak response bodies, and incomplete/refused resu
   assert.throws(() => parseOpenAIWritingResponse({ status: "completed", output: [] }), /malformed/);
 });
 
-test("durable daily call limit is enforced before a third request", async () => {
-  let count = 0;
-  const document = {};
+test("durable account and global limits prevent spending beyond the cap across users", async () => {
+  const counts = new Map<string, number>();
+  const collection = (path: string) => ({ doc: (id: string) => {
+    const ref = path + "/" + id;
+    return { ref, collection: (name: string) => ({ doc: (day: string) => ({ ref: ref + "/" + name + "/" + day }) }) };
+  } });
   const db = {
-    collection: () => ({ doc: () => ({ collection: () => ({ doc: () => document }) }) }),
+    collection,
     runTransaction: async (callback: (tx: any) => Promise<void>) => callback({
-      get: async (ref: unknown) => { assert.equal(ref, document); return { data: () => ({ calls: count }) }; },
-      set: (ref: unknown, data: { calls: number }) => { assert.equal(ref, document); count = data.calls; }
+      get: async (ref: { ref: string }) => ({ data: () => ({ calls: counts.get(ref.ref) || 0 }) }),
+      set: (ref: { ref: string }, data: { calls: number }) => { counts.set(ref.ref, data.calls); }
     })
   };
-  const env = { OPENAI_WRITING_DAILY_CALL_LIMIT: "2" };
-  await reserveOpenAIWritingCall(db as any, "owner", env);
-  await reserveOpenAIWritingCall(db as any, "owner", env);
-  await assert.rejects(reserveOpenAIWritingCall(db as any, "owner", env), /daily call cap/);
-  assert.equal(count, 2);
+  const env = { OPENAI_WRITING_DAILY_CALL_LIMIT: "2", OPENAI_WRITING_GLOBAL_DAILY_CALL_LIMIT: "3" };
+  await reserveOpenAIWritingCall(db as any, "customer-a", env);
+  await reserveOpenAIWritingCall(db as any, "customer-a", env);
+  await assert.rejects(reserveOpenAIWritingCall(db as any, "customer-a", env), /daily call cap/);
+  await reserveOpenAIWritingCall(db as any, "customer-b", env);
+  await assert.rejects(reserveOpenAIWritingCall(db as any, "customer-c", env), /shared capacity/);
+  assert.equal([...counts.entries()].find(([key]) => key.startsWith("ai_provider_usage/"))?.[1], 3);
+  assert.equal([...counts.keys()].some(key => key.includes("customer-c")), false);
+});
+
+test("the public provider setting is authenticated and not restricted to founder accounts", () => {
+  const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+  const routes = source.slice(source.indexOf("async function getVerifiedWritingProvider"), source.indexOf('app.post("/api/generate-posts-batch"'));
+  assert.equal((routes.match(/await resolveOptionalVerifiedUid\(req\)/g) || []).length, 2);
+  assert.equal((routes.match(/if \(!uid\) return res.status\(401\)/g) || []).length, 2);
+  assert.doesNotMatch(routes, /hasOwnerEntitlement|CONTENTPAYS_FOUNDER_UID/);
+  assert.match(routes, /saveWritingProvider\(serverDb, uid, provider\)/);
+  assert.match(routes, /reserveOpenAIWritingCall\(serverDb, uid\)/);
 });
 
 test("sync and resumable post generation share the same provider adapter and persist a server selection", () => {
