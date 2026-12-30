@@ -1,3 +1,4 @@
+import CopyableResult from "../CopyableResult";
 import React, { useEffect, useState } from "react";
 import { Users, CheckCircle2, Calendar, Sparkles, AlertTriangle } from "lucide-react";
 import { auth } from "../../firebase";
@@ -165,13 +166,13 @@ export const CollaborationSchedulerView: React.FC<CollaborationSchedulerViewProp
       {assistantPlan && (
         <div className="rounded-2xl border border-brand-primary/30 bg-brand-primary/5 p-5 space-y-2.5 text-xs">
           <div className="font-bold text-text-primary">AI Collaboration Plan</div>
-          <p className="text-text-secondary whitespace-pre-wrap">{assistantPlan.outreachInvitation}</p>
+          <CopyableResult title="Invitation" text={assistantPlan.outreachInvitation} />
           <ul className="list-disc pl-5 space-y-1 text-text-secondary">
             {assistantPlan.collaborationIdeas.map((idea: string, idx: number) => (
-              <li key={idx}>{idea}</li>
+              <li key={idx}><CopyableResult title={`Idea ${idx + 1}`} text={idea} /></li>
             ))}
           </ul>
-          <p className="text-brand-primary font-semibold">{assistantPlan.recommendedSmartLinkCta}</p>
+          <CopyableResult title="Suggested call to action" text={assistantPlan.recommendedSmartLinkCta} />
         </div>
       )}
 

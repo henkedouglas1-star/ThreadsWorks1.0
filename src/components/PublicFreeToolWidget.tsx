@@ -1,8 +1,7 @@
+import { ResultCopyButton } from "./CopyableResult";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Sparkles,
-  Copy,
-  Check,
   Calendar,
   ArrowRight,
   Loader2,
@@ -182,7 +181,6 @@ export default function PublicFreeToolWidget({
   const [error, setError] = useState<string | null>(null);
   const [rateLimited, setRateLimited] = useState(false);
   const [results, setResults] = useState<string[]>([]);
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [remainingHourly, setRemainingHourly] = useState<number | null>(null);
 
   // Local deterministic tool state
@@ -199,14 +197,7 @@ export default function PublicFreeToolWidget({
     });
   }, [toolId]);
 
-  const handleCopy = (text: string, idx: number) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setCopiedIdx(idx);
-    trackEvent("content_copied", { tool_id: toolId });
-    setTimeout(() => setCopiedIdx((cur) => (cur === idx ? null : cur)), 1800);
-  };
+  const onCopied = () => trackEvent("content_copied", { tool_id: toolId });
 
   const handleSaveAndRegister = (draftsToSave: string[]) => {
     const cleanDrafts = draftsToSave.map((c) => c.trim()).filter(Boolean);
@@ -284,15 +275,10 @@ export default function PublicFreeToolWidget({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={!localInput.trim()}
-            onClick={() => handleCopy(localInput, 0)}
+          <ResultCopyButton
+            text={localInput} label="Copy Text" successLabel="Copied" onCopied={onCopied}
             className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-          >
-            {copiedIdx === 0 ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            {copiedIdx === 0 ? "Copied" : "Copy Text"}
-          </button>
+          />
           {stats.isOverLimit && (
             <a
               href="/tools/threads-thread-splitter"
@@ -366,15 +352,10 @@ export default function PublicFreeToolWidget({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={!formatted}
-            onClick={() => handleCopy(formatted, 0)}
+          <ResultCopyButton
+            text={formatted} label="Copy Formatted Post" successLabel="Copied Formatted Post" onCopied={onCopied}
             className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-          >
-            {copiedIdx === 0 ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            {copiedIdx === 0 ? "Copied Formatted Post" : "Copy Formatted Post"}
-          </button>
+          />
           <button
             type="button"
             onClick={() => handleSaveAndRegister(formatted ? [formatted] : [])}
@@ -425,14 +406,10 @@ export default function PublicFreeToolWidget({
                   <span className="font-bold text-purple-300">Part {idx + 1}</span>
                   <div className="flex items-center gap-3">
                     <span>{part.length}/500 chars</span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(part, idx)}
+                    <ResultCopyButton
+                      text={part} label="Copy" successLabel="Copied" onCopied={onCopied}
                       className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-white hover:bg-zinc-800 cursor-pointer"
-                    >
-                      {copiedIdx === idx ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                      {copiedIdx === idx ? "Copied" : "Copy"}
-                    </button>
+                    />
                   </div>
                 </div>
                 <p className="whitespace-pre-wrap text-sm text-zinc-100 leading-relaxed">{part}</p>
@@ -553,14 +530,10 @@ export default function PublicFreeToolWidget({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => handleCopy(exportMarkdown, 0)}
+          <ResultCopyButton
+            text={exportMarkdown} label="Copy Full Calendar Plan" successLabel="Plan Copied" onCopied={onCopied}
             className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            {copiedIdx === 0 ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            {copiedIdx === 0 ? "Plan Copied" : "Copy Full Calendar Plan"}
-          </button>
+          />
           <button
             type="button"
             onClick={() => handleSaveAndRegister(plan.slice(0, 7).map((s) => `${s.dayLabel}: ${s.promptIdea}`))}
@@ -797,14 +770,10 @@ export default function PublicFreeToolWidget({
                     <span className={item.length > THREADS_MAX_CHARS ? "text-red-400" : "text-zinc-400"}>
                       {item.length}/{THREADS_MAX_CHARS} chars
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(item, idx)}
+                    <ResultCopyButton
+                      text={item} label="Copy" successLabel="Copied" onCopied={onCopied}
                       className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-white hover:bg-zinc-800 cursor-pointer"
-                    >
-                      {copiedIdx === idx ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                      {copiedIdx === idx ? "Copied" : "Copy"}
-                    </button>
+                    />
                   </div>
                 </div>
 

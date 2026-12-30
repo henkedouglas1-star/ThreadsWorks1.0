@@ -1,3 +1,4 @@
+import CopyableResult from "../CopyableResult";
 import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
@@ -640,9 +641,7 @@ export function OfferWorksModule({
               Close
             </button>
           </div>
-          <pre className="whitespace-pre-wrap text-xs text-slate-800 dark:text-zinc-200 font-sans">
-            {handoffPreview.draftContent}
-          </pre>
+          <CopyableResult title="Handoff draft" text={handoffPreview.draftContent} />
         </div>
       )}
     </div>

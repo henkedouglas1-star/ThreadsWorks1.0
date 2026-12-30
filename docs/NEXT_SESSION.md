@@ -65,3 +65,7 @@ Added /30-days-of-threads-posts with the existing draft generator and /compare/t
 ## Preview verification race (PR #156)
 
 Retry a temporarily missing preview tag for up to 12 observations. Unexpected production traffic, duplicate tags, nonzero preview traffic or a preview tag on production fail immediately. Existing MCP configuration and protected deployment gates remain unchanged. Live verification pending CI and protected deployment.
+
+## 2026-12-30 · #16 clipboard feedback and generated drafts
+
+Branch `fix/verified-generated-copy` from 79c2fee. See [scope and remaining verification](GENERATED_OUTPUT_AUDIT.md). Updated CopyableResult, ArticleGeneratorView, PublicFreeToolWidget, CollaborationSchedulerView and OfferWorksModule. Focused offline resultCopy, Article Studio and automation tests passed (13 tests). Review the PR checks for full validation. No deployment, billing, publication or data change. Keep #16 open through authenticated device and nested-tool review.

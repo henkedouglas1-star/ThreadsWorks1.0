@@ -50,3 +50,7 @@ Only tasks backed by verifiable commits, code inspection, and passing automated 
 | Post Responder screenshot upload & input reset (`PostResponder.tsx`, `postResponderInput.ts`) | PNG/JPEG/WebP <= 5 MB upload, clears inputs on submit with restore on error | Verified in `tests/postResponderInput.test.ts` |
 | Standalone PWA detection (`standaloneAuth.ts`) & Preview Auth Handoff (`previewAuthHandoff.ts`) | Standalone display mode detection + preview bridge handoff | Verified in `tests/standaloneAuth.test.ts` & `tests/authRegression.test.ts` |
 | Academy curriculum & SEO prerendering (`src/data/academy/*`, `scripts/prerender-marketing.ts`) | *How to Get Your First Sale* + *How to Get Your First 1,000 Followers* + 16 prerendered pages | Verified in `tests/academyCurriculum.test.ts` & `tests/seoMarketingPrerender.test.ts` |
+
+## 2026-12-30 · #16 clipboard feedback and generated drafts
+
+Branch `fix/verified-generated-copy` from 79c2fee. See [scope and remaining verification](GENERATED_OUTPUT_AUDIT.md). Updated CopyableResult, ArticleGeneratorView, PublicFreeToolWidget, CollaborationSchedulerView and OfferWorksModule. Focused offline resultCopy, Article Studio and automation tests passed (13 tests). Review the PR checks for full validation. No deployment, billing, publication or data change. Keep #16 open through authenticated device and nested-tool review.

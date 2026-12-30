@@ -1,3 +1,4 @@
+import CopyableResult from "./CopyableResult";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FileText,
@@ -10,8 +11,6 @@ import {
   AlertTriangle,
   AlertCircle,
   Calendar,
-  Copy,
-  Check,
   RefreshCw,
   Archive,
   Globe,
@@ -128,7 +127,6 @@ export default function ArticleGeneratorView({
   const [selectedAudioEpisodeId, setSelectedAudioEpisodeId] = useState<string>("");
   const [audioAttachBusy, setAudioAttachBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Brief inputs (when starting a new article or editing brief)
   const [briefKeyword, setBriefKeyword] = useState("");
@@ -477,14 +475,6 @@ export default function ArticleGeneratorView({
     } finally {
       setRepurposing(false);
     }
-  };
-
-  const copySnippet = (key: string, text: string) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
   };
 
   const sendToContentEngine = (topicPrompt: string) => {
@@ -1424,28 +1414,15 @@ export default function ArticleGeneratorView({
                       { key: "promo", title: "Short Promotional Post", text: repurposed.promotionalPost },
                       { key: "convo", title: "Conversation Starter", text: repurposed.conversationStarter }
                     ].map((card) => (
-                      <div key={card.key} className="rounded-xl border border-border-primary bg-bg-app p-4 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-purple-500">{card.title}</span>
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => copySnippet(card.key, card.text)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-border-primary bg-bg-card px-2 py-1 text-[11px] font-semibold text-text-primary cursor-pointer"
-                            >
-                              {copiedKey === card.key ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                              <span>{copiedKey === card.key ? "Copied" : "Copy"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => sendToContentEngine(card.text)}
-                              className="rounded-lg bg-purple-600 px-2 py-1 text-[11px] font-bold text-white cursor-pointer"
-                            >
-                              Open in Writer
-                            </button>
-                          </div>
-                        </div>
-                        <p className="whitespace-pre-wrap text-xs text-text-primary leading-relaxed">{card.text}</p>
+                      <div key={card.key} className="min-w-0 space-y-2">
+                        <CopyableResult title={card.title} text={card.text} />
+                        <button
+                          type="button"
+                          onClick={() => sendToContentEngine(card.text)}
+                          className="rounded-lg bg-purple-600 px-3 py-2 text-sm font-bold text-white cursor-pointer"
+                        >
+                          Open in Writer
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -1465,16 +1442,7 @@ export default function ArticleGeneratorView({
                     </div>
                     <div className="space-y-2">
                       {repurposed.threadSeries.map((post, idx) => (
-                        <div key={idx} className="rounded-lg border border-border-primary bg-bg-card p-3 flex items-start justify-between gap-3">
-                          <p className="whitespace-pre-wrap text-xs text-text-primary leading-relaxed">{post}</p>
-                          <button
-                            type="button"
-                            onClick={() => copySnippet(`series-${idx}`, post)}
-                            className="shrink-0 rounded-md border border-border-primary px-2 py-1 text-[10px] font-semibold text-text-secondary hover:text-text-primary cursor-pointer"
-                          >
-                            {copiedKey === `series-${idx}` ? "Copied" : "Copy"}
-                          </button>
-                        </div>
+                        <CopyableResult key={idx} title={`Part ${idx + 1}`} text={post} />
                       ))}
                     </div>
                   </div>
@@ -1485,10 +1453,7 @@ export default function ArticleGeneratorView({
                       <span className="text-xs font-bold text-text-primary">Weekly Content Plan</span>
                       <div className="grid gap-2 sm:grid-cols-2">
                         {repurposed.weeklyPlan.map((slot, idx) => (
-                          <div key={idx} className="rounded-lg border border-border-primary bg-bg-card p-3 space-y-1">
-                            <div className="text-[11px] font-bold text-purple-500">{slot.day} · {slot.angle}</div>
-                            <p className="text-xs text-text-primary whitespace-pre-wrap">{slot.draft}</p>
-                          </div>
+                          <CopyableResult key={idx} title={`${slot.day} · ${slot.angle}`} text={slot.draft} />
                         ))}
                       </div>
                     </div>
