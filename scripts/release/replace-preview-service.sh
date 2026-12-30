@@ -49,6 +49,10 @@ container["image"] = os.environ["IMAGE_DIGEST"]
 updates = dict(item.split("=", 1) for item in os.environ["ENV_UPDATES"].split(",") if item)
 env = {item["name"]: item for item in container.get("env", []) if item.get("name")}
 for name, value in updates.items():
+    # Cloud Run can omit an empty literal's value field. Remove the key entirely.
+    if name == "MCP_PREVIEW_TEST_UIDS" and value == "":
+        env.pop(name, None)
+        continue
     env[name] = {"name": name, "value": value}
 container["env"] = list(env.values())
 
