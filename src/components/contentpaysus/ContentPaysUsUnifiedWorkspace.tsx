@@ -61,6 +61,7 @@ import {
   resolveAppHubRoute
 } from "../../lib/appHubRouting";
 import PageShareButton from "../PageShareButton";
+import { UnifiedToolNavigation } from "../unified/UnifiedToolNavigation";
 import { AppHubLauncher } from "../apphub/AppHubLauncher";
 import { AppHubSettingsPanel } from "../apphub/AppHubSettingsPanel";
 import { MembershipPanel } from "./MembershipPanel";
@@ -837,6 +838,12 @@ export function ContentPaysUsUnifiedWorkspace({
       {/* LAUNCHED ECOSYSTEM APPLICATION */}
       {activeSubTab === "applications" && activeAppObj && (
         <div className="space-y-5">
+          <UnifiedToolNavigation entryId={activeAppObj.id} onSelect={handleLaunchHubEntry} onBack={path => {
+            setActiveEcosystemAppId(null);
+            window.history.pushState(null, "", path);
+            window.dispatchEvent(new CustomEvent("apphub-route-change", {detail: {path}}));
+            setActiveSubTab("hub");
+          }} />
           <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111115] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">

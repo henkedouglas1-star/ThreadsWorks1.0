@@ -13,6 +13,7 @@ import { UpgradeModal } from "./components/upgrade/UpgradeModal";
 import { PrivacyPolicyModal, TermsOfServiceModal } from "./components/LegalModals";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ThreadsConnectionProvider } from "./context/ThreadsConnectionContext";
+import { UnifiedToolNavigation } from "./components/unified/UnifiedToolNavigation";
 import ContentEngineView from "./components/ContentEngineView";
 import { isEntitledAccount } from "./utils/contentLimit";
 import { fetchCommerceEntitlements } from "./services/commerceClient";
@@ -250,6 +251,15 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
   }
   return urlToTab[normalized] || "dashboard";
 }
+
+const unifiedCoreEntryByTab: Record<string, string> = {
+  engine: "create-content", create: "create-content", responder: "post-responder", messenger: "messenger",
+  profile: "memory", calendar: "calendar", library: "calendar", "article-generator": "article-generator",
+  "article-to-audio": "article-to-audio", "creator-toolkit": "creator-toolkit", "thumbnail-studio": "thumbnail-studio",
+  "social-video-maker": "social-video-maker", "creator-photo-studio": "creator-photo-studio",
+  "campaign-generator": "campaign-generator", "content-request-generator": "content-request-generator",
+  analytics: "analytics", growth: "growth", influencer: "influencer-intel"
+};
 
 const tabToUrl: Record<string, string> = {
   engine: "/create",
@@ -719,7 +729,7 @@ function MainApp() {
     setActiveTabState(tab);
     const path = tabToUrl[tab] || "/app-hub";
     setCurrentPath(path);
-    if (window.location.pathname !== path) {
+    if (window.location.pathname !== path || ((tab === "apps" || tab === "dashboard") && window.location.search)) {
       window.history.pushState(null, "", path);
     }
   };
@@ -1581,6 +1591,12 @@ function MainApp() {
       <main className="flex-1 overflow-y-auto px-4 pt-6 pb-[calc(2rem+env(safe-area-inset-bottom))] md:px-8 lg:px-10">
         <div key={`auth-workspace-${user.uid}`} className="max-w-7xl mx-auto space-y-6">
           
+          {unifiedCoreEntryByTab[activeTab] && <UnifiedToolNavigation entryId={unifiedCoreEntryByTab[activeTab]} onSelect={entry => {
+            // Navigate through the current app router; the same tool components retain their own persistence.
+            if (entry.action.type === "marketplace" || entry.action.type === "route") window.location.assign(entry.canonicalRoute);
+            else handlePublicNavigate(entry.canonicalRoute);
+          }} onBack={path => handlePublicNavigate(path)} />}
+
           {/* Active render view conditional matching */}
           <Suspense fallback={
             <div className="flex flex-col items-center justify-center p-12 min-h-[400px]">

@@ -216,8 +216,9 @@ test("Prompt 16: SalesWorks CRM pipeline, follow-up dates, deduplication, suppre
   assert.equal(dup.contact.stage, "conversation");
   assert.equal(db._store.get(CRM_CONTACTS_COLLECTION)?.size, 1);
 
-  // Explicit deduplication helper merges pre-existing legacy duplicates
-  const newerIso = new Date(Date.now() + 86_400_000).toISOString();
+  // Explicit deduplication helper merges pre-existing legacy duplicates.
+  // The canonical contact is the oldest; use relative timestamps so the fixture never expires.
+  const duplicateCreatedAt = new Date(Date.parse(first.contact.createdAt) + 1_000).toISOString();
   await db.collection(CRM_CONTACTS_COLLECTION).doc("legacy_dup").set({
     id: "legacy_dup",
     userId: uid,
@@ -225,8 +226,8 @@ test("Prompt 16: SalesWorks CRM pipeline, follow-up dates, deduplication, suppre
     email: "jordan@example.com",
     stage: "lead",
     notes: "Legacy note",
-    createdAt: newerIso,
-    updatedAt: newerIso
+    createdAt: duplicateCreatedAt,
+    updatedAt: duplicateCreatedAt
   });
   const dedupeSummary = await deduplicateUserContacts(db, uid);
   assert.equal(dedupeSummary.mergedCount, 1);

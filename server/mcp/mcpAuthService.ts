@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import {
-  ALL_MCP_SCOPES,
+  SUPPORTED_MCP_SCOPES,
   type McpConnectionSummary,
   type McpScope,
   getMcpBaseUrl,
@@ -119,7 +119,7 @@ export function parseRequestedScopes(rawScope: string | string[] | undefined): M
         .split(/[\s,]+/)
         .filter(Boolean);
   const valid = tokens.filter((t): t is McpScope =>
-    (ALL_MCP_SCOPES as readonly string[]).includes(t)
+    (SUPPORTED_MCP_SCOPES as readonly string[]).includes(t)
   );
   return tokens.length > 0 ? Array.from(new Set(valid)) : ["profile:read", "drafts:read", "calendar:read"];
 }
@@ -320,13 +320,13 @@ export class InMemoryMcpOAuthPersistence implements McpOAuthPersistence {
 }
 
 export class McpOAuthService {
-  constructor(private store: McpOAuthPersistence, private allowedUid: (uid: string) => boolean = () => true) {}
+  constructor(private store: McpOAuthPersistence, private allowedUid: (uid: string) => boolean | Promise<boolean> = () => true) {}
 
   getProtectedResourceMetadata(baseUrl = getMcpBaseUrl()) {
     return {
       resource: `${baseUrl}/mcp`,
       authorization_servers: [baseUrl],
-      scopes_supported: [...ALL_MCP_SCOPES],
+      scopes_supported: [...SUPPORTED_MCP_SCOPES],
       bearer_methods_supported: ["header"],
       resource_documentation: `${baseUrl}/connect`,
     };
@@ -343,7 +343,7 @@ export class McpOAuthService {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...ALL_MCP_SCOPES],
+      scopes_supported: [...SUPPORTED_MCP_SCOPES],
     };
   }
 
@@ -392,6 +392,10 @@ export class McpOAuthService {
     }
 
     const scopes = parseRequestedScopes(params.scope);
+    if (scopes.includes("schedule:native") && (!scopes.includes("schedule:write") ||
+        !BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris.includes(params.redirectUri))) {
+      return { ok: false, error: "Native scheduling requires schedule:write and the registered ChatGPT OAuth callback." };
+    }
     if (!scopes.length) return { ok: false, error: "No supported scopes requested." };
     const requestId = `req_${crypto.randomBytes(14).toString("base64url")}`;
     const request: PendingOAuthRequest = {
@@ -421,7 +425,7 @@ export class McpOAuthService {
     email?: string;
     approvedScopes?: McpScope[];
   }): Promise<{ ok: boolean; redirectUrl?: string; code?: string; error?: string }> {
-    if (!this.allowedUid(params.uid)) return { ok: false, error: "Account not authorized." };
+    if (!await this.allowedUid(params.uid)) return { ok: false, error: "Account not authorized." };
     const req = await this.store.consumePendingRequest(params.requestId);
     if (!req || Date.now() > req.expiresAtMs) {
       return { ok: false, error: "Authorization request expired or not found." };
@@ -430,6 +434,11 @@ export class McpOAuthService {
     const grantedScopes = Array.from(new Set(params.approvedScopes ?? []));
     if (!grantedScopes.length || grantedScopes.some(scope => !req.scopes.includes(scope))) {
       return { ok: false, error: "Select at least one permission from the requested scopes." };
+    }
+
+    if (grantedScopes.includes("schedule:native") && (!grantedScopes.includes("schedule:write") ||
+        !BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris.includes(req.redirectUri))) {
+      return { ok: false, error: "Native scheduling requires a separate explicit grant alongside schedule:write." };
     }
 
     const code = `tw_code_${crypto.randomBytes(20).toString("base64url")}`;
@@ -462,7 +471,7 @@ export class McpOAuthService {
       return { ok: false as const, error: consumed.error || "Invalid authorization code." };
     }
     const record = consumed.record;
-    if (!this.allowedUid(record.uid)) return { ok: false as const, error: "Invalid authorization code." };
+    if (!await this.allowedUid(record.uid)) return { ok: false as const, error: "Invalid authorization code." };
     if (record.clientId !== params.clientId || record.redirectUri !== params.redirectUri) {
       return { ok: false as const, error: "Client ID or redirect URI mismatch." };
     }
@@ -511,7 +520,7 @@ export class McpOAuthService {
     if (!raw.startsWith("tw_mcpr_") || !params.clientId) return invalid;
     const oldHash = sha256Hex(raw);
     const token = await this.store.findTokenByRefreshHash(oldHash);
-    if (!token || token.revoked || !this.allowedUid(token.uid) || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
+    if (!token || token.revoked || !await this.allowedUid(token.uid) || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
     const accessToken = `tw_mcp_${crypto.randomBytes(28).toString("base64url")}`;
     const refreshToken = `tw_mcpr_${crypto.randomBytes(28).toString("base64url")}`;
     const now = Date.now();
@@ -532,7 +541,7 @@ export class McpOAuthService {
       return { ok: false, statusCode: 401, error: "Invalid MCP access token." };
     }
     const found = await this.store.findTokenByAccessHash(sha256Hex(clean));
-    if (!found || found.revoked || !this.allowedUid(found.uid)) {
+    if (!found || found.revoked || !await this.allowedUid(found.uid)) {
       return { ok: false, statusCode: 401, error: "Access token is invalid or revoked." };
     }
     if (Date.now() > found.expiresAtMs) {
