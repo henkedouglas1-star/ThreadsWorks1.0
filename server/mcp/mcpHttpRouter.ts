@@ -34,6 +34,7 @@ import {
   type McpRateLimiter,
 } from "./mcpRateLimitAndAudit";
 import { createThreadsWorksMcpServer } from "./mcpToolsRegistry";
+import { hasOwnerEntitlement } from "../ownerEntitlement";
 
 export interface McpRouterOptions {
   oauthService?: McpOAuthService;
@@ -45,6 +46,11 @@ export interface McpRouterOptions {
   forceEnabled?: boolean;
   baseUrl?: string;
   previewTestUids?: readonly string[];
+  // Test-only dependency injection. Production always uses live Firebase owner verification.
+  founderOnly?: boolean;
+  verifyFounderEntitlement?: (uid: string) => Promise<boolean>;
+  publicRollout?: boolean;
+  verifyPublicAccount?: (uid: string) => Promise<boolean>;
 }
 
 export function createThreadsWorksMcpRouter(
@@ -64,9 +70,34 @@ export function createThreadsWorksMcpRouter(
   const previewMode = options.previewTestUids !== undefined || process.env.THREADSWORKS_DISABLE_BACKGROUND_WORKERS === "1" || Boolean(process.env.MCP_PREVIEW_TEST_UIDS);
   const previewUids = options.previewTestUids ?? (process.env.MCP_PREVIEW_TEST_UIDS || "").split(":").filter(Boolean);
   const previewUidSet = new Set(previewUids);
-  const allowedUid = (uid: string) => !previewMode || previewUidSet.has(uid);
   const namespace = previewMode ? "mcp_preview" : "mcp";
   const resolveBaseUrl = () => options.baseUrl || getMcpBaseUrl();
+  const founderOnly = !previewMode && (options.founderOnly ?? (process.env.MCP_PRODUCTION_FOUNDER_ONLY === "true"));
+  const publicRollout = !previewMode && (options.publicRollout ?? (process.env.MCP_PUBLIC_ROLLOUT_ENABLED === "true"));
+  const ownerUid = process.env.CONTENTPAYS_FOUNDER_UID?.trim();
+  const verifyFounder = options.verifyFounderEntitlement ?? hasOwnerEntitlement;
+  const allowedUid = async (uid: string) => {
+    if (previewMode) return uid !== ownerUid && previewUidSet.has(uid);
+    if (founderOnly && publicRollout) return false;
+    if (founderOnly) {
+      try { return await verifyFounder(uid); } catch { return false; }
+    }
+    if (publicRollout) {
+      // OAuth refresh and access remain tied to a currently active Firebase account.
+      try {
+        if (options.verifyPublicAccount) return await options.verifyPublicAccount(uid);
+        const account = await serverAuth?.getUser(uid);
+        return Boolean(account && !account.disabled);
+      } catch { return false; }
+    }
+    return true;
+  };
+  // Canonical production requires one explicit activation mode. Incompatible flags fail closed.
+  const productionReady = previewMode || (!(founderOnly && publicRollout) && (founderOnly
+    ? resolveBaseUrl() === "https://threadsworks.com" && Boolean(options.verifyFounderEntitlement || (ownerUid && process.env.CONTENTPAYS_FOUNDER_EMAIL?.trim()))
+    : publicRollout
+      ? resolveBaseUrl() === "https://threadsworks.com" && Boolean(serverAuth || options.verifyPublicAccount)
+      : options.forceEnabled === true || resolveBaseUrl() !== "https://threadsworks.com"));
   const previewReady = !previewMode || (
     previewUids.length > 0 &&
     previewUids.every(uid => /^[A-Za-z0-9_-]{1,128}$/.test(uid)) &&
@@ -79,7 +110,7 @@ export function createThreadsWorksMcpRouter(
   const rateLimiter = options.rateLimiter || (serverDb ? new FirestoreMcpRateLimiter(serverDb, 60, 60_000, namespace) : null);
   const activityLogger = options.activityLogger || (serverDb ? new FirestoreMcpActivityLogger(serverDb, namespace) : null);
 
-  const checkEnabled = () => Boolean((options.forceEnabled || isMcpEnabled()) && previewReady && persistenceReady && oauth && adapter && approvals && rateLimiter && activityLogger);
+  const checkEnabled = () => Boolean((options.forceEnabled || isMcpEnabled()) && previewReady && productionReady && persistenceReady && oauth && adapter && approvals && rateLimiter && activityLogger);
 
   async function resolveFirebaseCaller(req: Request): Promise<{ uid: string; email?: string } | null> {
     const authHeader = String(req.headers.authorization || "");
@@ -89,8 +120,8 @@ export function createThreadsWorksMcpRouter(
     try {
       const decoded = options.verifyFirebaseToken
         ? await options.verifyFirebaseToken(token)
-        : await serverAuth?.verifyIdToken(token);
-      return decoded && allowedUid(decoded.uid) ? { uid: decoded.uid, email: decoded.email } : null;
+        : await serverAuth?.verifyIdToken(token, publicRollout);
+      return decoded && await allowedUid(decoded.uid) ? { uid: decoded.uid, email: decoded.email } : null;
     } catch {
       return null;
     }
@@ -184,7 +215,7 @@ export function createThreadsWorksMcpRouter(
     const enabled = checkEnabled();
     const caller = await resolveFirebaseCaller(req);
     const pendingId = String(req.query.oauth_request || "").trim();
-    const pendingRequest = enabled && pendingId && (!previewMode || caller) ? await oauth!.getPendingAuthorization(pendingId) : null;
+    const pendingRequest = enabled && pendingId && (!(previewMode || founderOnly) || caller) ? await oauth!.getPendingAuthorization(pendingId) : null;
     const approveActionToken = String(req.query.approve_action || "").trim();
     const pendingApproval =
       enabled && caller && approveActionToken
@@ -257,7 +288,7 @@ export function createThreadsWorksMcpRouter(
     const authHeader = String(req.headers.authorization || "");
     const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     const verified = await oauth!.verifyAccessToken(rawToken);
-    if (!verified.ok || !verified.principal || !allowedUid(verified.principal.uid)) {
+    if (!verified.ok || !verified.principal || !await allowedUid(verified.principal.uid)) {
       res.setHeader(
         "WWW-Authenticate",
         `Bearer realm="threadsworks-mcp", resource_metadata="${resolveBaseUrl()}/.well-known/oauth-protected-resource/mcp"`
@@ -276,6 +307,7 @@ export function createThreadsWorksMcpRouter(
       activityLogger: activityLogger!,
       baseUrl: resolveBaseUrl(),
       disableSchedulingMutations: previewMode,
+      enableNativeScheduling: !previewMode, // The explicitly activated account population receives identical scoped tools.
     });
 
     const transport = new StreamableHTTPServerTransport({

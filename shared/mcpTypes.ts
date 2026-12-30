@@ -14,6 +14,7 @@ export type McpScope =
   | "content:generate"
   | "calendar:read"
   | "schedule:write"
+  | "schedule:native"
   | "analytics:read";
 
 export const ALL_MCP_SCOPES: readonly McpScope[] = [
@@ -26,6 +27,9 @@ export const ALL_MCP_SCOPES: readonly McpScope[] = [
   "analytics:read",
 ] as const;
 
+// Native execution is opt-in; existing grants and legacy all-scope tests remain unchanged.
+export const SUPPORTED_MCP_SCOPES: readonly McpScope[] = [...ALL_MCP_SCOPES, "schedule:native"];
+
 export const MCP_SCOPE_DESCRIPTIONS: Record<McpScope, string> = {
   "profile:read": "Read your Creator Context, brand voice, and subscription allowance (no billing mutations).",
   "drafts:read": "Read your saved Threads drafts in Content Library.",
@@ -33,6 +37,7 @@ export const MCP_SCOPE_DESCRIPTIONS: Record<McpScope, string> = {
   "content:generate": "Generate Threads posts using your Creator Context and monthly allowance.",
   "calendar:read": "View your publishing calendar and open scheduling slots.",
   "schedule:write": "Preview, schedule, and cancel scheduled posts (always requires explicit confirmation).",
+  "schedule:native": "Optional: delegate scheduling and cancellation confirmation to ChatGPT for this connection. Review each write action in ChatGPT; the server cannot independently attest to a ChatGPT click. Requires schedule:write. Leave unchecked to keep website confirmation.",
   "analytics:read": "Read your account's Threads post performance analytics.",
 };
 

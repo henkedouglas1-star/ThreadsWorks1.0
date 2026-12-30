@@ -79,7 +79,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
       const data = await res.json();
       setStatus(data);
       if (data?.pendingRequest?.scopes) {
-        setSelectedScopes(data.pendingRequest.scopes);
+        setSelectedScopes(data.pendingRequest.scopes.filter((scope: McpScope) => scope !== "schedule:native"));
       }
     } catch (err: any) {
       setError(err?.message || "Could not load connection status.");
@@ -258,7 +258,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
               </h2>
             </div>
             <p className="text-xs text-text-secondary">
-              Review the requested permissions below. Scheduling and cancellation always require your explicit confirmation before executing. Autonomous payments are never allowed.
+              Review the requested permissions below. Scheduling and cancellation require confirmation. Website confirmation remains the default; you may separately opt into ChatGPT-managed confirmation for this connection. Autonomous payments are never allowed.
             </p>
             <div className="space-y-2">
               {(status.pendingRequest.scopes as McpScope[]).map((scope) => (

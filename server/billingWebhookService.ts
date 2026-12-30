@@ -1,6 +1,12 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { findPlanDisplayMeta, getBillingRegistry } from "./billingRegistry";
 import { syncMembershipToSharedBrain } from "./entitlementService";
+import {
+  handleCheckoutSessionExpired,
+  recordCheckoutRecoveryConversionAndSuppress,
+  type EmailSenderOptions,
+} from "./billingRecoveryService";
+import { notifyAdminOfConfirmedSale } from "./billingSalesNotificationService";
 
 function normalizeTimestamp(epochSeconds?: number | null): string {
   if (typeof epochSeconds === "number" && Number.isFinite(epochSeconds) && epochSeconds > 0) {
@@ -88,12 +94,24 @@ async function syncUserActivePlansSummary(db: Firestore, userId: string): Promis
   await syncMembershipToSharedBrain(db, userId);
 }
 
-export async function handleBillingWebhookEvent(db: Firestore, event: any): Promise<void> {
+export async function handleBillingWebhookEvent(
+  db: Firestore,
+  event: any,
+  options: EmailSenderOptions = {}
+): Promise<void> {
   const eventType = event.type;
   const dataObject = event.data?.object;
   if (!dataObject) return;
 
   console.log(`[BILLING_WEBHOOK] Processing event ${event.id} of type ${eventType}`);
+
+  if (eventType === "checkout.session.expired") {
+    const recoveryResult = await handleCheckoutSessionExpired(db, event, options);
+    console.log(
+      `[BILLING_WEBHOOK] Checkout recovery for session ${recoveryResult.sessionId}: ${recoveryResult.action}`
+    );
+    return;
+  }
 
   if (
     eventType === "checkout.session.completed" ||
@@ -175,6 +193,13 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
       );
     }
 
+    const resolvedAmountPaidCents =
+      typeof session.amount_total === "number"
+        ? session.amount_total
+        : billingInterval === "yearly" && plan?.annualCents
+        ? plan.annualCents
+        : plan?.monthlyCents ?? 0;
+
     // Record verified purchase history entry (skip $0 trial start so no false immediate charge is recorded)
     const purchaseDocId = typeof session.invoice === "string" && session.invoice ? session.invoice : session.id;
     if (purchaseDocId && !isTrialStart) {
@@ -183,12 +208,7 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
         userId,
         planId,
         appId: plan?.appId || session.metadata?.appId || null,
-        amountPaidCents:
-          typeof session.amount_total === "number"
-            ? session.amount_total
-            : billingInterval === "yearly" && plan?.annualCents
-            ? plan.annualCents
-            : plan?.monthlyCents ?? 0,
+        amountPaidCents: resolvedAmountPaidCents,
         currency: session.currency || "usd",
         status: "paid",
         receiptUrl: session.receipt_url || null,
@@ -200,12 +220,15 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
       });
     }
 
-    if (customerId) {
+    if (customerId || (planId === "threadsworks-pro" && isTrialStart)) {
       await db.collection("users").doc(userId).set(
         {
-          stripeCustomerId: customerId,
+          ...(customerId ? { stripeCustomerId: customerId } : {}),
           subscriptionTier:
             plan?.type === "bundle" || plan?.type === "club" || plan?.type === "pro" ? "pro" : "app_pro",
+          ...(planId === "threadsworks-pro" && isTrialStart
+            ? { proTrialUsed: true, proTrialStartedAt: new Date().toISOString() }
+            : {}),
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
@@ -213,6 +236,37 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
     }
 
     await syncUserActivePlansSummary(db, userId);
+
+    // Track recovered conversions & suppress any pending checkout recovery notifications
+    const recoveryOutcome = await recordCheckoutRecoveryConversionAndSuppress(db, {
+      sessionId: session.id || null,
+      recoveredFromSessionId: typeof session.recovered_from === "string" ? session.recovered_from : null,
+      userId,
+      planId,
+      amountPaidCents: isTrialStart ? 0 : resolvedAmountPaidCents,
+      currency: session.currency || "usd",
+    }).catch(() => ({ recovered: false, recoveredFromSessionId: null, suppressedCount: 0 }));
+
+    // Idempotent administrator sales notification for confirmed paid transactions only
+    if (!isTrialStart && purchaseDocId && resolvedAmountPaidCents > 0) {
+      await notifyAdminOfConfirmedSale(
+        db,
+        {
+          transactionRef: purchaseDocId,
+          eventType,
+          planId,
+          amountPaidCents: resolvedAmountPaidCents,
+          currency: session.currency || "usd",
+          billingInterval,
+          livemode: Boolean(session.livemode ?? event.livemode),
+          isRecoveredConversion: recoveryOutcome.recovered,
+        },
+        options
+      ).catch(err => {
+        console.error("[BILLING_WEBHOOK] Admin sale notification failed (non-fatal):", err?.message || err);
+      });
+    }
+
     console.log(`[BILLING_WEBHOOK] Successfully activated plan ${planId} for user ${userId}`);
   } else if (eventType === "checkout.session.async_payment_failed") {
     const session = dataObject;
@@ -351,12 +405,14 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
 
     if (userId && invoice.id) {
       const paid = eventType === "invoice.paid";
+      const amountPaidCents = paid ? Number(invoice.amount_paid ?? 0) : 0;
+      const resolvedPlanId = planId || "threadsworks-pro";
       await recordVerifiedPurchase(db, {
         id: invoice.id,
         userId,
-        planId: planId || "threadsworks-pro",
+        planId: resolvedPlanId,
         appId,
-        amountPaidCents: paid ? Number(invoice.amount_paid ?? 0) : 0,
+        amountPaidCents,
         currency: invoice.currency || "usd",
         status: paid ? "paid" : "failed",
         receiptUrl: invoice.hosted_invoice_url || invoice.invoice_pdf || null,
@@ -366,6 +422,31 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
         purchaseDate: normalizeTimestamp(invoice.status_transitions?.paid_at || invoice.created || event.created),
       });
       await syncUserActivePlansSummary(db, userId);
+
+      if (paid && amountPaidCents > 0) {
+        const recoveryOutcome = await recordCheckoutRecoveryConversionAndSuppress(db, {
+          userId,
+          planId: resolvedPlanId,
+          amountPaidCents,
+          currency: invoice.currency || "usd",
+        }).catch(() => ({ recovered: false, recoveredFromSessionId: null, suppressedCount: 0 }));
+
+        await notifyAdminOfConfirmedSale(
+          db,
+          {
+            transactionRef: invoice.id,
+            eventType,
+            planId: resolvedPlanId,
+            amountPaidCents,
+            currency: invoice.currency || "usd",
+            livemode: Boolean(invoice.livemode ?? event.livemode),
+            isRecoveredConversion: recoveryOutcome.recovered,
+          },
+          options
+        ).catch(err => {
+          console.error("[BILLING_WEBHOOK] Admin sale notification failed on invoice.paid (non-fatal):", err?.message || err);
+        });
+      }
     }
   } else if (eventType === "charge.refunded") {
     const charge = dataObject;

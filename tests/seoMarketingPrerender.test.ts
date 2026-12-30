@@ -226,7 +226,7 @@ test("pre-rendered public HTML has exactly one H1, indexable robots, valid JSON-
           assert.equal(offer.priceSpecification.price, offer.price);
           assert.equal(offer.priceSpecification.priceCurrency, "USD");
           return [offer.price, offer.priceSpecification.unitText, offer.priceSpecification.billingDuration];
-        }), [[0, "month", "P1M"], [7, "month", "P1M"], [59, "year", "P1Y"]]);
+        }), [[0, "month", "P1M"], [7, "month", "P1M"], [59, "year", "P1Y"], [100, "month", "P1M"]]);
       } else {
         assert.equal(parsed.offers, undefined);
       }

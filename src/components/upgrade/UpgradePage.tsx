@@ -22,7 +22,14 @@ import {
   openBillingPortal,
   startPlanCheckout
 } from "../../services/commerceClient";
-import { detectDeviceCategory, trackEvent } from "../../utils/analytics";
+import {
+  detectDeviceCategory,
+  trackAddPaymentInfo,
+  trackBeginCheckout,
+  trackEvent,
+  trackTrialEvent,
+  trackVerifiedPurchase
+} from "../../utils/analytics";
 import { PricingCard } from "./PricingCard";
 import { PlanComparison } from "./PlanComparison";
 import { UpgradeSuccess } from "./UpgradeSuccess";
@@ -154,6 +161,21 @@ export function UpgradePage({
           verified_by_server: true,
           device_category: detectDeviceCategory()
         });
+        if (result.isTrialStart) {
+          trackTrialEvent("trial_started", {
+            planId: result.planId || planParam || "threadsworks-pro",
+            transactionId: sessionId,
+            applicationId: resolvedAppId,
+            entryPoint: "upgrade_page"
+          });
+        } else if (typeof result.amountPaidCents === "number" && result.amountPaidCents > 0) {
+          trackVerifiedPurchase({
+            transactionId: sessionId,
+            value: Number((result.amountPaidCents / 100).toFixed(2)),
+            currency: result.currency || "USD",
+            planId: result.planId || planParam || "threadsworks-pro"
+          });
+        }
         await loadCommerceData(true);
         return true;
       }
@@ -245,8 +267,10 @@ export function UpgradePage({
         trackEvent("bundle_upgrade_selected", props);
       }
       trackEvent("checkout_started", props);
+      trackBeginCheckout({ planId, applicationId: resolvedAppId, entryPoint: "upgrade_page" });
 
       try {
+        trackAddPaymentInfo({ planId, applicationId: resolvedAppId, entryPoint: "upgrade_page" });
         await startPlanCheckout({
           planId,
           billingInterval,
