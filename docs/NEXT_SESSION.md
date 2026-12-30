@@ -1,5 +1,9 @@
 # Next Session Entry Point
 
+## Protected creator rollout
+
+The creator activation candidate preserves the founder pilot, scoped consent and independent review. After successful founder acceptance on the serving main image, use the protected `activate-public-mcp` action and verify ordinary Free/Pro account parity before distributing. See [runbook](CHATGPT_MCP_INTEGRATION.md).
+
 ## Native ChatGPT scheduling · 2026-12-30
 
 Candidate adds explicit native OAuth delegation, host-confirmed writes, exact transactional scheduling, cancellation and status receipts. Legacy independent website approval remains. Review the trust boundary and complete CI, merge, gated immutable release and founder MCP activation; then reconnect and verify native confirmation, cancellation and actual Meta publication. See [MCP integration runbook](CHATGPT_MCP_INTEGRATION.md). No production verification claimed.

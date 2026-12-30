@@ -107,3 +107,7 @@ The founder expressly requested immediate public eligibility, superseding founde
 **Options:** Remove all independent checks (rejected), keep the existing external-only path (retained as default), or separately grant ChatGPT-host-managed write confirmation for the founder pilot.
 
 **Decision:** New optional scope with explicit unchecked OAuth consent and identical capabilities for every authorized account; preserve independent legacy confirmations and share the existing exact transactional scheduler, guard and publisher. Host confirmation is supported but not independently attested at the server; this is a distinct, review-required delegation boundary. Never label a direct tool call as Firebase-confirmed. No new infrastructure or billing. Revoking the OAuth connection disables the grant; rollback to the prior production revision restores the previous tools. Reconnect and review native tool confirmation in ChatGPT before live acceptance.
+
+
+### Creator parity activation amendment
+Add explicit public MCP activation after the reviewed founder pilot on the same immutable image. Live active Firebase-account verification preserves authorization for ordinary creators; no founder privilege, subscription grant, or billing change. Protected approval, zero-traffic candidate verification and rollback remain required. This is deployment plumbing, not public release approval or proof of server-attested ChatGPT confirmation.

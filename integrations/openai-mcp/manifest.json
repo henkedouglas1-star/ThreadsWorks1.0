@@ -30,7 +30,7 @@
     "explicit_approval_required_for_scheduling_and_cancellation": true,
     "owner_only_data_isolation": true,
     "third_party_tokens_exposed": false,
-    "native_confirmation": "Optional explicit OAuth delegation to ChatGPT write confirmation for all authorized accounts; current production access remains behind the approved founder pilot gate. Legacy independent website confirmation remains available. Host confirmation is not a server-verifiable attestation."
+    "native_confirmation": "Optional explicit OAuth delegation to ChatGPT write confirmation for all authorized accounts; production activation remains gated; creator rollout requires the verified founder pilot and protected creator activation. Legacy independent website confirmation remains available. Host confirmation is not a server-verifiable attestation."
   },
   "tools": [
     {
