@@ -599,3 +599,16 @@ jobs:
           - **Production Health:** Verified \`200 OK\` at \`${PRODUCTION_URL}/api/health\`
           - **Instant Rollback:** Trigger \`Cloud Run production promote and rollback\` with \`action=rollback\`, \`target_revision=${{ steps.inspect.outputs.rollback_revision }}\`, \`confirm_action=ROLLBACK_PRODUCTION\`.
           EOF
+          jq -n \
+            --arg commit "${{ steps.inspect.outputs.target_commit }}" \
+            --arg imageDigest "${{ steps.inspect.outputs.target_image }}" \
+            --arg productionRevision "${{ steps.execute.outputs.active_revision }}" \
+            --arg rollbackRevision "${{ steps.inspect.outputs.rollback_revision }}" \
+            '{commit: $commit, imageDigest: $imageDigest, productionRevision: $productionRevision, rollbackRevision: $rollbackRevision}' > production.json
+      - name: Archive verified production provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-production-${{ github.run_attempt }}
+          path: production.json
+          if-no-files-found: error
+          retention-days: 30

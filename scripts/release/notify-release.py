@@ -111,6 +111,8 @@ def main() -> int:
         with open(summary_path, "a", encoding="utf-8") as fh:
             fh.write(f"### Release Audit ({status})\n```json\n{json.dumps(audit, indent=2)}\n```\n")
 
+    if not delivery_state.startswith("sent_"):
+        print(f"::warning::Release email delivery status: {delivery_state}")
     print(json.dumps(audit))
     return 0
 
