@@ -19,7 +19,12 @@ import {
   type AppUpgradeConfig
 } from "../config/upgradeRegistry";
 import { THREADSWORKS_PLAN_CONFIG } from "../config/threadsWorksPlans";
-import { detectDeviceCategory, trackEvent } from "../utils/analytics";
+import {
+  detectDeviceCategory,
+  trackAddPaymentInfo,
+  trackBeginCheckout,
+  trackEvent
+} from "../utils/analytics";
 import type {
   CommerceAccountSnapshot,
   CommerceEntitlementsSummary,
@@ -237,6 +242,16 @@ export function AppEntitlementProvider({ children }: { children: React.ReactNode
         trackEvent("bundle_upgrade_selected", eventProps);
       }
       trackEvent("checkout_started", eventProps);
+      trackBeginCheckout({
+        planId: params.planId,
+        applicationId: params.appId || "threadsworks",
+        entryPoint: params.entryPoint || "upgrade_page"
+      });
+      trackAddPaymentInfo({
+        planId: params.planId,
+        applicationId: params.appId || "threadsworks",
+        entryPoint: params.entryPoint || "upgrade_page"
+      });
 
       await startPlanCheckout({
         planId: params.planId,

@@ -1,8 +1,6 @@
-import { GoogleGenAI } from "@google/genai";
 import { getAdminFirestore } from "./firebaseAdmin";
-
-const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-const ai = new GoogleGenAI({ apiKey: apiKey || "" });
+import { getAI, callGenerateContentWithRetry } from "./geminiClient";
+import { THREADSWORKS_MODELS } from "./aiCostOptimizationEngine";
 
 export interface SalesCommunicatorInput {
   userId?: string;
@@ -113,9 +111,11 @@ Return your complete analysis strictly as a valid JSON object with the following
 }`;
 
   try {
-    const modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-    const response = await ai.models.generateContent({
+    const modelName = process.env.GEMINI_MODEL || THREADSWORKS_MODELS.FLASH_36;
+    const response = await callGenerateContentWithRetry(getAI(), {
       model: modelName,
+      optimizationTaskId: "OPTIMIZE_POST",
+      optimizationComplexity: "LEVEL_2_STANDARD",
       contents: prompt,
       config: {
         temperature: 0.3,

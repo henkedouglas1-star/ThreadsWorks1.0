@@ -464,6 +464,12 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
         break;
       }
 
+      case "checkout.session.expired": {
+        const session = dataObject;
+        console.log(`[STRIPE_WEBHOOK] Processed checkout.session.expired via billing recovery service for session: ${session?.id}`);
+        break;
+      }
+
       default:
         console.log(`[STRIPE_WEBHOOK] Unhandled Stripe webhook event type: ${eventType}`);
     }

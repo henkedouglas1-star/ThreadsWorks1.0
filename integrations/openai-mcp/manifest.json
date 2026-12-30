@@ -1,5 +1,5 @@
 {
-  "schema_version": "mcp-openai-phase1-v1",
+  "schema_version": "mcp-openai-native-pilot-v2",
   "submission_status": "prepared_not_submitted",
   "name": "ThreadsWorks",
   "short_description": "Create, organize, and schedule Meta Threads posts in your authentic voice with explicit confirmation before publishing.",
@@ -17,7 +17,8 @@
       "content:generate",
       "calendar:read",
       "schedule:write",
-      "analytics:read"
+      "analytics:read",
+      "schedule:native"
     ]
   },
   "privacy_policy_url": "https://threadsworks.com/privacy",
@@ -28,20 +29,95 @@
     "autonomous_payments": false,
     "explicit_approval_required_for_scheduling_and_cancellation": true,
     "owner_only_data_isolation": true,
-    "third_party_tokens_exposed": false
+    "third_party_tokens_exposed": false,
+    "native_confirmation": "Optional explicit OAuth delegation to ChatGPT write confirmation for all authorized accounts; production activation remains gated; creator rollout requires the verified founder pilot and protected creator activation. Legacy independent website confirmation remains available. Host confirmation is not a server-verifiable attestation."
   },
   "tools": [
-    { "name": "get_profile", "scope": "profile:read", "readOnly": true },
-    { "name": "get_subscription", "scope": "profile:read", "readOnly": true },
-    { "name": "list_drafts", "scope": "drafts:read", "readOnly": true },
-    { "name": "save_draft", "scope": "drafts:write", "readOnly": false, "idempotent": true },
-    { "name": "update_draft", "scope": "drafts:write", "readOnly": false },
-    { "name": "get_calendar", "scope": "calendar:read", "readOnly": true },
-    { "name": "find_available_slots", "scope": "calendar:read", "readOnly": true },
-    { "name": "generate_posts", "scope": "content:generate", "readOnly": false },
-    { "name": "preview_schedule", "scope": "schedule:write", "readOnly": true, "issuesApprovalToken": true },
-    { "name": "schedule_posts", "scope": "schedule:write", "readOnly": false, "requiresApprovalToken": true, "idempotent": true },
-    { "name": "cancel_schedule", "scope": "schedule:write", "readOnly": false, "requiresApprovalToken": true },
-    { "name": "get_analytics", "scope": "analytics:read", "readOnly": true }
+    {
+      "name": "get_profile",
+      "scope": "profile:read",
+      "readOnly": true
+    },
+    {
+      "name": "get_subscription",
+      "scope": "profile:read",
+      "readOnly": true
+    },
+    {
+      "name": "list_drafts",
+      "scope": "drafts:read",
+      "readOnly": true
+    },
+    {
+      "name": "save_draft",
+      "scope": "drafts:write",
+      "readOnly": false,
+      "idempotent": true
+    },
+    {
+      "name": "update_draft",
+      "scope": "drafts:write",
+      "readOnly": false
+    },
+    {
+      "name": "get_calendar",
+      "scope": "calendar:read",
+      "readOnly": true
+    },
+    {
+      "name": "find_available_slots",
+      "scope": "calendar:read",
+      "readOnly": true
+    },
+    {
+      "name": "generate_posts",
+      "scope": "content:generate",
+      "readOnly": false
+    },
+    {
+      "name": "preview_schedule",
+      "scope": "schedule:write",
+      "readOnly": true,
+      "issuesApprovalToken": true
+    },
+    {
+      "name": "schedule_posts",
+      "scope": "schedule:write",
+      "readOnly": false,
+      "requiresApprovalToken": true,
+      "idempotent": true
+    },
+    {
+      "name": "cancel_schedule",
+      "scope": "schedule:write",
+      "readOnly": false,
+      "requiresApprovalToken": true
+    },
+    {
+      "name": "get_analytics",
+      "scope": "analytics:read",
+      "readOnly": true
+    },
+    {
+      "name": "preview_native_schedule",
+      "scope": "schedule:native",
+      "readOnly": true
+    },
+    {
+      "name": "schedule_posts_native",
+      "scope": "schedule:native",
+      "readOnly": false,
+      "idempotent": true
+    },
+    {
+      "name": "cancel_schedule_native",
+      "scope": "schedule:native",
+      "readOnly": false
+    },
+    {
+      "name": "get_post_status",
+      "scope": "calendar:read",
+      "readOnly": true
+    }
   ]
 }

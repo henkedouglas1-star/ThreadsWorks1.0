@@ -105,6 +105,8 @@ export interface CommerceEntitlementsSummary {
   isBundleSubscriber: boolean;
   isClubSubscriber: boolean;
   isProSubscriber: boolean;
+  isTrialingPro?: boolean;
+  proTrialEligible?: boolean;
   mode: "live" | "test" | "free";
 }
 
@@ -138,4 +140,7 @@ export interface CheckoutSessionStatusResponse {
   planId: string | null;
   active: boolean;
   message: string;
+  amountPaidCents?: number;
+  currency?: string;
+  isTrialStart?: boolean;
 }

@@ -204,6 +204,8 @@ export default function AuthScreen({
           return;
         }
 
+        import("../utils/analytics").then(({ trackSignUp }) => trackSignUp("password")).catch(() => {});
+
         // Initialize Firestore User Profile & Settings in background so slow/blocked Firestore never blocks dashboard entry
         if (authActions?.initializeSignupProfile) {
           authActions
