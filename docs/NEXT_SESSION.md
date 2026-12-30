@@ -61,3 +61,7 @@ Two guides cover Windsor.ai account linking and manual transfer of ChatGPT draft
 ## Creator acquisition pages · 2026-12-28
 
 Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.
+
+## Preview verification race (PR #156)
+
+Retry a temporarily missing preview tag for up to 12 observations. Unexpected production traffic, duplicate tags, nonzero preview traffic or a preview tag on production fail immediately. Existing MCP configuration and protected deployment gates remain unchanged. Live verification pending CI and protected deployment.

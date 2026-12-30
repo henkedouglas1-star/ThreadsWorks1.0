@@ -513,3 +513,7 @@ Founder explicitly requested immediate public eligibility. Removed founder-only 
 ## Native ChatGPT scheduling candidate · 2026-12-30
 
 Implemented exact scheduling in the shared transaction and optional account native scope, host-confirmed tools, ownership/time/content cancellation guard, status receipt and regression tests. Legacy approvals retained. See MCP integration runbook for the trust boundary and acceptance checklist. CI, independent review and production acceptance pending. No production data or configuration changed.
+
+## Preview verification race (PR #156)
+
+Retry a temporarily missing preview tag for up to 12 observations. Unexpected production traffic, duplicate tags, nonzero preview traffic or a preview tag on production fail immediately. Existing MCP configuration and protected deployment gates remain unchanged. Live verification pending CI and protected deployment.
