@@ -229,5 +229,8 @@ export async function fetchCheckoutSessionStatus(
     planId: data.planId || null,
     active: Boolean(data.active),
     message: data.message || "Confirming your membership…",
+    ...(typeof data.amountPaidCents === "number" ? { amountPaidCents: data.amountPaidCents } : {}),
+    ...(typeof data.currency === "string" ? { currency: data.currency } : {}),
+    ...(typeof data.isTrialStart === "boolean" ? { isTrialStart: data.isTrialStart } : {}),
   };
 }
