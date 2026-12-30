@@ -4,6 +4,27 @@ from growth_config_inventory import (ARTICLE_URLS, KEYS, PROJECT, PROJECT_NUMBER
 
 
 class TestGrowthInventory(unittest.TestCase):
+    def test_serving_evidence_does_not_trust_template_or_print_values(self):
+        from growth_config_inventory import serving_evidence
+        digest = "sha256:" + "a" * 64
+        data = {"spec": {"containers": [{"image": "scratch", "env": [
+            {"name": "STRIPE_MONTHLY_PRICE_ID", "value": "PRIVATE"},
+            {"name": "MCP_SERVER_ENABLED", "value": " True "},
+        ]}]}, "status": {"imageDigest": "registry/service@" + digest}}
+        self.assertEqual(serving_evidence(data), {
+            "resolvedImageDigest": digest, "mcpServerFlag": "enabled",
+            "matchesReviewedMonthlyPrice": "no"})
+        data["spec"]["containers"][0]["env"][0] = {
+            "name": "STRIPE_MONTHLY_PRICE_ID", "valueFrom": {"secretKeyRef": {"name": "PRIVATE"}}}
+        data["status"] = {"containerStatuses": [{"imageDigest": digest}]}
+        self.assertEqual(serving_evidence(data)["matchesReviewedMonthlyPrice"], "unknown")
+        self.assertEqual(serving_evidence(data)["resolvedImageDigest"], digest)
+        data["status"]["imageDigest"] = "sha256:" + "b" * 64
+        self.assertEqual(serving_evidence(data)["resolvedImageDigest"], "unavailable")
+        data["status"] = {"imageDigest": "PRIVATE"}
+        self.assertNotIn("PRIVATE", json.dumps(serving_evidence(data)))
+        self.assertEqual(serving_evidence(data)["resolvedImageDigest"], "unavailable")
+
     def test_never_prints_plaintext_or_unrelated_values(self):
         data = {"spec": {"containers": [{"env": [
             {"name": "GROWTH_GOOGLE_REFRESH_TOKEN", "value": "FAKE_TOKEN_DO_NOT_PRINT"},

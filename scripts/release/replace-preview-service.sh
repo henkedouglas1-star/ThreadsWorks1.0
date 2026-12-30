@@ -49,7 +49,21 @@ container["image"] = os.environ["IMAGE_DIGEST"]
 updates = dict(item.split("=", 1) for item in os.environ["ENV_UPDATES"].split(",") if item)
 env = {item["name"]: item for item in container.get("env", []) if item.get("name")}
 for name, value in updates.items():
+    # Cloud Run can omit an empty literal's value field. Remove the key entirely.
+    if name == "MCP_PREVIEW_TEST_UIDS" and value == "":
+        env.pop(name, None)
+        continue
     env[name] = {"name": name, "value": value}
+# Cloud Run can omit the value field for an empty string. Never leave
+# a preview identity entry (even an inherited secret) on a general release.
+if updates.get("MCP_SERVER_ENABLED") == "false":
+    if updates.get("MCP_PREVIEW_TEST_UIDS"):
+        raise SystemExit("Disabled MCP cannot have preview identities")
+    env.pop("MCP_PREVIEW_TEST_UIDS", None)
+    key = "STRIPE_MONTHLY_PRICE_ID"
+    if "valueFrom" in env.get(key, {}):
+        raise SystemExit("Review monthly price secret binding before release")
+    env[key] = {"name": key, "value": "price_1U86MSK7Obw8ICyawKx6BSPY"}
 container["env"] = list(env.values())
 
 svc["metadata"] = meta

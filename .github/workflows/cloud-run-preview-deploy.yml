@@ -19,6 +19,11 @@ on:
         required: false
         default: "preview"
         type: string
+      release_without_mcp:
+        description: "Prepare a production release preview with MCP disabled and no test accounts"
+        required: false
+        default: false
+        type: boolean
       configure_founder_uid_if_authorized:
         description: "Attempt authorized Firebase Auth lookup to set CONTENTPAYS_FOUNDER_UID without printing it"
         required: false
@@ -374,7 +379,7 @@ jobs:
         id: mcp_config
         shell: bash
         env:
-          MCP_PREVIEW_TEST_UIDS: ${{ secrets.MCP_PREVIEW_TEST_UIDS }}
+          MCP_PREVIEW_TEST_UIDS: ${{ !inputs.release_without_mcp && secrets.MCP_PREVIEW_TEST_UIDS || '' }}
           PREVIEW_HOST: ${{ steps.firebase_auth.outputs.expected_preview_host }}
         run: |
           set -euo pipefail
@@ -390,7 +395,7 @@ jobs:
         id: deploy
         shell: bash
         env:
-          MCP_PREVIEW_TEST_UIDS: ${{ secrets.MCP_PREVIEW_TEST_UIDS }}
+          MCP_PREVIEW_TEST_UIDS: ${{ !inputs.release_without_mcp && secrets.MCP_PREVIEW_TEST_UIDS || '' }}
           MCP_ENABLED: ${{ steps.mcp_config.outputs.enabled }}
           MCP_BASE_URL: ${{ steps.mcp_config.outputs.base_url }}
         run: |
@@ -412,7 +417,13 @@ jobs:
                 any(.env[]?; .name == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" and .value == "1") and
                 any(.env[]?; .name == "MCP_SERVER_ENABLED" and .value == $enabled) and
                 any(.env[]?; .name == "MCP_PUBLIC_BASE_URL" and .value == $url) and
-                any(.env[]?; .name == "MCP_PREVIEW_TEST_UIDS" and (.value // "") == $uids)
+                ("${{ inputs.release_without_mcp }}" != "true" or all(.env[]?; (.name != "MCP_PUBLIC_ROLLOUT_ENABLED" and .name != "MCP_PRODUCTION_FOUNDER_ONLY") or .value == "false")) and
+                (if $enabled == "false" then
+                  all(.env[]?; .name != "MCP_PREVIEW_TEST_UIDS") and
+                  any(.env[]?; .name == "STRIPE_MONTHLY_PRICE_ID" and .value == "price_1U86MSK7Obw8ICyawKx6BSPY")
+                else
+                  any(.env[]?; .name == "MCP_PREVIEW_TEST_UIDS" and .value == $uids)
+                end)
               ' <<< "$revision" >/dev/null; then
                 echo "Reusing the zero-traffic revision for this digest. Smoke checks will run again."
                 exit 0
@@ -421,6 +432,9 @@ jobs:
           fi
 
           ENV_UPDATES="THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1,THREADSWORKS_COMMIT_SHA=${SOURCE_COMMIT},MCP_SERVER_ENABLED=${MCP_ENABLED},MCP_PUBLIC_BASE_URL=${MCP_BASE_URL},MCP_PREVIEW_TEST_UIDS=${MCP_PREVIEW_TEST_UIDS}"
+          if [[ "${{ inputs.release_without_mcp }}" == "true" ]]; then
+            ENV_UPDATES="${ENV_UPDATES},MCP_PUBLIC_ROLLOUT_ENABLED=false,MCP_PRODUCTION_FOUNDER_ONLY=false"
+          fi
           if [ "${{ steps.firebase_auth.outputs.founder_uid_ready }}" = "true" ] && [ -s /tmp/founder_uid.txt ]; then
             FOUNDER_UID_VAL=$(cat /tmp/founder_uid.txt)
             echo "::add-mask::$FOUNDER_UID_VAL"
@@ -580,6 +594,13 @@ jobs:
           if sa != os.environ["PROD_SA"]:
               sys.exit(f"Runtime SA drifted: got {sa}, expected {os.environ['PROD_SA']}")
 
+          if "${{ steps.mcp_config.outputs.enabled }}" == "false":
+              values = {e["name"]: e.get("value") for e in container.get("env", [])}
+              if values.get("MCP_SERVER_ENABLED") != "false" or "MCP_PREVIEW_TEST_UIDS" in env_set:
+                  sys.exit("General preview must disable MCP and omit preview accounts")
+              if values.get("STRIPE_MONTHLY_PRICE_ID") != "price_1U86MSK7Obw8ICyawKx6BSPY":
+                  sys.exit("Preview monthly price does not match reviewed catalog")
+              env_before.discard("MCP_PREVIEW_TEST_UIDS")
           missing_prior = sorted(env_before - env_set)
           if missing_prior:
               sys.exit(f"Prior env vars lost on preview revision: {missing_prior}")
@@ -694,6 +715,19 @@ jobs:
           - **ProductWorks Worker Env Vars:** \`${{ steps.verify_config.outputs.productworks_vars_present }}\` core vars present; \`PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=${{ steps.verify_config.outputs.durable_dispatch_required }}\` (intentionally not forced true until Tasks/Scheduler/IAM are verified)
           - **Preview Safety Notice:** Preview shares West1 Firestore & live Stripe credentials; do NOT execute real Stripe payments or destructive production mutations on the preview URL.
           EOF
+          jq -n \
+            --arg commit "$SOURCE_COMMIT" \
+            --arg imageDigest "$IMAGE_DIGEST" \
+            --arg previewRevision "${{ steps.verify_config.outputs.preview_revision }}" \
+            --arg rollbackRevision "${{ steps.baseline.outputs.prod_revision }}" \
+            '{commit: $commit, imageDigest: $imageDigest, previewRevision: $previewRevision, rollbackRevision: $rollbackRevision}' > preview.json
+      - name: Archive verified preview provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-preview-${{ github.run_attempt }}
+          path: preview.json
+          if-no-files-found: error
+          retention-days: 30
 
   promote:
     if: github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true' && needs.deploy-preview.outputs.mcp_enabled == 'false'
