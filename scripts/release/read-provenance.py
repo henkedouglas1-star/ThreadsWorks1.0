@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+from verify_image_source import IMAGE
 from pathlib import Path
 
 
@@ -18,10 +19,16 @@ def collect(root, attempt):
         record = json.loads(existing[0].read_text())
         patterns = {
             "commit": r"[a-f0-9]{40}",
-            "imageDigest": r"[a-z0-9._/-]+@sha256:[a-f0-9]{64}",
+            "imageDigest": re.escape(IMAGE) + r"@sha256:[a-f0-9]{64}",
             f"{stage}Revision": r"threadsworks-[a-z0-9-]+",
             "rollbackRevision": r"threadsworks-[a-z0-9-]+",
         }
+        rollback = isinstance(record, dict) and record.get("rollbackOnly") is True
+        if rollback:
+            if stage != "production" or result:
+                raise ValueError("Unexpected rollback record")
+            record.pop("rollbackOnly")
+            del patterns["commit"], patterns["imageDigest"]
         if not isinstance(record, dict) or record.keys() != patterns.keys():
             raise ValueError("Unexpected provenance fields")
         for key, pattern in patterns.items():
@@ -31,6 +38,8 @@ def collect(root, attempt):
             raise ValueError("Preview and production commits differ")
         # A Cloud Run platform digest may differ from the published OCI index.
         result.update(record)
+        if rollback:
+            result["rollbackOnly"] = "true"
     if not result:
         raise ValueError("No verified release record for this attempt")
     return result

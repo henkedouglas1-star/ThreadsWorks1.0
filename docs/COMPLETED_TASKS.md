@@ -50,3 +50,9 @@ Only tasks backed by verifiable commits, code inspection, and passing automated 
 | Post Responder screenshot upload & input reset (`PostResponder.tsx`, `postResponderInput.ts`) | PNG/JPEG/WebP <= 5 MB upload, clears inputs on submit with restore on error | Verified in `tests/postResponderInput.test.ts` |
 | Standalone PWA detection (`standaloneAuth.ts`) & Preview Auth Handoff (`previewAuthHandoff.ts`) | Standalone display mode detection + preview bridge handoff | Verified in `tests/standaloneAuth.test.ts` & `tests/authRegression.test.ts` |
 | Academy curriculum & SEO prerendering (`src/data/academy/*`, `scripts/prerender-marketing.ts`) | *How to Get Your First Sale* + *How to Get Your First 1,000 Followers* + 16 prerendered pages | Verified in `tests/academyCurriculum.test.ts` & `tests/seoMarketingPrerender.test.ts` |
+
+## Release identity review · 2026-12-30 · Implemented but unverified
+
+`fix/phase3-verify-image-source` combines #209, #210 and #211 over #212. Preserve the original verification file including its terminal LF, 267 bytes, SHA-256 `5ed6773de29593345098933135d86deea19d816936cc3a7474f9e4fa3beb166f`. This supersedes the 266-byte instruction in the earlier entry below. Recheck the exact canonical response before and after any approved release.
+
+A runtime label alone cannot establish which image was built. The Dockerfile, build and release workflows, health response, audit reader and release tests now distinguish the embedded source from the runtime label. Local checks passed for release fixtures, health payloads and actionlint. This branch has no deployment or activation approval. Obtain independent review, inspect the serving revision and resolved digest, validate the final main build and obtain fresh founder approvals as described in [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md). Keep existing PRs open pending a single integration decision. Avoid merging the same changes twice.

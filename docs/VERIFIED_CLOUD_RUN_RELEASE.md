@@ -19,3 +19,14 @@ Both existing GitHub environments require the founder and disallow administrativ
 4. Go to **Actions → Cloud Run preview deploy**. For each approved release, select **Review deployments**, then the waiting environment, and **Approve and deploy**. Inspect the run summary before approving production. If a newer merge supersedes the run, use the new run once its validation passes.
 
 GitHub Actions uses the existing Workload Identity Federation configuration for the existing service. No static key or Cloud Run service needs to be added. For a failed automatic production verification, inspect the rollback step and the current Cloud Run traffic. If manual recovery is needed, use the existing founder-approved production rollback workflow and the recorded rollback revision.
+
+## Build identity and legacy rollback
+
+The Docker builds in both release paths pass the checked-out repository and full SHA to the build stage. The runtime reads a root-owned file outside the web root. A runtime environment label, an HTTP status or an OCI tag alone is insufficient evidence of the reviewed build. Embedded metadata is an additional consistency check, not a signed attestation. Verify the protected build log, immutable digest and deployment record together.
+
+- Inspect the current serving revision, its resolved digest, rollback readiness and any configuration changes before approving a candidate. A template image such as `scratch` does not identify the running image.
+- After independent review, validate the **final main SHA** and publish a new reviewed image through the guarded workflow. Existing images without embedded identity cannot pass the new promotion or activation checks.
+- For a release with MCP disabled, manually prepare the `preview` tag with `release_without_mcp` selected. Require zero traffic, workers disabled, unchanged production traffic, expected verification asset bytes and the exact service, revision, repository and SHA in the health response. Preview shares infrastructure with production.
+- Manual revision-only promotion requires the verified zero-traffic preview. Digest promotion additionally requires the approved commit's registry tag to identify the requested digest or its unique Linux amd64 child. Confirm the post-deploy audit reports the serving image and active revision. Require separate approvals for production and either MCP activation mode.
+- For founder-approved emergency rollback, use the recorded previous production revision. Legacy targets can lack embedded build metadata. Check the exact active revision, health and traffic, preserve the audit warning and independently verify the older image before treating provenance as known. Never use a preview revision as rollback.
+- A missing notification transport must be resolved separately. An uploaded release record does not confirm delivery.

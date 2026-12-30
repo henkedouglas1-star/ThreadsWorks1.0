@@ -54,6 +54,7 @@ jobs:
         id: smoke
         continue-on-error: true
         env:
+          EXPECTED_BUILD_COMMIT: ${{ steps.evidence.outputs.commit }}
           TARGET_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.target_url || 'https://threadsworks.com' }}
           WORKFLOW_CONCLUSION: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion || 'success' }}
         run: |
@@ -67,14 +68,14 @@ jobs:
         env:
           RELEASE_STATUS: ${{ steps.smoke.outcome == 'success' && 'success' || 'failure' }}
           RELEASE_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.event.workflow_run.name }}
-          SOURCE_COMMIT: ${{ steps.evidence.outputs.commit || github.event.workflow_run.head_sha || github.sha }}
+          SOURCE_COMMIT: ${{ steps.evidence.outputs.commit }}
           IMAGE_DIGEST: ${{ steps.evidence.outputs.imageDigest }}
           PREVIEW_REVISION: ${{ steps.evidence.outputs.previewRevision }}
           PRODUCTION_REVISION: ${{ steps.evidence.outputs.productionRevision }}
           ROLLBACK_REVISION: ${{ steps.evidence.outputs.rollbackRevision }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id || github.run_id }}
           RELEASE_NOTIFY_TO: henkedouglas1@gmail.com
-          RELEASE_SUMMARY: ${{ steps.smoke.outcome == 'success' && 'Release verification and critical smoke checks passed.' || 'Release workflow or post-deploy smoke verification failed. Inspect audit log and rollback status immediately.' }}
+          RELEASE_SUMMARY: ${{ steps.smoke.outcome == 'success' && steps.evidence.outputs.rollbackOnly == 'true' && 'Rollback health and revision verified. Build identity unverified.' || steps.smoke.outcome == 'success' && 'Release verification and critical smoke checks passed.' || 'Release workflow or post-deploy smoke verification failed. Inspect audit log and rollback status immediately.' }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RELEASE_NOTIFY_FROM: ${{ vars.RELEASE_NOTIFY_FROM || 'releases@threadsworks.com' }}
           RELEASE_SMTP_HOST: ${{ secrets.RELEASE_SMTP_HOST }}

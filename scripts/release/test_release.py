@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from verify_image_source import IMAGE, REPOSITORY, platform_image, check_health
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -164,7 +165,9 @@ if fail_mode == "health" and url.endswith("/api/health"):
     print("503", end="")
 else:
     if url.endswith("/api/health"):
-        open(out_path, "w").write('{"status":"ok","revision":"rev-123"}')
+        status = "failed" if fail_mode == "reported" else "ok"
+        rev = "rev-123-fake" if fail_mode == "substring" else "rev-123"
+        open(out_path, "w").write('{"status":"%s","revision":"%s"}' % (status, rev))
     elif url.endswith("/robots.txt"):
         open(out_path, "w").write("User-agent: *\nSitemap: https://threadsworks.com/sitemap.xml\n")
     elif url.endswith("/sitemap.xml"):
@@ -190,6 +193,11 @@ else:
                 env={**env, "SMOKE_FAIL": "health"},
             )
             self.assertNotEqual(bad.returncode, 0)
+            for mode in ("reported", "substring"):
+                with self.subTest(mode=mode):
+                    failed = subprocess.run(bad.args, cwd=ROOT, capture_output=True, text=True,
+                                            timeout=5, env={**env, "SMOKE_FAIL": mode})
+                    self.assertNotEqual(failed.returncode, 0)
 
     def test_notify_release_writes_audit_json_without_fabricating_delivery(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -218,7 +226,7 @@ else:
         collect = runpy.run_path(str(ROOT / "scripts/release/read-provenance.py"))["collect"]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            common = dict(commit="a"*40, imageDigest="us-west1-docker.pkg.dev/p/r/i@sha256:"+"b"*64,
+            common = dict(commit="a"*40, imageDigest=IMAGE+"@sha256:"+"b"*64,
                           rollbackRevision="threadsworks-old")
             for stage in ("preview", "production"):
                 folder = root / f"verified-{stage}-2"
@@ -229,9 +237,60 @@ else:
                 self.assertEqual(collect(root, 2)[stage+"Revision"], "threadsworks-"+stage)
             self.assertRaises(ValueError, collect, root, 1)
             for invalid in ({"commit": "c"*40}, {"imageDigest": "latest"},
+                            {"imageDigest": "unrelated/app@sha256:"+"b"*64},
                             {"productionRevision": "threadsworks-live\nother=value"}):
                 path.write_text(json.dumps({**record, **invalid}))
                 self.assertRaises(ValueError, collect, root, 2)
+
+    def test_health_requires_both_source_and_runtime_identity(self):
+        rev = "threadsworks-live"
+        good = dict(status="ok", service="threadsworks", revision=rev, buildRepository=REPOSITORY,
+                    commitSha=SHA, runtimeCommitSha=SHA, buildCommitSha=SHA, commitMetadataMismatch=False)
+        check_health(good, rev, SHA)
+        for key, value in dict(status="failed", service="other", revision=rev+"-old",
+                               buildRepository="other/app", commitSha="c"*40, runtimeCommitSha="b"*40,
+                               buildCommitSha=None, commitMetadataMismatch=True).items():
+            with self.subTest(key=key):
+                self.assertRaises(ValueError, check_health, {**good, key: value}, rev, SHA)
+                self.assertRaises(ValueError, check_health, {k:v for k,v in good.items() if k!=key}, rev, SHA)
+
+    def test_exact_platform_digest_and_repository_only(self):
+        index, child = ["sha256:" + c*64 for c in "ab"]
+        selected = IMAGE+"@"+child
+        platform = {"os":"linux","architecture":"amd64"}
+        item = {"platform":platform, "digest":child}
+        read = lambda _: {"manifests":[item]}
+        self.assertEqual(platform_image(index, IMAGE+"@"+index, read), selected)
+        self.assertEqual(platform_image(index, selected, read), selected)
+        self.assertEqual(platform_image(child, selected, lambda _: {"layers":[]}), selected)
+        for image in ("other/repo@"+child, IMAGE+"@sha256:"+"c"*64):
+            self.assertRaises(ValueError, platform_image, index, image, read)
+        for manifests in ([], [item,item], [{"platform":{"os":"linux","architecture":"arm64"}, "digest":child}]):
+            self.assertRaises(ValueError, platform_image, index, selected, lambda _: {"manifests":manifests})
+
+    def test_rollback_does_not_invent_image_identity(self):
+        import runpy
+        collect = runpy.run_path(str(ROOT / "scripts/release/read-provenance.py"))["collect"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "production.json"
+            record = dict(rollbackOnly=True, productionRevision="threadsworks-old", rollbackRevision="threadsworks-new")
+            path.write_text(json.dumps(record))
+            result = collect(root, 1)
+            self.assertEqual(result["rollbackOnly"], "true")
+            self.assertNotIn("commit", result)
+            self.assertNotIn("imageDigest", result)
+            path.write_text(json.dumps({**record, "commit":SHA}))
+            self.assertRaises(ValueError, collect, root, 1)
+
+    def test_image_metadata_writer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source.json"
+            base = ["node", "scripts/release/write-source.cjs", str(path)]
+            subprocess.run([*base, REPOSITORY, SHA], cwd=ROOT, check=True)
+            self.assertEqual(json.loads(path.read_text()), {"repository":REPOSITORY, "commit":SHA})
+            for args in (["", SHA], [REPOSITORY, ""], [REPOSITORY, "bad"]):
+                self.assertNotEqual(subprocess.run([*base, *args], cwd=ROOT, capture_output=True).returncode, 0)
 
     def test_autonomous_workflows_enforce_concurrency_and_emergency_stop(self):
         auto_merge = (ROOT / ".github/workflows/autonomous-auto-merge.yml").read_text(encoding="utf-8")

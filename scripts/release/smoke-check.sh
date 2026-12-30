@@ -39,10 +39,15 @@ if [[ "$health_status" != "200" ]]; then
   exit 1
 fi
 
-if [[ -n "$EXPECTED_REVISION" ]] && ! grep -q "$EXPECTED_REVISION" "$health_file"; then
+if ! jq -e -s --arg revision "$EXPECTED_REVISION" '
+    length == 1 and .[0].status == "ok" and
+    ($revision == "" or .[0].revision == $revision)' "$health_file" >/dev/null; then
   echo "SMOKE FAIL: /api/health did not report expected revision '${EXPECTED_REVISION}'" >&2
   rm -f "$health_file"
   exit 1
+fi
+if [[ -n "$EXPECTED_REVISION" && -n "${EXPECTED_BUILD_COMMIT:-}" ]]; then
+  python3 scripts/release/verify_image_source.py health "$EXPECTED_BUILD_COMMIT" "$EXPECTED_REVISION" < "$health_file"
 fi
 rm -f "$health_file"
 echo "SMOKE PASS: ${BASE_URL}/api/health (HTTP 200)"

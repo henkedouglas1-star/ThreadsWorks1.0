@@ -15,9 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build and validate production container
-        run: docker build --tag threadsworks-candidate .
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          docker build --build-arg "BUILD_REPOSITORY=$GITHUB_REPOSITORY" --build-arg "BUILD_COMMIT_SHA=$GITHUB_SHA" --tag threadsworks-candidate .
       - name: Verify packaged server
-        run: docker run --rm --entrypoint node threadsworks-candidate --check dist/server.cjs
+        run: |
+          docker run --rm --entrypoint node threadsworks-candidate --check dist/server.cjs
+          docker run --rm --entrypoint node threadsworks-candidate -e '
+            const source = require("/opt/threadsworks-source.json");
+            if (source.repository !== process.argv[1] || source.commit !== process.argv[2]) process.exit(1);
+          ' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'henkedouglas1-star' && github.triggering_actor == 'henkedouglas1-star'
     environment: preview
@@ -33,7 +41,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build before cloud authentication
-        run: docker build --tag threadsworks-candidate .
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          docker build --build-arg "BUILD_REPOSITORY=$GITHUB_REPOSITORY" --build-arg "BUILD_COMMIT_SHA=$GITHUB_SHA" --tag threadsworks-candidate .
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: studio-6594275665-9cb0f

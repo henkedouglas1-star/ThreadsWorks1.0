@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 
@@ -250,13 +251,35 @@ export function globalErrorMiddleware(
   });
 }
 
-export function buildRuntimeHealthPayload(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+// This root-owned file lives outside the writable app directory and public assets.
+function readImageSource(): unknown {
+  try {
+    return JSON.parse(readFileSync("/opt/threadsworks-source.json", "utf8"));
+  } catch {
+    return null;
+  }
+}
+const imageSource = readImageSource();
+
+export function buildRuntimeHealthPayload(
+  env: NodeJS.ProcessEnv = process.env,
+  source: unknown = imageSource
+): Record<string, unknown> {
+  const repository = "henkedouglas1-star/ThreadsWorks1.0";
+  const metadata = source as {repository?: unknown, commit?: unknown} | null;
+  const buildCommitSha = metadata?.repository === repository &&
+    typeof metadata.commit === "string" && /^[a-f0-9]{40}$/.test(metadata.commit) ? metadata.commit : null;
+  const runtimeCommitSha = env.THREADSWORKS_COMMIT_SHA || null;
   return {
     status: "ok",
     timestamp: new Date().toISOString(),
     service: env.K_SERVICE || "local",
     revision: env.K_REVISION || "local",
     region: env.CLOUD_RUN_REGION || env.PRODUCTWORKS_TASKS_REGION || null,
-    commitSha: env.THREADSWORKS_COMMIT_SHA || null,
+    commitSha: buildCommitSha || runtimeCommitSha,
+    buildCommitSha,
+    buildRepository: buildCommitSha ? repository : null,
+    runtimeCommitSha,
+    commitMetadataMismatch: Boolean(buildCommitSha && runtimeCommitSha && buildCommitSha !== runtimeCommitSha),
   };
 }

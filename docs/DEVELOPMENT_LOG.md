@@ -1,5 +1,11 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 
+## Release identity review · 2026-12-30 · Implemented but unverified
+
+`fix/phase3-verify-image-source` combines #209, #210 and #211 over #212. Preserve the original verification file including its terminal LF, 267 bytes, SHA-256 `5ed6773de29593345098933135d86deea19d816936cc3a7474f9e4fa3beb166f`. This supersedes the 266-byte instruction in the earlier entry below. Recheck the exact canonical response before and after any approved release.
+
+A runtime label alone cannot establish which image was built. The Dockerfile, build and release workflows, health response, audit reader and release tests now distinguish the embedded source from the runtime label. Local checks passed for release fixtures, health payloads and actionlint. This branch has no deployment or activation approval. Obtain independent review, inspect the serving revision and resolved digest, validate the final main build and obtain fresh founder approvals as described in [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md). Keep existing PRs open pending a single integration decision. Avoid merging the same changes twice.
+
 ## OpenAI business profile verification · 2026-12-30
 
 Added the founder-provided public verification file at `public/openai-business-profile-4439a8e27b394f506fb1cb23467fccda6c141ba6f814d843ea2d313fd36466ea.html`. Original upload was 267 bytes; removed its one terminal LF to meet the specified 266-byte requirement while keeping the verification token and HTML identical. SHA-256 of the served candidate: `339ecbe62c5fcbc1936d55bb14dd9d720cbc972f08c37a3bfafc86d7d4b5cf9a`. Vite copies public files to dist and the existing production static middleware serves them before the SPA; the Docker build preserves both directories. A focused byte-integrity test protects the exact candidate. CI and protected deployment pending; verify the canonical URL returns HTTP 200, Content-Type text/html, Content-Length 266 (request identity encoding), and the matching digest before selecting Verify website. Deadline supplied by founder: Dec 31, 2026, 3:34 AM. Do not treat an app-shell fallback as verification. The older Growth stage workflow was cancelled with founder authorization (run 52630545857); preserve preview/production approvals.

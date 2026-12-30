@@ -75,14 +75,14 @@ jobs:
       RELEASE_ACTION: ${{ inputs.action }}
       TARGET_REVISION: ${{ inputs.target_revision }}
       CONFIRM_ACTION: ${{ inputs.confirm_action }}
-      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      SOURCE_COMMIT: ${{ inputs.source_commit || (inputs.action == 'promote' && inputs.image_digest == '' && github.sha) || '' }}
       EXPECTED_IMAGE: ${{ inputs.image_digest }}
       GH_TOKEN: ${{ github.token }}
       VERIFIED_REVISION_IMAGE: ${{ inputs.verified_revision_image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.source_commit || github.sha }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Verify recorded founder production approval and release freshness
         if: github.event_name == 'workflow_run'
@@ -121,6 +121,15 @@ jobs:
 
           print(f"Verified explicit confirmation for action={action} targeting revision={target_rev}.")
           PY
+
+      - name: Require current main and validated source before production changes
+        if: inputs.action != 'rollback'
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "henkedouglas1-star/ThreadsWorks1.0" ]]
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]]
+          bash scripts/release/require-main.sh
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/threadsworks-validation.yml/runs?head_sha=$SOURCE_COMMIT&per_page=20" | jq -e --arg sha "$SOURCE_COMMIT" 'any(.workflow_runs[]; .head_sha == $sha and .event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")' >/dev/null
 
       - name: Verify direct digest source and CI provenance
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote' && inputs.image_digest != ''
@@ -216,6 +225,12 @@ jobs:
               sys.exit("Refusing production traffic shift: MCP must remain disabled until dedicated production activation.")
           if "MCP_PREVIEW_TEST_UIDS" in env_map and env_map["MCP_PREVIEW_TEST_UIDS"] != "":
               sys.exit("Refusing production traffic shift: target contains Preview MCP accounts.")
+          if action == "promote" and not os.environ.get("EXPECTED_IMAGE"):
+              if not workers_disabled or commit_sha != os.environ["SOURCE_COMMIT"]:
+                  sys.exit("A revision-only promotion requires a worker-disabled Preview of the approved commit.")
+              if not any(t.get("tag") == "preview" and t.get("revisionName") == target_rev
+                         and int(t.get("percent", 0)) == 0 for t in traffic):
+                  sys.exit("The verified Preview tag has changed.")
           if action == "rollback" and workers_disabled:
               sys.exit("Refusing rollback to a Preview revision.")
 
@@ -280,12 +295,24 @@ jobs:
           print(f"Target revision: {target_rev} | image={image} | timeout={timeout_s}s | workers_disabled={workers_disabled}")
           PY
 
+      - name: Match requested image to the published source tag and platform
+        if: inputs.action != 'rollback'
+        id: registry
+        env:
+          INSPECTED_IMAGE: ${{ steps.inspect.outputs.target_image }}
+        run: |
+          set -euo pipefail
+          platform=$(python3 scripts/release/verify_image_source.py registry "$SOURCE_COMMIT" "${EXPECTED_IMAGE:-$INSPECTED_IMAGE}")
+          [[ -z "$VERIFIED_REVISION_IMAGE" || "$VERIFIED_REVISION_IMAGE" == "$platform" || "$VERIFIED_REVISION_IMAGE" == "$EXPECTED_IMAGE" ]]
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+
       - name: Promote verified image or rollback traffic (no container rebuild)
         id: execute
         shell: bash
         run: |
           set -euo pipefail
           ACTION="$RELEASE_ACTION"
+          VERIFIED_REVISION_IMAGE="${{ steps.registry.outputs.platform }}"
           TARGET_REV="$TARGET_REVISION"
           WORKERS_DISABLED="${{ steps.inspect.outputs.workers_disabled }}"
           TARGET_IMAGE="${{ steps.inspect.outputs.target_image }}"
@@ -301,6 +328,7 @@ jobs:
           fi
 
           if [ "$ACTION" = "rollback" ]; then
+            bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
             echo "Rolling back 100% production traffic to $TARGET_REV..."
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
@@ -447,6 +475,7 @@ jobs:
             CAND_URL="${CAND_INFO#*|}"
             echo "Verifying prod-candidate health before shifting production traffic: ${CAND_URL}/api/health"
             curl -fsS --retry 3 --retry-delay 2 "${CAND_URL}/api/health" > /tmp/cand_health.json
+            python3 scripts/release/verify_image_source.py health "$SOURCE_COMMIT" "$PROMOTED_REV" < /tmp/cand_health.json
             PROMOTED_REV="$PROMOTED_REV" EXPECTED_COMMIT="$SOURCE_COMMIT" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/cand_health.json", "r", encoding="utf-8") as f:
@@ -500,14 +529,10 @@ jobs:
             if [[ "$ACTION" == activate-founder-mcp || "$ACTION" == activate-public-mcp ]]; then
               curl -fsS --retry 3 "${CAND_URL}/.well-known/oauth-protected-resource/mcp" | jq -e '.resource == "https://threadsworks.com/mcp" and .authorization_servers == ["https://threadsworks.com"]' >/dev/null
               [[ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${CAND_URL}/mcp")" == 401 ]]
-              bash scripts/release/require-main.sh
-              bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
             fi
+            bash scripts/release/require-main.sh
+            bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
             echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-              bash scripts/release/require-main.sh
-              bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
-            fi
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
               --region="$GCP_REGION" \
@@ -516,17 +541,12 @@ jobs:
             echo "active_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             echo "promotion_mode=atomic_manifest_exact_digest" >> "$GITHUB_OUTPUT"
           else
-            echo "Shifting 100% production traffic directly to verified revision $TARGET_REV..."
-            gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
-              --project="$GCP_PROJECT" \
-              --region="$GCP_REGION" \
-              --to-revisions="${TARGET_REV}=100" \
-              --quiet
-            echo "active_revision=${TARGET_REV}" >> "$GITHUB_OUTPUT"
-            echo "promotion_mode=direct_revision_traffic_shift" >> "$GITHUB_OUTPUT"
+            echo "::error::Missing verified candidate. Use the approved rollback action to restore a prior production revision."
+            exit 1
           fi
 
       - name: Verify live production health and traffic split
+        id: serving
         shell: bash
         run: |
           set -euo pipefail
@@ -554,6 +574,16 @@ jobs:
           PY
 
           curl -fsS --retry 3 --retry-delay 2 "${PRODUCTION_URL}/api/health" > /tmp/prod_health.json
+          if [[ "$ACTION" != rollback ]]; then
+            python3 scripts/release/verify_image_source.py health "$SOURCE_COMMIT" "$ACTIVE_REV" < /tmp/prod_health.json
+            serving_image=$(gcloud run revisions describe "$ACTIVE_REV" --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
+            [[ -n "$serving_image" && ( "$serving_image" == "${{ steps.registry.outputs.platform }}" || "$serving_image" == "$EXPECTED_IMAGE" ) ]]
+            echo "image=$serving_image" >> "$GITHUB_OUTPUT"
+            echo "commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+          else
+            jq -e --arg revision "$ACTIVE_REV" '.service == "threadsworks" and .revision == $revision' /tmp/prod_health.json >/dev/null
+            echo "::warning::Rollback health and revision checked. Legacy build provenance requires independent inspection."
+          fi
           ACTION="$ACTION" ACTIVE_REV="$ACTIVE_REV" EXPECTED_COMMIT="$EXPECTED_COMMIT" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/prod_health.json", "r", encoding="utf-8") as f:
@@ -595,13 +625,19 @@ jobs:
           - **Service / Region:** \`$CLOUD_RUN_SERVICE\` (\`$GCP_REGION\`)
           - **Active Production Revision (100% traffic):** \`${{ steps.execute.outputs.active_revision }}\`
           - **Previous Production Revision (Rollback Target):** \`${{ steps.inspect.outputs.rollback_revision }}\`
-          - **Immutable Image Digest:** \`${{ steps.inspect.outputs.target_image }}\`
+          - **Immutable Image Digest:** \`${{ steps.serving.outputs.image || 'unverified rollback' }}\`
           - **Production Health:** Verified \`200 OK\` at \`${PRODUCTION_URL}/api/health\`
           - **Instant Rollback:** Trigger \`Cloud Run production promote and rollback\` with \`action=rollback\`, \`target_revision=${{ steps.inspect.outputs.rollback_revision }}\`, \`confirm_action=ROLLBACK_PRODUCTION\`.
           EOF
+          if [[ "$RELEASE_ACTION" == rollback ]]; then
+            jq -n --arg productionRevision "${{ steps.execute.outputs.active_revision }}" \
+              --arg rollbackRevision "${{ steps.inspect.outputs.rollback_revision }}" \
+              '{rollbackOnly: true, productionRevision: $productionRevision, rollbackRevision: $rollbackRevision}' > production.json
+            exit 0
+          fi
           jq -n \
-            --arg commit "${{ steps.inspect.outputs.target_commit }}" \
-            --arg imageDigest "${{ steps.inspect.outputs.target_image }}" \
+            --arg commit "${{ steps.serving.outputs.commit }}" \
+            --arg imageDigest "${{ steps.serving.outputs.image }}" \
             --arg productionRevision "${{ steps.execute.outputs.active_revision }}" \
             --arg rollbackRevision "${{ steps.inspect.outputs.rollback_revision }}" \
             '{commit: $commit, imageDigest: $imageDigest, productionRevision: $productionRevision, rollbackRevision: $rollbackRevision}' > production.json
