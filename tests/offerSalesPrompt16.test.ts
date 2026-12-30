@@ -217,6 +217,7 @@ test("Prompt 16: SalesWorks CRM pipeline, follow-up dates, deduplication, suppre
   assert.equal(db._store.get(CRM_CONTACTS_COLLECTION)?.size, 1);
 
   // Explicit deduplication helper merges pre-existing legacy duplicates
+  const newerIso = new Date(Date.now() + 86_400_000).toISOString();
   await db.collection(CRM_CONTACTS_COLLECTION).doc("legacy_dup").set({
     id: "legacy_dup",
     userId: uid,
@@ -224,8 +225,8 @@ test("Prompt 16: SalesWorks CRM pipeline, follow-up dates, deduplication, suppre
     email: "jordan@example.com",
     stage: "lead",
     notes: "Legacy note",
-    createdAt: "2026-12-30T00:00:00.000Z",
-    updatedAt: "2026-12-30T00:00:00.000Z"
+    createdAt: newerIso,
+    updatedAt: newerIso
   });
   const dedupeSummary = await deduplicateUserContacts(db, uid);
   assert.equal(dedupeSummary.mergedCount, 1);

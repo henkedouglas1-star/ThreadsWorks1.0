@@ -40,5 +40,8 @@ Disallow: /partner-hub
 Disallow: /influencers
 Disallow: /influencer
 Disallow: /preview
+Disallow: /support
+Disallow: /admin
+Disallow: /share/
 
 Sitemap: https://threadsworks.com/sitemap.xml
