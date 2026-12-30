@@ -1,5 +1,13 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 
+## OpenAI business profile verification · 2026-12-30
+
+Added the founder-provided public verification file at `public/openai-business-profile-4439a8e27b394f506fb1cb23467fccda6c141ba6f814d843ea2d313fd36466ea.html`. Original upload was 267 bytes; removed its one terminal LF to meet the specified 266-byte requirement while keeping the verification token and HTML identical. SHA-256 of the served candidate: `339ecbe62c5fcbc1936d55bb14dd9d720cbc972f08c37a3bfafc86d7d4b5cf9a`. Vite copies public files to dist and the existing production static middleware serves them before the SPA; the Docker build preserves both directories. A focused byte-integrity test protects the exact candidate. CI and protected deployment pending; verify the canonical URL returns HTTP 200, Content-Type text/html, Content-Length 266 (request identity encoding), and the matching digest before selecting Verify website. Deadline supplied by founder: Dec 31, 2026, 3:34 AM. Do not treat an app-shell fallback as verification. The older Growth stage workflow was cancelled with founder authorization (run 52630545857); preserve preview/production approvals.
+
+## Unified consolidation navigation · 2026-12-29 · PR #189
+
+Implemented seven objective workspaces, nine ThreadsWorks studio groups and contextual navigation without deleting any legacy route. Kept the duplicate experimental write APIs offline-only to preserve established quota and handoff safeguards. Added inventory/route/render and authorization tests. Release status: branch implementation, pending CI and immutable Preview/Production verification; see `UNIFIED_CONSOLIDATION_V1_RELEASE.md`.
+
 ## Interactive creator guides · 2026-12-28
 
 Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
@@ -492,6 +500,20 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
 
 Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.
 
-## 2026-12-29 — Reconcile Preview traffic verification race fix (PR #156)
+## 2026-12-30 — Universal writing provider V1
 
-Reconciled the existing PR with current main while preserving protected approvals, immutable image checks, runtime identity, MCP restrictions, and existing production traffic checks. The verification step retries a temporarily missing Preview tag for up to 12 observations; unexpected routing, duplicate/nonzero tags, or a Preview tag on production fail immediately. No raw Cloud Run service snapshot is written to action logs. Live verification remains pending CI and protected deployment.
+- Scope: verified founder-only selectable OpenAI writer/reviewer/repair for existing sync and durable post generation; additive server-owned preference; Gemini unchanged for other users/tools.
+- Files: `server.ts`, `server/writingProvider.ts`, `server/contentGenerationJobs.ts`, `src/components/SettingsModal.tsx`, `src/components/WritingProviderSettings.tsx`, `tests/writingProvider.test.ts`, `docs/WRITING_PROVIDER_PILOT.md` and decision/session notes.
+- Branch: `feat/universal-writing-provider-v1`; focused Node test suite 7/7 passed (offline, mocked provider); full Level 1/2 and live Levels 3–6 pending. No production change. Follow pilot checklist and independent release gates.
+
+### Public eligibility amendment
+Founder explicitly requested immediate public eligibility. Removed founder-only authorization, retained verified signed-in authentication and server-owned job selection, added transactional service-wide 20-call daily cap across all accounts, and exposed OpenAI automatically when the key is mounted unless explicitly disabled. PR #203. Eight focused tests passed; full CI and live release remain unverified.
+
+
+## Native ChatGPT scheduling candidate · 2026-12-30
+
+Implemented exact scheduling in the shared transaction and optional account native scope, host-confirmed tools, ownership/time/content cancellation guard, status receipt and regression tests. Legacy approvals retained. See MCP integration runbook for the trust boundary and acceptance checklist. CI, independent review and production acceptance pending. No production data or configuration changed.
+
+## Preview verification race (PR #156)
+
+Retry a temporarily missing preview tag for up to 12 observations. Unexpected production traffic, duplicate tags, nonzero preview traffic or a preview tag on production fail immediately. Existing MCP configuration and protected deployment gates remain unchanged. Live verification pending CI and protected deployment.

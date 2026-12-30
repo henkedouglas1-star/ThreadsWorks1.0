@@ -23,6 +23,10 @@ jobs:
         run: npm audit --audit-level=high
       - name: Validate release protections and rollback
         run: python3 scripts/release/test_release.py
+      - name: Growth configuration redaction and staging safety
+        run: |
+          python3 scripts/release/test_growth_config_inventory.py
+          python3 scripts/release/test_stage_growth_config.py
       - name: Lint GitHub Actions
         run: |
           asset=actionlint_1.7.11_linux_amd64.tar.gz

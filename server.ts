@@ -1,3 +1,4 @@
+import { selectRelatedArticles } from "./server/relatedArticles";
 import { deleteThreadsConnection } from "./server/threadsDisconnect";
 import {
   buildThreadsAuthorizeUrl,
@@ -78,6 +79,7 @@ import {
 } from "./server/articleStudioRoutes";
 import { createThreadsWorksMcpRouter } from "./server/mcp/mcpHttpRouter";
 import { createCustomerExperienceRouter } from "./server/customerExperienceRoutes";
+import { createAutomationSmartLinksCollabRouter } from "./server/automationSmartLinksCollabRoutes";
 import {
   ArticleToAudioService,
   FirebaseAudioBinaryStore,
@@ -118,6 +120,7 @@ import { runProductWorksWorkerSweep } from "./server/productworksService";
 import { createEcosystemRouter } from "./server/ecosystemRoutes";
 import { createBusinessDiscoveryRouter } from "./server/businessDiscoveryRoutes";
 import { createBillingRouter } from "./server/billingRoutes";
+import { createUnifiedRouter } from "./server/unifiedRoutes";
 import {
   createPreviewAuthHandoffRouter,
   isPreviewAuthHandoffEnvironment,
@@ -535,11 +538,14 @@ app.use("/api/creator-toolkit", createCreatorToolkitRouter(serverDb, serverAuth,
 app.use("/api/public/toolkit", createPublicToolkitRouter(creatorToolkitStore));
 app.use("/api/social-video", createSocialVideoRouter(serverDb, serverAuth));
 app.use("/api/creator-photo-studio", createCreatorPhotoStudioRouter(serverDb, serverAuth));
+app.use("/api/thumbnail-studio", createThumbnailStudioRouter(serverDb, serverAuth));
 app.use("/api/campaigns", createCampaignGeneratorRouter(serverDb, serverAuth));
 app.use("/api/content-requests", createContentRequestRouter(serverDb, serverAuth));
+app.use("/api/unified", createUnifiedRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 app.use(createThreadsWorksMcpRouter(serverDb, serverAuth));
 app.use("/api/cx", createCustomerExperienceRouter(serverDb, serverAuth));
+app.use("/api/v1", createAutomationSmartLinksCollabRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
@@ -1383,7 +1389,8 @@ MANDATORY CONTINUATION LAWS:
 5. Anti-Slop: Zero corporate buzzwords ("game changer", "delve", "unlock"), zero hashtag stuffing, clean spacing with blank lines.
 `;
 
-import { getAI, callGenerateContentWithRetry } from "./server/geminiClient";
+import { getAI, callGenerateContentWithRetry, type GeminiCallParams } from "./server/geminiClient";
+import { type WritingProvider, readWritingProvider, saveWritingProvider, openAIWritingAvailable, callOpenAIWriting, reserveOpenAIWritingCall } from "./server/writingProvider";
 import { compressPrompt, applyTokenLimits, routeModel, AI_QUOTA_CONFIG, aiTelemetry as optimizationTelemetry } from "./server/aiCostOptimizationEngine";
 
 function sanitizeText(str: any): string {
@@ -6050,6 +6057,57 @@ function autoDecideCategory(requestText: string): "attention" | "trust" | "sales
 }
 
 // REST route for category-specific batch Threads content generation (Attention, Trust, Sales)
+// Public, authenticated writing-provider selection. Existing generation and billing remain the default.
+async function getVerifiedWritingProvider(uid: string | null): Promise<WritingProvider> {
+  if (!uid || uid === "anonymous") return "gemini";
+  if (!serverDb) throw new Error("Writing preferences unavailable.");
+  return readWritingProvider(serverDb, uid);
+}
+
+app.get("/api/settings/writing-provider", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const uid = await resolveOptionalVerifiedUid(req);
+  if (!uid) return res.status(401).json({ error: "Sign in to continue." });
+  try {
+    const provider = await getVerifiedWritingProvider(uid);
+    return res.json({ provider, openaiAvailable: openAIWritingAvailable() });
+  } catch {
+    return res.status(503).json({ error: "Writing preferences unavailable." });
+  }
+});
+
+app.put("/api/settings/writing-provider", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const uid = await resolveOptionalVerifiedUid(req);
+  if (!uid) return res.status(401).json({ error: "Sign in to continue." });
+  const provider = req.body?.provider;
+  if (provider !== "gemini" && provider !== "openai") return res.status(400).json({ error: "Unknown writing provider." });
+  try {
+    if (provider === "openai" && !openAIWritingAvailable()) {
+      return res.status(503).json({ error: "OpenAI writing is currently unavailable." });
+    }
+    if (!serverDb) throw new Error("Writing preferences unavailable.");
+    await saveWritingProvider(serverDb, uid, provider);
+    return res.json({ provider, openaiAvailable: openAIWritingAvailable() });
+  } catch {
+    return res.status(503).json({ error: "Could not save writing provider. Try again." });
+  }
+});
+
+function createBatchWritingCaller(provider: WritingProvider, uid: string): (params: GeminiCallParams) => Promise<any> {
+  if (provider === "gemini") {
+    const ai = getAI();
+    return params => callGenerateContentWithRetry(ai, params);
+  }
+  return async params => {
+    // The provider is selected only after verified authentication; resumed jobs carry server-owned state.
+    if (!serverDb || !uid || uid === "anonymous" || !openAIWritingAvailable()) {
+      throw new GenerationPipelineError("PROVIDER_ERROR", "OpenAI writing is unavailable. Select Gemini in Settings.", { httpStatus: 503, retryable: false });
+    }
+    return callOpenAIWriting(params, () => reserveOpenAIWritingCall(serverDb, uid));
+  };
+}
+
 app.post("/api/generate-posts-batch", async (req, res) => {
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const startTime = Date.now();
@@ -6062,6 +6120,18 @@ app.post("/api/generate-posts-batch", async (req, res) => {
   res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
   res.setHeader("X-Request-Id", requestId);
 
+  const tokenUid = await resolveOptionalVerifiedUid(req);
+  const verifiedUid = tokenUid && (userId === tokenUid || userId === "anonymous") ? tokenUid : null;
+  let writingProvider: WritingProvider;
+  try {
+    writingProvider = await getVerifiedWritingProvider(verifiedUid);
+    if (writingProvider === "openai" && !openAIWritingAvailable()) {
+      return res.status(503).json({ error: "OpenAI writing is unavailable. Select Gemini in Settings.", errorCode: "PROVIDER_ERROR", retryable: false });
+    }
+  } catch {
+    return res.status(503).json({ error: "Writing preferences unavailable.", errorCode: "PROVIDER_ERROR", retryable: true });
+  }
+
   const tLimit = Date.now();
   const limitGuard = await enforceAiGenerationLimit(req, res, userId);
   const limitGuardMs = Date.now() - tLimit;
@@ -6069,6 +6139,7 @@ app.post("/api/generate-posts-batch", async (req, res) => {
 
   const outcome = await executeBatchGenerationCore({
     body,
+    writingProvider,
     activeUserId: limitGuard.activeUserId,
     limitHandle: limitGuard.reservationId || null,
     limitGuardMs,
@@ -6108,6 +6179,7 @@ interface BatchGenerationCoreResult {
 
 async function executeBatchGenerationCore(params: {
   body: Record<string, any>;
+  writingProvider: WritingProvider;
   activeUserId: string;
   limitHandle: string | null;
   limitGuardMs: number;
@@ -6124,7 +6196,7 @@ async function executeBatchGenerationCore(params: {
   }) => void;
   consumeLimitHandle?: () => string | null;
 }): Promise<BatchGenerationCoreResult> {
-  const { body, activeUserId, requestId, jobId, startTime, res, onProgress } = params;
+  const { body, activeUserId, requestId, jobId, startTime, res, onProgress, writingProvider } = params;
   let limitHandle: any = params.limitHandle;
   const takeLimitHandle = () => {
     if (params.consumeLimitHandle) {
@@ -6206,7 +6278,7 @@ async function executeBatchGenerationCore(params: {
       ? planSmallBatchAiDecideParts(initialSlotPlan, writingPlan)
       : initialSlotPlan;
 
-    const ai = getAI();
+    const callWriter = createBatchWritingCaller(writingProvider, activeUserId);
     const generatedPosts: any[] = [];
     const failedSlots: FailedDraftInfo[] = [];
     // Bounded parallel generation for 4 and 7 posts (opt-out only via CONTENT_BATCH_PARALLEL_ENABLED="false").
@@ -6406,7 +6478,7 @@ async function executeBatchGenerationCore(params: {
       diagModelCalls++;
       const slotNumbers = draftsToReview.map(d => d.slotNumber);
       const assignment = buildReviewAssignment(slotNumbers, acceptedPrior);
-      const review = await callGenerateContentWithRetry(ai, {
+      const review = await callWriter({
         model: THREADSWORKS_MODELS.FLASH_LITE_35,
         optimizationTaskId: "REVIEW_CONTENT_BATCH",
         optimizationComplexity: "LEVEL_1_LIGHT",
@@ -6471,7 +6543,7 @@ async function executeBatchGenerationCore(params: {
           diagModelCalls++;
           const assignment = buildAssignment(slotNumbers, priorDrafts);
           const perCallTimeoutMs = expected === 1 ? executionProfile.singleSlotCallTimeoutMs : executionProfile.writerCallTimeoutMs;
-          const response = await callGenerateContentWithRetry(ai, {
+          const response = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "GENERATE_POSTS_BATCH",
             optimizationComplexity: "LEVEL_2_STANDARD",
@@ -6622,7 +6694,7 @@ Fix EVERY defect listed below without inventing customers, testimonials, support
 - Ensure hook matches the exact beginning of threadParts[0].
 - Follow the writing length plan strictly: ${writingPlan.pacingGuidance}
 Return ONLY a single JSON draft object matching the schema.`;
-          const response = await callGenerateContentWithRetry(ai, {
+          const response = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "REPAIR_POST",
             optimizationComplexity: "LEVEL_2_STANDARD",
@@ -6670,7 +6742,7 @@ Discard the previous failed draft completely. Write ONE brand-new, grounded Thre
 Avoid the previous failure mode(s): ${defects.join("; ")}.
 Never compress a rich idea into a shallow 1-part stub and never pad with filler. Strictly honor all epistemic grounding rules, business relevance policy (${gated.businessRelevance}), CTA preferences${ctaOff ? " (CTA is OFF: cta must be '', ctaDecision must be 'omit', no links)" : ""}, the ${characterLimit}-character limit per part, and the writing length plan (${writingPlan.pacingGuidance}).
 Return ONLY a single JSON draft object matching the schema.`;
-          const response = await callGenerateContentWithRetry(ai, {
+          const response = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "GENERATE_POSTS_BATCH",
             optimizationComplexity: "LEVEL_2_STANDARD",
@@ -6929,6 +7001,7 @@ Return ONLY a single JSON draft object matching the schema.`;
         category,
         requestId,
         generatorVersion: "V3",
+        writingProvider,
         businessRelevance: gated.businessRelevance,
         writingPlan,
         generationContract,
@@ -7140,6 +7213,7 @@ async function executeDurableGenerationStep(params: {
 
   const body = (state.body || {}) as Record<string, any>;
   const activeUserId = state.activeUserId || job.ownerUserId;
+  const writingProvider = state.writingProvider === "openai" ? "openai" : "gemini";
   const category = job.category || body.category || "auto";
   const requestId = job.requestId;
   const jobId = job.jobId;
@@ -7347,7 +7421,7 @@ async function executeDurableGenerationStep(params: {
         stageTimings.parallelWaves++;
       }
 
-      const ai = getAI();
+      const callWriter = createBatchWritingCaller(writingProvider, activeUserId);
       const chunkDeadline = Date.now() + executionProfile.chunkStepBudgetMs;
       const ensureChunkTime = (chunkLabel?: string) => {
         if (isAborted() || Date.now() >= chunkDeadline) {
@@ -7461,7 +7535,7 @@ async function executeDurableGenerationStep(params: {
         try {
           const slots = draftsToReview.map(d => d.slotNumber);
           const assignment = buildReviewAssignment(slots, acceptedPrior);
-          const review = await callGenerateContentWithRetry(ai, {
+          const review = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_LITE_35,
             optimizationTaskId: "REVIEW_CONTENT_BATCH",
             optimizationComplexity: "LEVEL_1_LIGHT",
@@ -7525,7 +7599,7 @@ async function executeDurableGenerationStep(params: {
             expectedCount === 1
               ? executionProfile.durableSingleSlotCallTimeoutMs
               : executionProfile.durableWriterCallTimeoutMs;
-          const response = await callGenerateContentWithRetry(ai, {
+          const response = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "GENERATE_POSTS_BATCH",
             optimizationComplexity: "LEVEL_2_STANDARD",
@@ -7582,7 +7656,7 @@ Fix EVERY defect listed below without inventing customers, testimonials, support
 - Ensure hook matches the exact beginning of threadParts[0].
 - Follow the writing length plan strictly: ${writingPlan.pacingGuidance}
 Return ONLY a single JSON draft object matching the schema.`;
-          const response = await callGenerateContentWithRetry(ai, {
+          const response = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "REPAIR_POST",
             optimizationComplexity: "LEVEL_2_STANDARD",
@@ -7632,7 +7706,7 @@ Discard the previous failed draft completely. Write ONE brand-new, grounded Thre
 Avoid the previous failure mode(s): ${defects.join("; ")}.
 Never compress a rich idea into a shallow 1-part stub and never pad with filler. Strictly honor all epistemic grounding rules, business relevance policy (${gated.businessRelevance}), CTA preferences${ctaOff ? " (CTA is OFF: cta must be '', ctaDecision must be 'omit', no links)" : ""}, the ${characterLimit}-character limit per part, and the writing length plan (${writingPlan.pacingGuidance}).
 Return ONLY a single JSON draft object matching the schema.`;
-          const response = await callGenerateContentWithRetry(ai, {
+          const response = await callWriter({
             model: THREADSWORKS_MODELS.FLASH_36,
             optimizationTaskId: "GENERATE_POSTS_BATCH",
             optimizationComplexity: "LEVEL_2_STANDARD",
@@ -8131,6 +8205,7 @@ Return ONLY a single JSON draft object matching the schema.`;
       category,
       requestId,
       generatorVersion: "V3",
+      writingProvider,
       businessRelevance: gated.businessRelevance,
       writingPlan,
       generationContract,
@@ -8330,6 +8405,16 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
     }
   }
 
+  let writingProvider: WritingProvider;
+  try {
+    writingProvider = await getVerifiedWritingProvider(verifiedUid);
+    if (writingProvider === "openai" && !openAIWritingAvailable()) {
+      return res.status(503).json({ error: "OpenAI writing is unavailable. Select Gemini in Settings.", errorCode: "PROVIDER_ERROR", retryable: false });
+    }
+  } catch {
+    return res.status(503).json({ error: "Writing preferences unavailable.", errorCode: "PROVIDER_ERROR", retryable: true });
+  }
+
   const tLimit = Date.now();
   const limitGuard = await enforceAiGenerationLimit(req, res, effectiveOwnerId);
   const limitGuardMs = Date.now() - tLimit;
@@ -8373,6 +8458,7 @@ app.post("/api/generate-posts-jobs", async (req, res) => {
 
   const executionState: ContentGenerationExecutionState = {
     stepMode: "durable_chunked",
+    writingProvider,
     body: sanitizeExecutionBodyForDurableJob(body),
     activeUserId: limitGuard.activeUserId,
     effectiveTabId,
@@ -14757,7 +14843,7 @@ async function main() {
         await runDueArticlePublishingSweep(articleStudioStore);
         const allArticles = await articleStudioStore.listArticles();
         publishedBlogArticles = allArticles
-          .filter((a) => a.status === "published")
+          .filter((a) => a.status === "published" && a.indexable !== false)
           .map((a) => ({ slug: a.slug, updatedAt: a.updatedAt, publishedAt: a.publishedAt || undefined }));
       } catch (blogErr: any) {
         console.warn("[SITEMAP_BLOG_WARN] Could not query published articles for sitemap:", blogErr?.message || blogErr);
@@ -15120,6 +15206,7 @@ async function main() {
           const guideArticle = publicRoute ? null : getPublicGuideByPath(requestPath);
           const isGuidesHub = !publicRoute && !guideArticle && isGuidesHubPath(requestPath);
           const academyRoute = publicRoute || guideArticle || isGuidesHub ? null : getAcademyPublicRoute(requestPath);
+          const isPublicHtml = Boolean(publicRoute || guideArticle || isGuidesHub || academyRoute);
           const html = publicRoute
             ? renderPublicRouteHtml(template, publicRoute)
             : guideArticle
@@ -15134,6 +15221,7 @@ async function main() {
             .set({
               "Content-Type": "text/html; charset=utf-8",
               "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+              ...(!isPublicHtml ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
             })
             .end(html);
           return;
@@ -15218,16 +15306,11 @@ async function main() {
           const found = slug ? published.find((a) => a.slug === slug) : undefined;
           if (!found) {
             res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            res.setHeader("X-Robots-Tag", "noindex, nofollow");
             return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
           }
 
-          const related = (
-            found.relatedArticleIds?.length
-              ? published.filter((a) => a.id !== found.id && found.relatedArticleIds.includes(a.id))
-              : published.filter((a) => a.id !== found.id && a.category === found.category)
-          )
-            .slice(0, 3)
-            .map(toPublicSeoArticle);
+          const related = selectRelatedArticles(found, published).map(toPublicSeoArticle);
 
           res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
           return res.status(200).send(renderBlogArticleHtml(baseTemplate, toPublicSeoArticle(found), related));
@@ -15235,6 +15318,7 @@ async function main() {
           console.error("[BLOG_SSR_ERROR]", blogErr?.message || blogErr);
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
           return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
         }
       }
@@ -15258,6 +15342,7 @@ async function main() {
           res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
           if (!foundToolkit || foundToolkit.visibility !== "published") {
             res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            res.setHeader("X-Robots-Tag", "noindex, nofollow");
             return res.status(404).send(renderPublicToolkitNotFoundHtml(baseTemplate));
           }
           const tkItems = await creatorToolkitStore.listItems(foundToolkit.ownerId);
@@ -15268,6 +15353,7 @@ async function main() {
         } catch {
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
           return res.status(404).send(renderPublicToolkitNotFoundHtml(baseTemplate));
         }
       }
@@ -15313,6 +15399,7 @@ async function main() {
 
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");

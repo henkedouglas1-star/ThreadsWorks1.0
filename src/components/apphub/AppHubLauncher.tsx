@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   ChevronDown,
@@ -15,6 +15,10 @@ import {
   Sun,
   X
 } from "lucide-react";
+import { getClientConsolidationFlags } from "../../config/featureFlags";
+import { getUnifiedHubAppFromSearch, getUnifiedHubPath, getUnifiedPlatformEntries } from "../../lib/unifiedHubNavigation";
+import { UnifiedHubCards, UnifiedGroupWorkspace } from "../unified/UnifiedHubView";
+import { searchUnifiedCapabilities, type UnifiedAppId } from "../../../shared/unifiedAppsRegistry";
 import ThreadsWorksLogo from "../ThreadsWorksLogo";
 import { useOptionalTheme } from "../../context/ThemeContext";
 import { useOptionalThreadsConnection } from "../../context/ThreadsConnectionContext";
@@ -70,6 +74,25 @@ export function AppHubLauncher({
   const { connected: threadsConnected } = useOptionalThreadsConnection();
   const entitlementCtx = useOptionalAppEntitlements();
   const [searchQuery, setSearchQuery] = useState("");
+  const flags = getClientConsolidationFlags();
+  const unifiedEnabled = flags.unifiedAppHubV1;
+  const [groupId, setGroupId] = useState<UnifiedAppId | null>(() => typeof window === "undefined" ? null : getUnifiedHubAppFromSearch(window.location.search));
+  useEffect(() => {
+    const onPop = () => setGroupId(getUnifiedHubAppFromSearch(window.location.search));
+    const onReset = () => setGroupId(null);
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("reset-workspace-root", onReset);
+    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("reset-workspace-root", onReset); };
+  }, []);
+  const selectGroup = (id: UnifiedAppId | null) => {
+    setGroupId(id);
+    setSearchQuery("");
+    const path = getUnifiedHubPath(id);
+    if (typeof window !== "undefined" && window.location.pathname + window.location.search !== path) {
+      window.history.pushState(null, "", path);
+      window.dispatchEvent(new CustomEvent("apphub-route-change", { detail: { path } }));
+    }
+  };
   const [inspectEntry, setInspectEntry] = useState<AppHubEntry | null>(null);
   const searchPlaceholder = useResponsiveViewportPlaceholder(
     "Search apps or goals",
@@ -85,6 +108,12 @@ export function AppHubLauncher({
 
   const searchResult = useMemo(() => searchAppHubEntries(searchQuery), [searchQuery]);
   const isSearching = searchQuery.trim().length > 0;
+  const groupMatches = useMemo(() => {
+    if (!isSearching || !unifiedEnabled) return [];
+    const match = searchUnifiedCapabilities(searchQuery);
+    return Array.from(new Set([...match.apps.map(app => app.id), ...(match.studios.length ? ["threadsworks" as const] : [])]));
+  }, [isSearching, searchQuery, unifiedEnabled]);
+  const visibleSearchEntries = unifiedEnabled && !flags.experimentalAutomationAgents ? searchResult.entries.filter(entry => entry.id !== "projectz") : searchResult.entries;
 
   const favoriteEntries = useMemo(
     () =>
@@ -220,7 +249,7 @@ export function AppHubLauncher({
                 App Hub
               </h1>
               <span className="text-xs font-medium text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
-                {inventory.totalEntries} tools &amp; apps
+                {unifiedEnabled ? "7 applications" : `${inventory.totalEntries} tools & apps`}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
@@ -259,7 +288,7 @@ export function AppHubLauncher({
       </header>
 
       {/* Featured First Sale Engine Card (Compact, Visually Distinctive) */}
-      {(!isSearching || searchResult.matchesFirstSale) && (
+      {((!isSearching && (!unifiedEnabled || !groupId)) || (isSearching && searchResult.matchesFirstSale)) && (
         <section aria-label="First Sale Engine">
           <button
             type="button"
@@ -297,7 +326,7 @@ export function AppHubLauncher({
         <section className="space-y-3" aria-label="Search results">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400">
-              Search Results ({searchResult.entries.length})
+              Search Results ({visibleSearchEntries.length + groupMatches.length})
             </h2>
             <button
               type="button"
@@ -308,7 +337,8 @@ export function AppHubLauncher({
             </button>
           </div>
 
-          {searchResult.entries.length === 0 && !searchResult.matchesFirstSale ? (
+          {groupMatches.length > 0 && <UnifiedHubCards appIds={groupMatches} onSelect={selectGroup} />}
+          {visibleSearchEntries.length === 0 && groupMatches.length === 0 && !searchResult.matchesFirstSale ? (
             <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 p-8 text-center space-y-2">
               <Sparkles className="h-6 w-6 text-violet-600 dark:text-violet-400 mx-auto" aria-hidden="true" />
               <p className="text-sm font-bold text-slate-900 dark:text-white">
@@ -320,10 +350,26 @@ export function AppHubLauncher({
             </div>
           ) : (
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
-              {searchResult.entries.map(renderTile)}
+              {visibleSearchEntries.map(renderTile)}
             </div>
           )}
         </section>
+      ) : unifiedEnabled && groupId ? (
+        <UnifiedGroupWorkspace key={groupId} appId={groupId} experimental={flags.experimentalAutomationAgents} studiosEnabled={flags.unifiedStudiosV1} onBack={() => selectGroup(null)} renderTile={renderTile} />
+      ) : unifiedEnabled ? (
+        <div className="space-y-5">
+          <UnifiedHubCards onSelect={selectGroup} />
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-border-primary bg-bg-card p-3">
+            <span className="text-sm font-semibold text-text-primary">Shared creator projects</span>
+            <button type="button" aria-label={`Navigate to Projects (${activeProjectsCount})`} onClick={() => { const entry = getAppHubEntryById("projects"); if (entry) onLaunchEntry(entry); }} className="min-h-10 shrink-0 px-3 rounded-lg border border-border-primary text-xs font-semibold text-brand-text hover:bg-bg-card-hover">Projects ({activeProjectsCount})</button>
+          </div>
+          <details className="rounded-2xl border border-border-primary bg-bg-card p-4">
+            <summary className="cursor-pointer text-sm font-semibold text-text-primary">Quick access, favorites & recent tools</summary>
+            <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+              {Array.from(new Map([...getUnifiedPlatformEntries(), ...favoriteEntries, ...recentEntries].filter(e => e.id !== "projects" && (flags.experimentalAutomationAgents || e.id !== "projectz")).map(e => [e.id,e])).values()).map(renderTile)}
+            </div>
+          </details>
+        </div>
       ) : (
         <div className="space-y-6">
           {/* Favorites Strip (when present) */}
