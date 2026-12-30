@@ -139,6 +139,8 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
       );
     }
 
+    const isTrialStart = session.payment_status === "no_payment_required" && Number(session.amount_total ?? 0) === 0;
+
     if (subscriptionId) {
       await db.collection("stripe_subscriptions").doc(subscriptionId).set(
         {
@@ -148,14 +150,12 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
           planId,
           appId: plan?.appId || session.metadata?.appId || null,
           active: true,
-          status: "active",
+          status: isTrialStart ? "trialing" : "active",
           billingInterval,
           priceCents:
-            typeof session.amount_total === "number"
-              ? session.amount_total
-              : billingInterval === "yearly" && plan?.annualCents
+            billingInterval === "yearly" && plan?.annualCents
               ? plan.annualCents
-              : plan?.monthlyCents ?? null,
+              : plan?.monthlyCents ?? (typeof session.amount_total === "number" ? session.amount_total : null),
           currency: (session.currency || "usd").toLowerCase(),
           livemode: Boolean(session.livemode ?? event.livemode),
           updatedAt: new Date().toISOString(),
@@ -175,9 +175,9 @@ export async function handleBillingWebhookEvent(db: Firestore, event: any): Prom
       );
     }
 
-    // Record verified purchase history entry (prefer invoice ID if present so invoice.paid merges cleanly)
+    // Record verified purchase history entry (skip $0 trial start so no false immediate charge is recorded)
     const purchaseDocId = typeof session.invoice === "string" && session.invoice ? session.invoice : session.id;
-    if (purchaseDocId) {
+    if (purchaseDocId && !isTrialStart) {
       await recordVerifiedPurchase(db, {
         id: purchaseDocId,
         userId,

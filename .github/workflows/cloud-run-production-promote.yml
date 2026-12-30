@@ -30,6 +30,14 @@ on:
         description: "Exact Cloud Run revision name (verified preview revision for promote, or recorded prior revision for rollback)"
         required: true
         type: string
+      image_digest:
+        description: "Verified immutable image digest for direct promote (optional; promote only)"
+        required: false
+        type: string
+      source_commit:
+        description: "40-character main commit corresponding to image_digest (required with direct promote)"
+        required: false
+        type: string
       confirm_action:
         description: "Type PROMOTE_TO_PRODUCTION (for promote) or ROLLBACK_PRODUCTION (for rollback)"
         required: true
@@ -67,6 +75,7 @@ jobs:
       CONFIRM_ACTION: ${{ inputs.confirm_action }}
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       EXPECTED_IMAGE: ${{ inputs.image_digest }}
+      GH_TOKEN: ${{ github.token }}
       VERIFIED_REVISION_IMAGE: ${{ inputs.verified_revision_image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -109,6 +118,35 @@ jobs:
           print(f"Verified explicit confirmation for action={action} targeting revision={target_rev}.")
           PY
 
+      - name: Verify direct digest source and CI provenance
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote' && inputs.image_digest != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          image = os.environ["EXPECTED_IMAGE"].strip()
+          source = os.environ["SOURCE_COMMIT"].strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          expected_repo = os.environ["ARTIFACT_REPO_IMAGE"]
+          if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", image):
+              sys.exit("Direct promote requires an immutable Artifact Registry digest.")
+          if not re.fullmatch(r"[a-f0-9]{40}", source):
+              sys.exit("Direct promote requires a 40-character lowercase main commit SHA.")
+          compare = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/compare/{source}...main"], text=True
+          ))
+          if compare.get("status") not in {"identical", "ahead"}:
+              sys.exit(f"source_commit is not on main (compare status={compare.get('status')}).")
+          runs = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/actions/workflows/threadsworks-validation.yml/runs?per_page=50"],
+              text=True
+          )).get("workflow_runs", [])
+          if not any(r.get("head_sha") == source and r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+              sys.exit("No passing ThreadsWorks validation run found for source_commit.")
+          print(f"Verified direct release digest and passing CI provenance for {source}.")
+          PY
+
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           project_id: studio-6594275665-9cb0f
@@ -128,7 +166,7 @@ jobs:
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/target_rev.json
 
           python3 - <<'PY'
-          import json, os, sys
+          import json, os, re, sys
 
           with open("/tmp/svc_before.json", "r", encoding="utf-8") as f:
               svc = json.load(f)
@@ -154,11 +192,25 @@ jobs:
           image = container.get("image", "")
           timeout_s = int(spec.get("timeoutSeconds", 0))
           env_map = {e.get("name"): e.get("value") for e in container.get("env", []) if e.get("name")}
+          missing_threads_oauth = [name for name in ("THREADS_APP_ID", "THREADS_APP_SECRET") if name not in env_map]
+          if missing_threads_oauth:
+              sys.exit(f"Refusing promote: required Threads OAuth env var names are missing: {missing_threads_oauth}")
           workers_disabled = str(env_map.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") or "") == "1"
           commit_sha = str(env_map.get("THREADSWORKS_COMMIT_SHA") or "")
+          if "MCP_SERVER_ENABLED" in env_map and str(env_map["MCP_SERVER_ENABLED"]).strip().lower() != "false":
+              sys.exit("Refusing production traffic shift: MCP must remain disabled until dedicated production activation.")
+          if "MCP_PREVIEW_TEST_UIDS" in env_map and env_map["MCP_PREVIEW_TEST_UIDS"] != "":
+              sys.exit("Refusing production traffic shift: target contains Preview MCP accounts.")
+          if action == "rollback" and workers_disabled:
+              sys.exit("Refusing rollback to a Preview revision.")
 
+          direct_digest = action == "promote" and bool(os.environ.get("EXPECTED_IMAGE", "").strip())
           if action == "promote":
-              if not image.startswith(f"{expected_repo}@sha256:"):
+              if direct_digest:
+                  expected_image = os.environ["EXPECTED_IMAGE"].strip()
+                  if not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", expected_image):
+                      sys.exit("Refusing promote: direct image_digest is not an immutable Artifact Registry digest.")
+              elif not image.startswith(f"{expected_repo}@sha256:"):
                   sys.exit(f"Refusing promote: target revision image is not an immutable reviewed digest: {image}")
               if timeout_s < 1800:
                   sys.exit(f"Refusing promote: target revision timeoutSeconds={timeout_s} (< 1800s required).")
@@ -185,7 +237,9 @@ jobs:
               already_serving = (
                   current["image"] in {expected_image, image} and
                   current_env.get("THREADSWORKS_COMMIT_SHA") == commit_sha and
-                  current_env.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") != "1"
+                  current_env.get("THREADSWORKS_DISABLE_BACKGROUND_WORKERS") != "1" and
+                  current_env.get("MCP_SERVER_ENABLED", "false") == "false" and
+                  current_env.get("MCP_PREVIEW_TEST_UIDS", "") == ""
               )
               if not already_serving and svc.get("status", {}).get("latestReadyRevisionName") != os.environ["TARGET_REVISION"]:
                   sys.exit("The service template changed since preview verification.")
@@ -213,7 +267,6 @@ jobs:
           TARGET_REV="$TARGET_REVISION"
           WORKERS_DISABLED="${{ steps.inspect.outputs.workers_disabled }}"
           TARGET_IMAGE="${{ steps.inspect.outputs.target_image }}"
-          TARGET_TIMEOUT="${{ steps.inspect.outputs.target_timeout }}"
           PREVIOUS_REV="${{ steps.inspect.outputs.rollback_revision }}"
 
           if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
@@ -237,52 +290,182 @@ jobs:
             exit 0
           fi
 
-          if [ "$WORKERS_DISABLED" = "true" ]; then
-            echo "Preview revision has THREADSWORKS_DISABLE_BACKGROUND_WORKERS=1; creating production revision from exact immutable digest (no rebuild) with background workers enabled..."
-            gcloud run services update "$CLOUD_RUN_SERVICE" \
-              --project="$GCP_PROJECT" \
-              --region="$GCP_REGION" \
-              --image="$TARGET_IMAGE" \
-              --timeout="$TARGET_TIMEOUT" \
-              --no-traffic \
-              --tag=prod-candidate \
-              --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS \
-              --quiet
+          if [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
+            TARGET_IMAGE="${EXPECTED_IMAGE:-$TARGET_IMAGE}"
+            # Manifest replacement is the supported equivalent of --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS.
+            CANDIDATE_REV="threadsworks-prod-${GITHUB_RUN_ID}"
+            echo "Exporting current Cloud Run service for atomic source-to-image migration..."
+            gcloud run services describe "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=export > /tmp/service.yaml
+            TARGET_IMAGE="$TARGET_IMAGE" SOURCE_COMMIT="$SOURCE_COMMIT" CANDIDATE_REV="$CANDIDATE_REV" PREVIOUS_REV="$PREVIOUS_REV" ruby <<'RUBY'
+          require "yaml"
+
+          file = "/tmp/service.yaml"
+          service = YAML.unsafe_load_file(file)
+          target_image = ENV.fetch("TARGET_IMAGE")
+          source_commit = ENV.fetch("SOURCE_COMMIT", "")
+          candidate_rev = ENV.fetch("CANDIDATE_REV")
+          previous_rev = ENV.fetch("PREVIOUS_REV")
+
+          metadata = service.fetch("metadata")
+          %w[resourceVersion uid generation creationTimestamp managedFields].each { |key| metadata.delete(key) }
+          service_annotations = (metadata["annotations"] || {}).dup
+          service_annotations.delete("run.googleapis.com/sources")
+          metadata["annotations"] = service_annotations unless service_annotations.empty?
+
+          spec = service.fetch("spec")
+          template = spec.fetch("template")
+          template_metadata = (template["metadata"] || {}).dup
+          template_annotations = (template_metadata["annotations"] || {}).dup
+          template_annotations.delete("run.googleapis.com/sources")
+          template_metadata["annotations"] = template_annotations unless template_annotations.empty?
+          template_metadata["name"] = candidate_rev
+          template["metadata"] = template_metadata
+
+          template_spec = template.fetch("spec")
+          containers = template_spec.fetch("containers")
+          raise "No application container in exported service" if containers.empty?
+          containers.first["image"] = target_image
+          env = Array(containers.first["env"])
+          env.reject! { |entry| entry["name"] == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" }
+          env.reject! { |entry| ["MCP_SERVER_ENABLED", "MCP_PUBLIC_BASE_URL", "MCP_PREVIEW_TEST_UIDS"].include?(entry["name"]) }
+          env << {"name" => "MCP_SERVER_ENABLED", "value" => "false"}
+          env << {"name" => "MCP_PUBLIC_BASE_URL", "value" => "https://threadsworks.com"}
+          unless source_commit.empty?
+            marker = env.find { |entry| entry["name"] == "THREADSWORKS_COMMIT_SHA" }
+            if marker
+              marker["value"] = source_commit
+            else
+              env << {"name" => "THREADSWORKS_COMMIT_SHA", "value" => source_commit}
+            end
+          end
+          containers.first["env"] = env
+          template["spec"] = template_spec
+          spec["template"] = template
+
+          traffic = Array(spec["traffic"])
+          serving = traffic.select { |entry| entry["percent"].to_i > 0 }
+          raise "Exported service must have one 100% serving revision: #{traffic.inspect}" unless serving.length == 1 && serving.first["percent"].to_i == 100
+          serving_revision = serving.first["revisionName"]
+          raise "Exported service did not identify current production revision" if serving_revision.nil? || serving_revision.empty?
+          raise "Rollback target changed during replacement preparation" unless serving_revision == previous_rev
+
+          traffic.each do |entry|
+            if entry["latestRevision"] == true
+              entry.delete("latestRevision")
+              entry["revisionName"] = serving_revision
+            end
+          end
+          traffic.reject! { |entry| entry["tag"] == "prod-candidate" }
+          production = traffic.find { |entry| entry["revisionName"] == serving_revision }
+          raise "Production traffic entry missing after normalization" unless production
+          production["percent"] = 100
+          production.delete("latestRevision")
+          traffic << {"revisionName" => candidate_rev, "tag" => "prod-candidate", "percent" => 0}
+          spec["traffic"] = traffic
+          service["spec"] = spec
+          service.delete("status")
+
+          File.write(file, YAML.dump(service))
+          written = YAML.unsafe_load_file(file)
+          wmeta = written.fetch("metadata")
+          wtmpl = written.fetch("spec").fetch("template")
+          wspec = written.fetch("spec")
+          anns = (wmeta["annotations"] || {}).merge(wtmpl.dig("metadata", "annotations") || {})
+          raise "stale source annotation remains" if anns.key?("run.googleapis.com/sources")
+          actual_image = wtmpl.fetch("spec").fetch("containers").first.fetch("image")
+          raise "candidate image mismatch" unless actual_image == target_image
+          raise "candidate revision name mismatch" unless wtmpl.dig("metadata", "name") == candidate_rev
+          normalized = Array(wspec["traffic"])
+          prod = normalized.find { |entry| entry["revisionName"] == serving_revision }
+          cand = normalized.find { |entry| entry["revisionName"] == candidate_rev && entry["tag"] == "prod-candidate" }
+          raise "production traffic was not preserved at 100%" unless prod && prod["percent"].to_i == 100 && !prod.key?("latestRevision")
+          raise "candidate tag was not configured at zero traffic" unless cand && cand["percent"].to_i == 0
+          puts "Sanitized manifest: #{candidate_rev} uses #{target_image}; #{serving_revision} remains at 100%; prod-candidate is 0%; stale source metadata removed."
+          RUBY
+
+            echo "Validating the complete replacement with Cloud Run server-side dry-run..."
+            gcloud run services replace /tmp/service.yaml \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --dry-run --quiet
+
+            echo "Applying the validated atomic replacement (production remains at 100% until promotion)..."
+            gcloud run services replace /tmp/service.yaml \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet
 
             svc_cand=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json)
             printf '%s' "$svc_cand" > /tmp/svc_cand.json
 
-            CAND_INFO=$(python3 - <<'PY'
-          import json, sys
+            CAND_INFO=$(CANDIDATE_REV="$CANDIDATE_REV" PREVIOUS_REV="$PREVIOUS_REV" python3 - <<'PY'
+          import json, os, sys
           with open("/tmp/svc_cand.json", "r", encoding="utf-8") as f:
               svc = json.load(f)
           entries = [t for t in svc.get("status", {}).get("traffic", []) if t.get("tag") == "prod-candidate"]
           if len(entries) != 1:
-              sys.exit(f"Could not find prod-candidate tag in traffic: {svc.get('status', {}).get('traffic')}")
-          print(entries[0]["revisionName"] + "|" + entries[0]["url"])
+              sys.exit(f"Could not find exactly one prod-candidate tag in persisted traffic: {svc.get('status', {}).get('traffic')}")
+          entry = entries[0]
+          if entry.get("revisionName") != os.environ.get("CANDIDATE_REV", ""):
+              sys.exit(f"Persisted candidate revision mismatch: {entry}")
+          if int(entry.get("percent", 0)) != 0 or not str(entry.get("url", "")).startswith("https://"):
+              sys.exit(f"prod-candidate tag is not a zero-traffic HTTPS endpoint: {entry}")
+          serving = [t for t in svc.get("status", {}).get("traffic", []) if int(t.get("percent", 0)) > 0]
+          if len(serving) != 1 or serving[0].get("revisionName") != os.environ.get("PREVIOUS_REV", "") or int(serving[0].get("percent", 0)) != 100:
+              sys.exit(f"Production traffic changed during candidate creation: {svc.get('status', {}).get('traffic')}")
+          print(entry["revisionName"] + "|" + entry["url"])
           PY
             )
             PROMOTED_REV="${CAND_INFO%%|*}"
             CAND_URL="${CAND_INFO#*|}"
             echo "Verifying prod-candidate health before shifting production traffic: ${CAND_URL}/api/health"
             curl -fsS --retry 3 --retry-delay 2 "${CAND_URL}/api/health" > /tmp/cand_health.json
-            PROMOTED_REV="$PROMOTED_REV" python3 - <<'PY'
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_COMMIT="$SOURCE_COMMIT" python3 - <<'PY'
           import json, os, sys
           with open("/tmp/cand_health.json", "r", encoding="utf-8") as f:
               data = json.load(f)
           if data.get("status") != "ok" or data.get("revision") != os.environ["PROMOTED_REV"]:
               sys.exit(f"prod-candidate health mismatch: {data}")
+          if os.environ.get("EXPECTED_COMMIT") and data.get("commitSha") != os.environ["EXPECTED_COMMIT"]:
+              sys.exit(f"prod-candidate commit mismatch: {data}")
           print(f"prod-candidate health verified: revision={data.get('revision')} commitSha={data.get('commitSha')}")
           PY
-
+            candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
+            if [[ "$candidate_image" != "$TARGET_IMAGE" && ( -z "$VERIFIED_REVISION_IMAGE" || "$candidate_image" != "$VERIFIED_REVISION_IMAGE" ) ]]; then
+              echo "Persisted candidate image mismatch: got=$candidate_image expected=$TARGET_IMAGE verified_revision_image=$VERIFIED_REVISION_IMAGE" >&2
+              exit 1
+            fi
+            gcloud run revisions describe "$PROMOTED_REV" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > /tmp/prod_candidate_revision.json
+            PROMOTED_REV="$PROMOTED_REV" EXPECTED_IMAGE="$TARGET_IMAGE" VERIFIED_REVISION_IMAGE="$VERIFIED_REVISION_IMAGE" python3 - <<'PY'
+          import json, os, sys
+          with open("/tmp/prod_candidate_revision.json", "r", encoding="utf-8") as f:
+              rev = json.load(f)
+          metadata = rev.get("metadata", {})
+          template_metadata = rev.get("spec", {}).get("template", {}).get("metadata", {})
+          annotations = {}
+          annotations.update(metadata.get("annotations", {}) or {})
+          annotations.update(template_metadata.get("annotations", {}) or {})
+          if "run.googleapis.com/sources" in annotations:
+              sys.exit("Persisted candidate retains stale run.googleapis.com/sources annotation.")
+          ready = [item for item in rev.get("status", {}).get("conditions", []) if item.get("type") == "Ready"]
+          if not ready or ready[0].get("status") != "True":
+              sys.exit(f"Candidate revision is not Ready: {ready}")
+          image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
+          env = {e["name"]: e.get("value") for e in rev["spec"]["containers"][0].get("env", [])}
+          if env.get("MCP_SERVER_ENABLED") != "false" or env.get("MCP_PUBLIC_BASE_URL") != "https://threadsworks.com" or "MCP_PREVIEW_TEST_UIDS" in env or "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" in env:
+              sys.exit("Candidate MCP configuration is not safe for production.")
+          allowed_images = {os.environ["EXPECTED_IMAGE"]}
+          verified_revision_image = os.environ.get("VERIFIED_REVISION_IMAGE", "").strip()
+          if verified_revision_image:
+              allowed_images.add(verified_revision_image)
+          if image not in allowed_images:
+              sys.exit(f"Persisted candidate image mismatch: {image} not in {sorted(allowed_images)}")
+          print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image ({image}), and has no stale source annotation.")
+          PY
+            echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-              candidate_image=$(gcloud run revisions describe "$PROMOTED_REV" \
-                --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(spec.containers[0].image)')
-              [[ "$candidate_image" == "$EXPECTED_IMAGE" || "$candidate_image" == "$VERIFIED_REVISION_IMAGE" ]]
               bash scripts/release/require-main.sh
               bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
-              echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             fi
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
               --project="$GCP_PROJECT" \
@@ -290,7 +473,7 @@ jobs:
               --to-revisions="${PROMOTED_REV}=100" \
               --quiet
             echo "active_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
-            echo "promotion_mode=exact_digest_workers_reenabled" >> "$GITHUB_OUTPUT"
+            echo "promotion_mode=atomic_manifest_exact_digest" >> "$GITHUB_OUTPUT"
           else
             echo "Shifting 100% production traffic directly to verified revision $TARGET_REV..."
             gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
@@ -307,7 +490,10 @@ jobs:
         run: |
           set -euo pipefail
           ACTIVE_REV="${{ steps.execute.outputs.active_revision }}"
-          EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          EXPECTED_COMMIT="$SOURCE_COMMIT"
+          if [ -z "$EXPECTED_COMMIT" ]; then
+            EXPECTED_COMMIT="${{ steps.inspect.outputs.target_commit }}"
+          fi
           ACTION="$RELEASE_ACTION"
 
           svc_after=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
@@ -343,7 +529,7 @@ jobs:
           PY
 
       - name: Restore prior production traffic after a failed automatic promotion
-        if: failure() && github.event_name == 'workflow_run' && steps.execute.outputs.attempted_revision != ''
+        if: failure() && steps.execute.outputs.attempted_revision != ''
         env:
           ATTEMPTED: ${{ steps.execute.outputs.attempted_revision }}
           PREVIOUS: ${{ steps.inspect.outputs.rollback_revision }}

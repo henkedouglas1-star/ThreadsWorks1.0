@@ -131,17 +131,100 @@ test('Light Mode logo vector primary stops maintain strong contrast (>= 3.0:1) a
   }
 });
 
-test('Dark Mode palette tokens remain preserved without regression', () => {
-  assert.equal(darkVars['--bg-app'], '#09090b');
-  assert.equal(darkVars['--bg-card'], '#18181b');
-  assert.equal(darkVars['--bg-card-hover'], '#27272a');
-  assert.equal(darkVars['--bg-sidebar'], '#09090b');
-  assert.equal(darkVars['--bg-input'], '#09090b');
-  assert.equal(darkVars['--text-primary'], '#f4f4f5');
-  assert.equal(darkVars['--text-secondary'], '#d4d4d8');
-  assert.equal(darkVars['--text-muted'], '#a1a1aa');
-  assert.equal(darkVars['--brand-text'], '#c084fc');
+test('Dark Mode Brand System V2 palette tokens remain preserved without regression and meet WCAG AA contrast', () => {
+  assert.equal(darkVars['--bg-app'], '#080a10');
+  assert.equal(darkVars['--bg-card'], '#10131c');
+  assert.equal(darkVars['--bg-card-hover'], '#171b27');
+  assert.equal(darkVars['--bg-elevated'], '#171b27');
+  assert.equal(darkVars['--bg-sidebar'], '#0b0e16');
+  assert.equal(darkVars['--bg-input'], '#0c0f18');
+  assert.equal(darkVars['--text-primary'], '#f8fafc');
+  assert.equal(darkVars['--text-secondary'], '#a7b0c0');
+  assert.equal(darkVars['--text-muted'], '#8994a8');
+  assert.equal(darkVars['--brand-text'], '#a5b4fc');
+  assert.equal(darkVars['--brand-text-strong'], '#c7d2fe');
   assert.equal(darkVars['--status-active-text'], '#6ee7b7');
+
+  const darkSurfaces = ['--bg-app', '--bg-card', '--bg-card-hover', '--bg-elevated', '--bg-sidebar', '--bg-input'] as const;
+  const darkTextTokens = [
+    '--text-primary',
+    '--text-secondary',
+    '--text-muted',
+    '--brand-text',
+    '--brand-text-strong',
+    '--status-active-text',
+    '--status-success-text',
+    '--status-warning-text',
+    '--status-danger-text',
+    '--status-info-text',
+  ] as const;
+
+  for (const surface of darkSurfaces) {
+    const bgHex = darkVars[surface];
+    assert.ok(bgHex, `Missing Dark Mode surface token ${surface}`);
+    for (const textToken of darkTextTokens) {
+      const fgHex = darkVars[textToken];
+      assert.ok(fgHex, `Missing Dark Mode text token ${textToken}`);
+      const ratio = contrastRatio(fgHex, bgHex);
+      assert.ok(
+        ratio >= 4.5,
+        `Dark Mode contrast failure for ${textToken} (${fgHex}) on ${surface} (${bgHex}): ${ratio.toFixed(2)}:1 < 4.5:1`
+      );
+    }
+  }
+
+  const darkZincSurfaces = [darkVars['--zinc-950'], darkVars['--zinc-900'], darkVars['--zinc-850'], darkVars['--zinc-800']];
+  const darkZincTextTokens = ['--zinc-500', '--zinc-400', '--zinc-300', '--zinc-200', '--zinc-100', '--zinc-50'];
+  for (const bgHex of darkZincSurfaces) {
+    for (const token of darkZincTextTokens) {
+      const fgHex = darkVars[token];
+      assert.ok(fgHex, `Missing Dark Mode zinc token ${token}`);
+      const ratio = contrastRatio(fgHex, bgHex);
+      assert.ok(
+        ratio >= 4.5,
+        `Dark Mode zinc contrast failure for ${token} (${fgHex}) on ${bgHex}: ${ratio.toFixed(2)}:1 < 4.5:1`
+      );
+    }
+  }
+
+  const darkLogoStops = ['--logo-primary-0', '--logo-primary-1', '--logo-primary-2', '--logo-primary-3', '--logo-secondary-0', '--logo-secondary-1', '--logo-secondary-2'];
+  for (const stop of darkLogoStops) {
+    const hex = darkVars[stop];
+    assert.ok(hex, `Missing Dark Mode logo token ${stop}`);
+    const ratio = contrastRatio(hex, darkVars['--bg-sidebar']);
+    assert.ok(
+      ratio >= 3.0,
+      `Dark Mode logo stop ${stop} (${hex}) has insufficient contrast on ${darkVars['--bg-sidebar']}: ${ratio.toFixed(2)}:1 < 3.0:1`
+    );
+  }
+});
+
+test('Brand System V2 interactive gradients and focus indicators meet WCAG contrast requirements', () => {
+  const gradientTokens = ['--gradient-signature', '--gradient-ai', '--gradient-pro', '--gradient-creative'] as const;
+  for (const token of gradientTokens) {
+    const gradientValue = lightVars[token];
+    assert.ok(gradientValue, `Missing gradient token ${token}`);
+    const hexStops = gradientValue.match(/#[0-9a-fA-F]{6}/g) ?? [];
+    assert.ok(hexStops.length >= 2, `Expected at least 2 hex stops in ${token}`);
+    for (const stopHex of hexStops) {
+      const ratio = contrastRatio('#ffffff', stopHex);
+      assert.ok(
+        ratio >= 4.5,
+        `White text contrast failure on ${token} stop ${stopHex}: ${ratio.toFixed(2)}:1 < 4.5:1`
+      );
+    }
+  }
+
+  const focusRingMatch = cssContent.match(/:focus-visible\s*\{[\s\S]*?outline:\s*2px\s+solid\s+(#[0-9a-fA-F]{6})/i);
+  assert.ok(focusRingMatch, 'Missing explicit hex focus-visible outline color in src/index.css');
+  const focusHex = focusRingMatch[1];
+  for (const bgHex of [lightVars['--bg-card'], lightVars['--bg-sidebar'], darkVars['--bg-app'], darkVars['--bg-elevated']]) {
+    const ratio = contrastRatio(focusHex, bgHex);
+    assert.ok(
+      ratio >= 3.0,
+      `Focus ring ${focusHex} has insufficient non-text contrast on ${bgHex}: ${ratio.toFixed(2)}:1 < 3.0:1`
+    );
+  }
 });
 
 test('Key UI components use centralized semantic tokens and dark-scope protection where required', () => {

@@ -481,17 +481,17 @@ export default function CreateBestPostView({
                 <div className="p-3.5 rounded-xl border border-status-danger-border bg-status-danger-bg space-y-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-status-danger-text">
                     <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>Free Generation Limit Reached (150/150)</span>
+                    <span>Free Generation Limit Reached (15/15)</span>
                   </div>
                   <p className="text-xs text-status-danger-text">
-                    You've used all 150 Free AI content generations this month.
+                    You've used all 15 Free generated posts this month. No charge today. Your existing Pro subscription price begins after the trial. Cancel anytime.
                   </p>
                   <button
                     onClick={() => onNavigateToTab?.("pricing")}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 shadow-md transition cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Upgrade to Pro for Unlimited Generations</span>
+                    <span>Start your 7-day Pro trial</span>
                   </button>
                 </div>
               ) : (

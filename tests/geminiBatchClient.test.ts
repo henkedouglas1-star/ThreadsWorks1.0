@@ -39,3 +39,34 @@ test('gemini 3/4 standard and light calls default to ThinkingLevel.LOW while pre
  assert.equal(defaultCaptured.config.thinkingConfig?.thinkingLevel,'LOW');
  assert.equal(overrideCaptured.config.thinkingConfig?.thinkingLevel,'HIGH');
 });
+
+
+test('normalizes manually configured Gemini deadlines to the provider minimum', async()=>{
+ let captured:any;
+ const ai={models:{generateContent:async(params:any)=>{captured=params;return {text:'[]'};}}};
+ await callGenerateContentWithRetry(ai,{
+  strictContentGeneration:true,
+  optimizationTaskId:'GEMINI_MIN_TIMEOUT_REGRESSION',
+  contents:'unique minimum timeout regression test',
+  timeoutMs:3000,
+  config:{httpOptions:{timeout:3000}}
+ });
+ assert.equal(captured.config.httpOptions.timeout,10000);
+});
+
+test('fails locally before provider call when the batch deadline is below Gemini minimum', async()=>{
+ let calls=0;
+ const ai={models:{generateContent:async()=>{calls++;return {text:'[]'};}}};
+ await assert.rejects(
+  callGenerateContentWithRetry(ai,{
+   strictContentGeneration:true,
+   optimizationTaskId:'GEMINI_SHORT_DEADLINE_REGRESSION',
+   contents:'unique short deadline regression test',
+   timeoutMs:15000,
+   deadlineAtMs:Date.now()+3000,
+   config:{maxOutputTokens:1000}
+  }),
+  (error:any)=>error?.code==='DEADLINE_EXCEEDED' && error?.status===504
+ );
+ assert.equal(calls,0);
+});

@@ -7,13 +7,17 @@ import {
   SITE_NAME
 } from "../marketing/marketingRoutes";
 import PageShareButton from "./PageShareButton";
+import PublicFreeToolWidget from "./PublicFreeToolWidget";
+import { THREADSWORKS_PLAN_CONFIG } from "../config/threadsWorksPlans";
+import { getAppUpgradeConfig, getBundleEcosystemGroups } from "../config/upgradeRegistry";
+import { PlanComparison } from "./upgrade/PlanComparison";
 
 export interface PublicMarketingPageProps {
   route: PublicMarketingRoute;
   /** Optional SPA navigation handler (absent during build-time static pre-render) */
   onNavigate?: (path: string) => void;
   /** Connects directly to the existing AuthScreen signup/sign-in flow without inventing routes */
-  onOpenAuth?: (mode: "signin" | "signup") => void;
+  onOpenAuth?: (mode: "signin" | "signup", targetNext?: string) => void;
 }
 
 export default function PublicMarketingPage({
@@ -30,18 +34,25 @@ export default function PublicMarketingPage({
 
   const handleAuthAction = (
     e: React.MouseEvent<HTMLAnchorElement>,
-    mode: "signin" | "signup"
+    mode: "signin" | "signup",
+    targetNext?: string
   ) => {
     if (!onOpenAuth) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    onOpenAuth(mode);
+    onOpenAuth(mode, targetNext);
+  };
+
+  const handleStartProTrial = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    handleAuthAction(e, "signup", THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly);
   };
 
   const authHref = (mode: "signin" | "signup") =>
-    mode === "signup" ? "/create?auth=signup" : "/create";
+    mode === "signup" ? "/create?auth=signup" : "/create?auth=signin";
 
+  const proTrialHref = THREADSWORKS_PLAN_CONFIG.pro.upgradePathMonthly;
   const isHome = route.kind === "home";
+  const isPricing = route.kind === "pricing";
 
   return (
     <div
@@ -69,7 +80,7 @@ export default function PublicMarketingPage({
             </span>
           </a>
 
-          <nav aria-label="Primary" className="hidden md:flex items-center gap-6">
+          <nav aria-label="Primary" className="hidden md:flex items-center gap-5">
             {HEADER_NAV_ROUTES.map((item) => {
               const isActive = item.path === route.path;
               return (
@@ -86,6 +97,13 @@ export default function PublicMarketingPage({
                 </a>
               );
             })}
+            <a
+              href="/guides"
+              onClick={(e) => handleLinkClick(e, "/guides")}
+              className="text-sm font-medium text-zinc-400 hover:text-zinc-100 transition-colors"
+            >
+              Guides
+            </a>
           </nav>
 
           <div className="flex items-center gap-3">
@@ -131,6 +149,13 @@ export default function PublicMarketingPage({
                 </a>
               );
             })}
+            <a
+              href="/guides"
+              onClick={(e) => handleLinkClick(e, "/guides")}
+              className="whitespace-nowrap font-medium text-zinc-400 hover:text-zinc-200"
+            >
+              Guides
+            </a>
           </nav>
           <div className="ml-3 shrink-0 border-l border-zinc-800 pl-3">
             <PageShareButton />
@@ -181,18 +206,76 @@ export default function PublicMarketingPage({
                 </p>
               )}
 
-              <div className={isHome ? "mt-7 flex justify-center" : "mt-7"}>
-                <a
-                  href={authHref(route.kind === "legal" ? "signin" : "signup")}
-                  onClick={(e) =>
-                    handleAuthAction(e, route.kind === "legal" ? "signin" : "signup")
-                  }
-                  id="hero-primary-cta"
-                  className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
-                >
-                  {route.primaryCtaLabel}
-                </a>
+              <div className={isHome ? "mt-7 flex flex-wrap justify-center gap-3.5" : "mt-7 flex flex-wrap items-center gap-3.5"}>
+                {route.interactiveToolId ? (
+                  <>
+                    <a
+                      href="#free-generator-workspace"
+                      id="hero-primary-cta"
+                      className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
+                    >
+                      {route.primaryCtaLabel}
+                    </a>
+                    <a
+                      href={proTrialHref}
+                      onClick={handleStartProTrial}
+                      className="inline-flex items-center justify-center rounded-xl border border-purple-500/50 bg-purple-950/40 px-6 py-4 text-sm sm:text-base font-bold text-purple-200 hover:bg-purple-900/50 transition-colors"
+                    >
+                      {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
+                    </a>
+                  </>
+                ) : isPricing ? (
+                  <>
+                    <a
+                      href={proTrialHref}
+                      onClick={handleStartProTrial}
+                      id="hero-primary-cta"
+                      className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
+                    >
+                      {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
+                    </a>
+                    <a
+                      href={authHref("signup")}
+                      onClick={(e) => handleAuthAction(e, "signup")}
+                      className="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-6 py-4 text-sm sm:text-base font-bold text-zinc-100 hover:bg-zinc-800 transition-colors"
+                    >
+                      {THREADSWORKS_PLAN_CONFIG.free.ctaLabel}
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <a
+                      href={authHref(route.kind === "legal" ? "signin" : "signup")}
+                      onClick={(e) =>
+                        handleAuthAction(e, route.kind === "legal" ? "signin" : "signup")
+                      }
+                      id="hero-primary-cta"
+                      className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
+                    >
+                      {route.primaryCtaLabel}
+                    </a>
+                    {route.kind !== "legal" && (
+                      <a
+                        href={proTrialHref}
+                        onClick={handleStartProTrial}
+                        className="inline-flex items-center justify-center rounded-xl border border-purple-500/50 bg-purple-950/40 px-6 py-4 text-sm sm:text-base font-bold text-purple-200 hover:bg-purple-900/50 transition-colors"
+                      >
+                        {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
+                      </a>
+                    )}
+                  </>
+                )}
               </div>
+
+              {route.interactiveToolId && (
+                <div className="mt-8">
+                  <PublicFreeToolWidget
+                    toolId={route.interactiveToolId}
+                    onOpenAuth={onOpenAuth}
+                    onNavigate={onNavigate}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -450,36 +533,103 @@ export default function PublicMarketingPage({
 
             <div
               className={`mt-8 grid gap-6 ${
-                route.kind === "legal" ? "grid-cols-1" : "md:grid-cols-2"
+                route.kind === "legal" ? "grid-cols-1" : isPricing ? "grid-cols-1 lg:grid-cols-3" : "md:grid-cols-2"
               }`}
             >
-              {route.features.map((feature) => (
-                <article
-                  key={feature.heading}
-                  className="rounded-2xl border border-zinc-800/90 bg-zinc-950/80 p-6 sm:p-7"
-                >
-                  <h3 className="text-lg font-bold text-white leading-snug">
-                    {feature.heading}
-                  </h3>
-                  <p className="mt-3 text-sm leading-relaxed text-zinc-300">
-                    {feature.body}
-                  </p>
-                  {feature.highlights && feature.highlights.length > 0 && (
-                    <ul className="mt-4 space-y-2 border-t border-zinc-800/80 pt-4 text-sm text-zinc-300">
-                      {feature.highlights.map((item) => (
-                        <li key={item} className="flex items-start gap-2.5">
-                          <span
-                            aria-hidden="true"
-                            className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-purple-400"
-                          />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </article>
-              ))}
+              {route.features.map((feature, idx) => {
+                const isFreePricingCard = isPricing && idx === 0;
+                const isProPricingCard = isPricing && idx === 1;
+                const isBundlePricingCard = isPricing && idx === 2;
+                return (
+                  <article
+                    key={feature.heading}
+                    className={`min-w-0 break-words rounded-2xl border p-6 sm:p-7 flex flex-col justify-between gap-6 ${
+                      isProPricingCard
+                        ? "border-purple-500/60 bg-zinc-950/90"
+                        : "border-zinc-800/90 bg-zinc-950/80"
+                    }`}
+                  >
+                    <div>
+                      <h3 className="text-lg font-bold text-white leading-snug">
+                        {feature.heading}
+                      </h3>
+                      <p className="mt-3 text-sm leading-relaxed text-zinc-300">
+                        {feature.body}
+                      </p>
+                      {feature.highlights && feature.highlights.length > 0 && (
+                        <ul className="mt-4 space-y-2 border-t border-zinc-800/80 pt-4 text-sm text-zinc-300">
+                          {feature.highlights.map((item) => (
+                            <li key={item} className="flex items-start gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-purple-400"
+                              />
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {isBundlePricingCard && (
+                      <div className="space-y-3 border-t border-zinc-800 pt-4">
+                        <p className="text-xs font-bold uppercase tracking-wide text-zinc-400">Included Ecosystem Applications</p>
+                        {getBundleEcosystemGroups().map(group => (
+                          <div key={group.category} className="space-y-1">
+                            <h4 className="text-sm font-semibold text-zinc-100">{group.category}</h4>
+                            <ul className="flex flex-wrap gap-1.5">
+                              {group.apps.map(app => (
+                                <li key={app.id} className={`max-w-full rounded-md border px-2 py-1 text-xs ${app.availability === "Available" ? "border-emerald-700/50 text-emerald-300" : "border-zinc-700 text-zinc-400"}`}>
+                                  {app.name} — {app.availability}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                        <p className="text-xs leading-relaxed text-zinc-400">In Development applications are included when they launch, not available today.</p>
+                        <a
+                          href={authHref("signup")}
+                          onClick={(e) => handleAuthAction(e, "signup", "/pricing")}
+                          className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-purple-500/60 bg-purple-950/40 px-4 py-2.5 text-center text-sm font-bold text-purple-100 hover:bg-purple-900/50"
+                        >
+                          Explore ContentPaysBundle
+                        </a>
+                      </div>
+                    )}
+
+                    {isFreePricingCard && (
+                      <a
+                        href={authHref("signup")}
+                        onClick={(e) => handleAuthAction(e, "signup")}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-zinc-800 transition-colors"
+                      >
+                        {THREADSWORKS_PLAN_CONFIG.free.ctaLabel}
+                      </a>
+                    )}
+
+                    {isProPricingCard && (
+                      <div className="space-y-2">
+                        <a
+                          href={proTrialHref}
+                          onClick={handleStartProTrial}
+                          className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
+                        >
+                          {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
+                        </a>
+                        <p className="text-[11px] leading-snug text-zinc-400">
+                          {THREADSWORKS_PLAN_CONFIG.pro.trialDisclosure}
+                        </p>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
             </div>
+            {isPricing && (
+              <div className="mt-8 min-w-0">
+                <PlanComparison appConfig={getAppUpgradeConfig("threadsworks")} />
+              </div>
+            )}
           </section>
         )}
 
@@ -520,7 +670,7 @@ export default function PublicMarketingPage({
                 </ul>
 
                 <div
-                  className={`mt-8 flex flex-col sm:flex-row gap-4 ${
+                  className={`mt-8 flex flex-col sm:flex-row flex-wrap gap-4 ${
                     isHome ? "items-center justify-center" : "sm:items-center"
                   }`}
                 >
@@ -530,6 +680,13 @@ export default function PublicMarketingPage({
                     className="inline-flex items-center justify-center rounded-xl bg-purple-600 px-7 py-4 text-sm sm:text-base font-extrabold tracking-wide text-white hover:bg-purple-500 transition-colors shadow-lg shadow-purple-950/50"
                   >
                     {route.freePromo.ctaLabel}
+                  </a>
+                  <a
+                    href={proTrialHref}
+                    onClick={handleStartProTrial}
+                    className="inline-flex items-center justify-center rounded-xl border border-purple-500/50 bg-purple-950/40 px-6 py-4 text-sm sm:text-base font-bold text-purple-200 hover:bg-purple-900/50 transition-colors"
+                  >
+                    {THREADSWORKS_PLAN_CONFIG.pro.ctaLabel}
                   </a>
                   <a
                     href="/pricing"
@@ -668,6 +825,15 @@ export default function PublicMarketingPage({
                     </a>
                   </li>
                 ))}
+                <li>
+                  <a
+                    href="/guides"
+                    onClick={(e) => handleLinkClick(e, "/guides")}
+                    className="hover:text-white transition-colors"
+                  >
+                    Threads Guides
+                  </a>
+                </li>
               </ul>
             </div>
 

@@ -18,6 +18,8 @@ import {
 import ThreadsWorksLogo from "../ThreadsWorksLogo";
 import { useOptionalTheme } from "../../context/ThemeContext";
 import { useOptionalThreadsConnection } from "../../context/ThreadsConnectionContext";
+import { useOptionalAppEntitlements } from "../../context/AppEntitlementContext";
+import { resolveAppAccessState } from "../../config/upgradeRegistry";
 import {
   APP_HUB_FIRST_SALE_FEATURE,
   APP_HUB_SECTIONS,
@@ -66,6 +68,7 @@ export function AppHubLauncher({
 }: AppHubLauncherProps) {
   const { theme, toggleTheme } = useOptionalTheme();
   const { connected: threadsConnected } = useOptionalThreadsConnection();
+  const entitlementCtx = useOptionalAppEntitlements();
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectEntry, setInspectEntry] = useState<AppHubEntry | null>(null);
   const searchPlaceholder = useResponsiveViewportPlaceholder(
@@ -114,6 +117,7 @@ export function AppHubLauncher({
         key={entry.id}
         entry={entry}
         membershipState={resolveAppHubMembershipState(entry, entitlements)}
+        accessState={resolveAppAccessState(entry.id, entitlements ?? entitlementCtx?.entitlements, entitlementCtx?.usage)}
         isFavorite={preferences.favoriteIds.includes(entry.id)}
         customAriaLabel={customAriaLabel}
         badgeText={badgeText}
@@ -127,7 +131,7 @@ export function AppHubLauncher({
   return (
     <div className="space-y-6 text-left max-w-full overflow-x-hidden">
       {/* Compact Creator OS Header (Two-Row Mobile / Single-Row Desktop) */}
-      <header className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/90 p-3.5 sm:p-5 shadow-xs dark:shadow-none space-y-4 min-w-0 max-w-full">
+      <header className="rounded-2xl tw-surface-elevated tw-texture-dots p-3.5 sm:p-5 space-y-4 min-w-0 max-w-full">
         <ResponsiveBrandHeader
           testId="apphub-header"
           brand={<ThreadsWorksLogo variant="full" size="sm" showTagline={false} />}

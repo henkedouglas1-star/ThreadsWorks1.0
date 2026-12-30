@@ -54,6 +54,13 @@ import {
   updateProject,
   type ProductWorksAiProvider
 } from "./productworksService";
+import {
+  PRODUCTWORKS_TYPE_TEMPLATES,
+  auditProductQualityExpanded,
+  buildMarketplaceCoverSafeAreaSpec,
+  getProductWorksWorkerReadinessReport,
+  recordCoverRegenerationRequest
+} from "./productworksExpansionService";
 import { getRequestId, logStructuredError, logStructuredEvent } from "./structuredLogger";
 import type {
   ExportFormat,
@@ -448,6 +455,51 @@ export function createProductWorksRouter(
       return res.json({ success: true, product });
     } catch (err) {
       return handleRouteError(res, err, "Could not load product.");
+    }
+  });
+
+  // Prompt 18 — ProductWorks Expansion (reuses existing products/versions/exports)
+  router.get("/templates", (_req, res) => {
+    return res.json({ success: true, templates: PRODUCTWORKS_TYPE_TEMPLATES });
+  });
+
+  router.get("/worker-readiness", (_req, res) => {
+    return res.json({ success: true, workerReadiness: getProductWorksWorkerReadinessReport() });
+  });
+
+  router.get("/products/:id/cover-spec", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const product = await getProduct(db, caller.uid, req.params.id);
+      return res.json({ success: true, coverSpec: buildMarketplaceCoverSafeAreaSpec(product as any) });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not load cover specification.");
+    }
+  });
+
+  router.post("/products/:id/cover-spec", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const body = req.body || {};
+      const result = await recordCoverRegenerationRequest(db, caller.uid, req.params.id, {
+        headline: typeof body.headline === "string" ? body.headline : undefined,
+        subtitle: typeof body.subtitle === "string" ? body.subtitle : undefined,
+        badge: typeof body.badge === "string" ? body.badge : undefined,
+        requestImageRegen: body.requestImageRegen === true
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not update cover specification.");
+    }
+  });
+
+  router.post("/products/:id/quality-audit", async (req, res) => {
+    const caller = (req as any).caller as AuthedCaller;
+    try {
+      const product = await getProduct(db, caller.uid, req.params.id);
+      return res.json({ success: true, audit: auditProductQualityExpanded(product) });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not run quality audit.");
     }
   });
 

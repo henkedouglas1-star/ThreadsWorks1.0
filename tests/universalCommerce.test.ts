@@ -258,7 +258,7 @@ test("Centralized commerce catalog includes all 5 established plans with exact p
   const free = catalog.find(p => p.id === "free")!;
   assert.equal(free.monthlyCents, 0);
   assert.equal(free.ctaLabel, "Current Plan");
-  assert.equal(FREE_PLAN_ALLOWANCES.aiGenerationsPerMonth, 150);
+  assert.equal(FREE_PLAN_ALLOWANCES.aiGenerationsPerMonth, 15);
   assert.equal(FREE_PLAN_ALLOWANCES.scheduledPostsPerDay, 5);
   assert.equal(FREE_PLAN_ALLOWANCES.productWorksGenerationsPerMonth, 1);
 

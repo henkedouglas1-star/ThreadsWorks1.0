@@ -8,6 +8,8 @@ import Sidebar from "./components/Sidebar";
 import TopNav from "./components/TopNav";
 import { Sparkles, CircleIcon } from "lucide-react";
 import { ContentPersistenceProvider } from "./context/ContentPersistenceContext";
+import { AppEntitlementProvider } from "./context/AppEntitlementContext";
+import { UpgradeModal } from "./components/upgrade/UpgradeModal";
 import { PrivacyPolicyModal, TermsOfServiceModal } from "./components/LegalModals";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ThreadsConnectionProvider } from "./context/ThreadsConnectionContext";
@@ -87,7 +89,19 @@ import PricingView from "./components/PricingView";
 import PartnerHubView from "./components/PartnerHub/PartnerHubView";
 import InfluencerIntelligenceView from "./components/Influencer/InfluencerIntelligenceView";
 import PreviewEditionView from "./components/PreviewEditionView";
+const GrowthOperatorView = lazyWithRetry(() => import("./components/GrowthOperatorView"));
+const ArticleGeneratorView = lazyWithRetry(() => import("./components/ArticleGeneratorView"));
+const ArticleToAudioView = lazyWithRetry(() => import("./components/ArticleToAudioView"));
+const CreatorToolkitView = lazyWithRetry(() => import("./components/CreatorToolkitView"));
+const ThumbnailStudioView = lazyWithRetry(() => import("./components/ThumbnailStudioView"));
+const SocialVideoMakerView = lazyWithRetry(() => import("./components/SocialVideoMakerView"));
+const CreatorPhotoStudioView = lazyWithRetry(() => import("./components/CreatorPhotoStudioView"));
+const CampaignGeneratorView = lazyWithRetry(() => import("./components/CampaignGeneratorView"));
+const ContentRequestGeneratorView = lazyWithRetry(() => import("./components/ContentRequestGeneratorView"));
 import PublicMarketingPage from "./components/PublicMarketingPage";
+import PublicGuidePage from "./components/PublicGuidePage";
+import PublicBlogArticlePage from "./components/PublicBlogArticlePage";
+import PublicToolkitPage from "./components/PublicToolkitPage";
 import { ContentPaysUsLayout } from "./components/contentpaysus/ContentPaysUsLayout";
 import { ContentPaysUsHome } from "./components/contentpaysus/ContentPaysUsHome";
 import { ContentPaysUsLearn } from "./components/contentpaysus/ContentPaysUsLearn";
@@ -106,6 +120,19 @@ import {
   normalizeMarketingPath
 } from "./marketing/marketingRoutes";
 import {
+  GUIDES_HUB_META,
+  buildGuideStructuredData,
+  buildGuidesHubStructuredData,
+  getPublicGuideByPath,
+  isGuidesHubPath,
+  isPublicGuidePath
+} from "./marketing/guidesRegistry";
+import {
+  clearGuestPreservedDrafts,
+  loadGuestPreservedDrafts,
+  type GuestPreservedDraft
+} from "./utils/threadsToolUtils";
+import {
   buildAcademyStructuredData,
   getAcademyPublicRoute
 } from "./marketing/academyRoutes";
@@ -117,6 +144,32 @@ import {
 const urlToTab: Record<string, string> = {
   "/": "engine",
   "/create": "engine",
+  "/growth": "growth",
+  "/growth-operator": "growth",
+  "/article-generator": "article-generator",
+  "/dashboard/content": "article-generator",
+  "/seo-content-studio": "article-generator",
+  "/article-to-audio": "article-to-audio",
+  "/audio-studio": "article-to-audio",
+  "/article-audio": "article-to-audio",
+  "/creator-toolkit": "creator-toolkit",
+  "/monetize/creator-toolkit": "creator-toolkit",
+  "/my-toolkit": "creator-toolkit",
+  "/thumbnail-studio": "thumbnail-studio",
+  "/youtube-thumbnails": "thumbnail-studio",
+  "/thumbnails": "thumbnail-studio",
+  "/social-video-maker": "social-video-maker",
+  "/video-maker": "social-video-maker",
+  "/short-video": "social-video-maker",
+  "/creator-photo-studio": "creator-photo-studio",
+  "/photo-studio": "creator-photo-studio",
+  "/selfie-studio": "creator-photo-studio",
+  "/campaign-generator": "campaign-generator",
+  "/campaigns": "campaign-generator",
+  "/campaign-studio": "campaign-generator",
+  "/content-request-generator": "content-request-generator",
+  "/request-generator": "content-request-generator",
+  "/one-word-30-days": "content-request-generator",
   "/workspace": "apps",
   "/apps": "apps",
   "/dashboard": "apps",
@@ -185,6 +238,14 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
     if (resolved.entry?.id === "partner-hub") return "partner";
     if (resolved.entry?.id === "post-responder") return "responder";
     if (resolved.entry?.id === "messenger") return "messenger";
+    if (resolved.entry?.id === "article-generator") return "article-generator";
+    if (resolved.entry?.id === "article-to-audio") return "article-to-audio";
+    if (resolved.entry?.id === "creator-toolkit") return "creator-toolkit";
+    if (resolved.entry?.id === "thumbnail-studio") return "thumbnail-studio";
+    if (resolved.entry?.id === "social-video-maker") return "social-video-maker";
+    if (resolved.entry?.id === "creator-photo-studio") return "creator-photo-studio";
+    if (resolved.entry?.id === "campaign-generator") return "campaign-generator";
+    if (resolved.entry?.id === "content-request-generator") return "content-request-generator";
     return resolved.appTab;
   }
   return urlToTab[normalized] || "dashboard";
@@ -193,6 +254,15 @@ function resolveTabForLocation(pathname: string, search = "", hash = ""): string
 const tabToUrl: Record<string, string> = {
   engine: "/create",
   create: "/create",
+  growth: "/growth",
+  "article-generator": "/article-generator",
+  "article-to-audio": "/article-to-audio",
+  "creator-toolkit": "/creator-toolkit",
+  "thumbnail-studio": "/thumbnail-studio",
+  "social-video-maker": "/social-video-maker",
+  "creator-photo-studio": "/creator-photo-studio",
+  "campaign-generator": "/campaign-generator",
+  "content-request-generator": "/content-request-generator",
   responder: "/post-responder",
   messenger: "/messenger",
   apps: "/app-hub",
@@ -219,6 +289,42 @@ const tabMetadata: Record<string, { title: string; description: string }> = {
   engine: {
     title: "AI Threads Writer Workspace | ThreadsWorks",
     description: "Draft Meta Threads posts, multi-part threads, and opening hooks calibrated to your Creator Profile."
+  },
+  growth: {
+    title: "Growth Operator | ThreadsWorks",
+    description: "Daily guided growth mission: recommended content action, real conversation opportunities, AI reply drafts, follow-ups, and results."
+  },
+  "article-generator": {
+    title: "Article Generator & SEO Content Studio | ThreadsWorks",
+    description: "Generate, edit, validate, preview, publish, schedule, and repurpose SEO articles directly to threadsworks.com/blog."
+  },
+  "article-to-audio": {
+    title: "Article to Audio Studio | ThreadsWorks",
+    description: "Turn your written content into natural, professional audio in minutes with reusable show profiles and downloadable MP3/WAV episodes."
+  },
+  "creator-toolkit": {
+    title: "Creator Toolkit | ThreadsWorks",
+    description: "Publish a clean public recommendation page for affiliate tools, products, courses, and resources connected to ThreadsWorks content and analytics."
+  },
+  "thumbnail-studio": {
+    title: "YouTube Thumbnail Studio | ThreadsWorks",
+    description: "Turn any photo and video title into high-curiosity, truthful 16:9 YouTube thumbnails with deterministic text and alignment checks."
+  },
+  "social-video-maker": {
+    title: "Free Browser-Based Social Video Maker | ThreadsWorks",
+    description: "Turn one content idea into a short social video with scenes, captions, free browser motion effects, and a call to action."
+  },
+  "creator-photo-studio": {
+    title: "Creator Photo Studio — Selfie to Social Content | ThreadsWorks",
+    description: "Upload one photo and turn it into a branded visual and meaningful social content while preserving your identity."
+  },
+  "campaign-generator": {
+    title: "Campaign Generator | ThreadsWorks",
+    description: "Turn one idea into a complete campaign of posts, articles, images, conversations, and scheduled content."
+  },
+  "content-request-generator": {
+    title: "Content Request Generator — One Word to 30 Days | ThreadsWorks",
+    description: "Start with one word or rough idea and generate a 30-day content request calendar or structured ready-to-run request for any ThreadsWorks generator."
   },
   responder: {
     title: "Post Responder | ThreadsWorks",
@@ -281,11 +387,23 @@ function clearDynamicStructuredData() {
 function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, activeTab: string) {
   if (typeof document === "undefined") return;
   const normalizedPath = normalizeMarketingPath(pathname);
-  const publicRoute = getPublicMarketingRoute(normalizedPath);
+
+  // Public blog routes (/blog and /blog/:slug) manage their own SEO metadata, canonical URL,
+  // robots indexability, and Blog/BlogPosting JSON-LD via SSR + PublicBlogArticlePage.
+  // Never overwrite them with workspace metadata or noindex, regardless of authentication state.
+  if (normalizedPath === "/blog" || normalizedPath.startsWith("/blog/")) {
+    return;
+  }
+
+  const marketingRoute = getPublicMarketingRoute(normalizedPath);
+  // Guide pages use a separate registry and must stay indexable after hydration.
+  const guide = getPublicGuideByPath(normalizedPath);
+  const guideHub = isGuidesHubPath(normalizedPath);
+  const publicRoute = guide ?? (guideHub ? GUIDES_HUB_META : marketingRoute);
   const isLegal = normalizedPath === "/privacy" || normalizedPath === "/terms";
   const isPublicInfo = isContentPaysUsInfoPath(normalizedPath);
 
-  if (publicRoute && (!isAuthenticatedWorkspace || isLegal || isPublicInfo)) {
+  if (publicRoute && (guide || guideHub || !isAuthenticatedWorkspace || isLegal || isPublicInfo)) {
     const canonical = getCanonicalUrl(publicRoute.path);
     document.title = publicRoute.title;
     upsertMetaTag("name", "description", publicRoute.description);
@@ -300,7 +418,7 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
     canonicalLink.setAttribute("href", canonical);
 
     upsertMetaTag("property", "og:site_name", SITE_NAME);
-    upsertMetaTag("property", "og:type", "website");
+    upsertMetaTag("property", "og:type", guide ? "article" : "website");
     upsertMetaTag("property", "og:title", publicRoute.title);
     upsertMetaTag("property", "og:description", publicRoute.description);
     upsertMetaTag("property", "og:url", canonical);
@@ -313,7 +431,9 @@ function applyDocumentSeo(pathname: string, isAuthenticatedWorkspace: boolean, a
     upsertMetaTag("name", "twitter:image", DEFAULT_OG_IMAGE);
 
     clearDynamicStructuredData();
-    const schemas = buildStructuredDataForRoute(publicRoute);
+    const schemas = guide ? buildGuideStructuredData(guide)
+      : guideHub ? buildGuidesHubStructuredData()
+      : marketingRoute ? buildStructuredDataForRoute(marketingRoute) : [];
     schemas.forEach((schema, idx) => {
       const script = document.createElement("script");
       script.setAttribute("type", "application/ld+json");
@@ -915,7 +1035,7 @@ function MainApp() {
 
       // Scenario B: Direct code param found in the address bar (whole-window redirect flow)
       if (code) {
-        const cleanCode = String(code).trim();
+        const cleanCode = String(code).trim().replace(/#_$/, "");
         if (processedCodesRef.current.has(cleanCode)) {
           console.log("[OAUTH_HANDSHAKE] Skipping duplicate exchange request.");
           return;
@@ -925,7 +1045,7 @@ function MainApp() {
         let isResolvedSuccessfully = false;
         let returnDestination = "/analytics";
         try {
-          setHandshakeStatus("Surgically exchanging authorization code for long-lived access tokens...");
+          setHandshakeStatus("Verifying Threads account and exchanging authorization code...");
           
           const idToken = await user.getIdToken();
           const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -935,6 +1055,7 @@ function MainApp() {
 
           const response = await fetch("/api/threads/exchange-code", {
             method: "POST",
+            cache: "no-store",
             headers,
             body: JSON.stringify({ 
               code: cleanCode,
@@ -953,8 +1074,10 @@ function MainApp() {
             const hasInsights = grantedScopes.includes("threads_manage_insights");
             const hasPublish = grantedScopes.includes("threads_content_publish");
 
-            safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
-            safeSetLocalStorage(`threads_connected_username_${user.uid}`, data.threadsUsername || "threads_user");
+            if (data.threadsUsername && data.threadsUsername !== "threads_user") {
+              safeSetLocalStorage(`threads_is_connected_${user.uid}`, "true");
+              safeSetLocalStorage(`threads_connected_username_${user.uid}`, data.threadsUsername);
+            }
             safeRemoveLocalStorage("is_connected");
             safeRemoveLocalStorage("threads_connected_username");
 
@@ -992,8 +1115,21 @@ function MainApp() {
           } else {
             const errJson = await response.json().catch(() => ({}));
             const errorText = errJson.error || errJson.message || `HTTP ${response.status}`;
-            console.error("[OAUTH_HANDSHAKE_EXCHANGE_ERROR]", { status: response.status, details: errJson });
-            throw new Error(`Token exchange failed (${response.status}): ${errorText}`);
+            console.error("[OAUTH_HANDSHAKE_EXCHANGE_ERROR]", { status: response.status, code: errJson.code });
+            if (window.opener && window.opener !== window) {
+              try {
+                window.opener.postMessage({
+                  type: "THREADS_AUTH_ERROR",
+                  error: errorText,
+                  code: errJson.code,
+                  returnedUsername: errJson.returnedUsername,
+                  existingUsername: errJson.existingUsername
+                }, window.location.origin);
+                window.close();
+                return;
+              } catch (_) {}
+            }
+            throw new Error(errorText);
           }
         } catch (err: any) {
           console.error("Direct code exchange caught exception:", err);
@@ -1005,8 +1141,21 @@ function MainApp() {
         }
       }
 
-      // Scenario C: oauth_status query parameter from redirect completion
-      if (oauthStatus === "connected") {
+      // Scenario C: oauth_status query parameter from redirect completion / cancellation / error
+      if (oauthStatus === "cancelled" || oauthStatus === "error") {
+        const errorMessage = queryParams.get("error_message") || (oauthStatus === "cancelled" ? "Authorization cancelled" : "Connection failed");
+        if (window.opener && window.opener !== window) {
+          try {
+            window.opener.postMessage({
+              type: oauthStatus === "cancelled" ? "THREADS_AUTH_CANCELLED" : "THREADS_AUTH_ERROR",
+              error: errorMessage
+            }, window.location.origin);
+            window.close();
+            return;
+          } catch (_) {}
+        }
+        window.history.replaceState(null, "", window.location.pathname);
+      } else if (oauthStatus === "connected") {
         try {
           invalidateThreadsConnectionCache(user.uid);
           const verified = await checkThreadsConnection(user.uid, true);
@@ -1075,6 +1224,8 @@ function MainApp() {
     initGoogleAnalytics();
   }, []);
 
+  const [guestDrafts, setGuestDrafts] = useState<GuestPreservedDraft[]>(() => loadGuestPreservedDrafts());
+
   const lastTrackedPathRef = useRef<string | null>(null);
   useEffect(() => {
     if (currentPath && lastTrackedPathRef.current !== currentPath) {
@@ -1083,17 +1234,22 @@ function MainApp() {
         page_path: currentPath,
         page_title: document.title || "ThreadsWorks"
       });
+      if (currentPath === "/pricing") {
+        trackEvent("pricing_viewed", { page_path: "/pricing" });
+      }
     }
   }, [currentPath]);
 
   const publicMarketingRoute = getPublicMarketingRoute(currentPath);
+  const publicGuideArticle = getPublicGuideByPath(currentPath);
+  const isGuideRoute = isPublicGuidePath(currentPath);
   const isContentPaysUsPublicRoute = isContentPaysUsPublicPath(currentPath);
   const isContentPaysUsInfoRoute = isContentPaysUsInfoPath(currentPath);
   const activeScreen = resolveAppScreen({
     authStatus,
     user,
     handshakeStatus,
-    isPublicMarketingRoute: Boolean(publicMarketingRoute) || isContentPaysUsPublicRoute,
+    isPublicMarketingRoute: Boolean(publicMarketingRoute) || isGuideRoute || isContentPaysUsPublicRoute,
     authPortalMode,
   });
 
@@ -1171,7 +1327,7 @@ function MainApp() {
     let content = (
       <ContentPaysUsHome
         onNavigate={handlePublicNavigate}
-        onOpenAuth={(mode) => openAuthPortal(mode)}
+        onOpenAuth={(mode, targetNext) => openAuthPortal(mode, targetNext)}
         isAuthenticated={Boolean(user)}
       />
     );
@@ -1231,13 +1387,50 @@ function MainApp() {
     );
   }
 
+  // Educational Resource Center (/guides and /guides/*) renders publicly for both visitors and signed-in readers
+  if (isGuideRoute && authPortalMode === null) {
+    return (
+      <PublicGuidePage
+        article={publicGuideArticle}
+        onNavigate={handlePublicNavigate}
+        onOpenAuth={(mode) => openAuthPortal(mode)}
+      />
+    );
+  }
+
+  // Dynamic database-backed public blog (/blog and /blog/:slug) renders without authentication
+  if ((currentPath === "/blog" || currentPath.startsWith("/blog/")) && authPortalMode === null) {
+    const blogSlug = currentPath.startsWith("/blog/") ? currentPath.slice("/blog/".length) : undefined;
+    return (
+      <PublicBlogArticlePage
+        mode={blogSlug ? "article" : "index"}
+        slug={blogSlug}
+        onNavigate={handlePublicNavigate}
+        onOpenAuth={(mode) => openAuthPortal(mode)}
+      />
+    );
+  }
+
+  // Dynamic public Creator Toolkit (/toolkit/:handle and /@:handle/toolkit) renders without authentication
+  const publicToolkitMatch =
+    currentPath.match(/^\/toolkit\/([a-z0-9-]+)$/i) ||
+    currentPath.match(/^\/@([a-z0-9-]+)\/toolkit$/i);
+  if (publicToolkitMatch && authPortalMode === null) {
+    return (
+      <PublicToolkitPage
+        handle={publicToolkitMatch[1]}
+        onNavigate={handlePublicNavigate}
+      />
+    );
+  }
+
   // Public marketing routes render immediately for unauthenticated visitors (matching static pre-rendered HTML)
   if (activeScreen === "marketing" && publicMarketingRoute) {
     return (
       <PublicMarketingPage
         route={publicMarketingRoute}
         onNavigate={handlePublicNavigate}
-        onOpenAuth={(mode) => openAuthPortal(mode)}
+        onOpenAuth={(mode, targetNext) => openAuthPortal(mode, targetNext)}
       />
     );
   }
@@ -1256,7 +1449,7 @@ function MainApp() {
 
   // Not authenticated? Show the existing Sign In / Sign Up portal
   if (activeScreen === "auth" || !user) {
-    const canReturnToPublic = Boolean(publicMarketingRoute) || isContentPaysUsPublicRoute;
+    const canReturnToPublic = Boolean(publicMarketingRoute) || isGuideRoute || isContentPaysUsPublicRoute;
     return (
       <Suspense fallback={
         <div className={`flex min-h-screen flex-col items-center justify-center bg-bg-app text-text-primary ${theme}`}>
@@ -1284,6 +1477,7 @@ function MainApp() {
           }
           onSuccess={(authenticatedUser) => {
             notifyLoginSuccess(authenticatedUser);
+            setGuestDrafts(loadGuestPreservedDrafts());
             setAuthPortalMode(null);
           }}
         />
@@ -1305,6 +1499,60 @@ function MainApp() {
         onOpenPrivacy={() => setPrivacyOpen(true)}
         onOpenTerms={() => setTermsOpen(true)}
       />
+
+      {/* Preserved Guest Drafts Handoff Banner (shown when a visitor generated posts before signing up) */}
+      {guestDrafts.length > 0 && (
+        <div
+          id="guest-preserved-drafts-banner"
+          className="mx-auto mt-3 w-full max-w-7xl px-4 md:px-8 lg:px-10"
+        >
+          <div className="rounded-2xl border border-purple-500/35 bg-purple-500/10 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="font-bold text-text-primary">
+                Welcome! Your {guestDrafts.length} draft{guestDrafts.length === 1 ? "" : "s"} from the Free Generator {guestDrafts.length === 1 ? "is" : "are"} preserved below:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  clearGuestPreservedDrafts();
+                  setGuestDrafts([]);
+                }}
+                className="rounded-lg border border-border-primary bg-bg-card px-2.5 py-1 text-[11px] font-semibold text-text-secondary hover:text-text-primary cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {guestDrafts.slice(0, 3).map((draft) => (
+                <div key={draft.id} className="rounded-xl border border-border-primary bg-bg-card p-3 flex flex-col justify-between gap-2">
+                  <p className="whitespace-pre-wrap text-xs text-text-primary line-clamp-4">{draft.content}</p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof navigator !== "undefined" && navigator.clipboard) {
+                          navigator.clipboard.writeText(draft.content).catch(() => {});
+                        }
+                        trackEvent("content_copied", { tool_id: "guest_handoff_banner" });
+                      }}
+                      className="rounded-lg border border-border-primary px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:bg-bg-card-hover cursor-pointer"
+                    >
+                      Copy Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("calendar")}
+                      className="rounded-lg bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-purple-500 cursor-pointer"
+                    >
+                      Open Scheduler
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Non-destructive authorization error banner (preserves Firebase session without redirecting to login) */}
       {backendAuthError && (
@@ -1418,6 +1666,87 @@ function MainApp() {
               </div>
             )}
 
+            {activeTab === "growth" && (
+              <div className="animate-fade-in">
+                <GrowthOperatorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "article-generator" && (
+              <div className="animate-fade-in">
+                <ArticleGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "article-to-audio" && (
+              <div className="animate-fade-in">
+                <ArticleToAudioView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "creator-toolkit" && (
+              <div className="animate-fade-in">
+                <CreatorToolkitView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "thumbnail-studio" && (
+              <div className="animate-fade-in">
+                <ThumbnailStudioView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "campaign-generator" && (
+              <div className="animate-fade-in">
+                <CampaignGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "content-request-generator" && (
+              <div className="animate-fade-in">
+                <ContentRequestGeneratorView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "social-video-maker" && (
+              <div className="animate-fade-in">
+                <SocialVideoMakerView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
+            {activeTab === "creator-photo-studio" && (
+              <div className="animate-fade-in">
+                <CreatorPhotoStudioView
+                  profile={profile}
+                  onNavigateToTab={setActiveTab}
+                />
+              </div>
+            )}
+
             {activeTab === "analytics" && (
               <div className="animate-fade-in">
                 <AnalyticsView
@@ -1458,6 +1787,14 @@ function MainApp() {
         </div>
       </main>
       <MobileBottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      <UpgradeModal
+        onNavigateToPricing={(appId) => {
+          if (appId && typeof window !== "undefined") {
+            window.history.pushState(null, "", `/pricing?app=${encodeURIComponent(appId)}`);
+          }
+          setActiveTab("pricing");
+        }}
+      />
       <PrivacyPolicyModal isOpen={privacyOpen} onClose={() => setPrivacyOpen(false)} />
       <TermsOfServiceModal isOpen={termsOpen} onClose={() => setTermsOpen(false)} />
     </div>
@@ -1473,9 +1810,11 @@ export default function App() {
   return (
     <ThemeProvider>
       <ThreadsConnectionProvider>
-        <ContentPersistenceProvider>
-          <AppContent />
-        </ContentPersistenceProvider>
+        <AppEntitlementProvider>
+          <ContentPersistenceProvider>
+            <AppContent />
+          </ContentPersistenceProvider>
+        </AppEntitlementProvider>
       </ThreadsConnectionProvider>
     </ThemeProvider>
   );
@@ -1517,5 +1856,67 @@ function AppContent() {
     }
   }
 
-  return <MainApp />;
+  if (legalPath === "/connect") {
+    return (
+      <Suspense fallback={null}>
+        <LazyConnectIntegrationsPage
+          onNavigate={(targetPath) => {
+            if (window.location.pathname !== targetPath) {
+              window.history.pushState(null, "", targetPath);
+            }
+            setLegalPath(normalizeMarketingPath(targetPath));
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  const navigateRoot = (targetPath: string) => {
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+    setLegalPath(normalizeMarketingPath(targetPath));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (legalPath.startsWith("/share/")) {
+    const shareId = legalPath.slice("/share/".length);
+    return (
+      <Suspense fallback={null}>
+        <LazyPublicSharePreviewPage shareId={shareId} onNavigate={navigateRoot} />
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/support" || legalPath === "/admin/support") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazySupportPortalView
+            mode={legalPath === "/admin/support" ? "admin" : "customer"}
+            onNavigate={navigateRoot}
+          />
+        </div>
+      </Suspense>
+    );
+  }
+
+  return (
+    <>
+      <MainApp />
+      <Suspense fallback={null}>
+        <LazyAskThreadsWorksWidget
+          currentPath={legalPath}
+          isAuthenticated={Boolean(auth.currentUser)}
+          onNavigate={navigateRoot}
+        />
+      </Suspense>
+    </>
+  );
 }
+
+const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connect/ConnectIntegrationsPage"));
+const LazyPublicSharePreviewPage = React.lazy(() => import("./components/sharing/PublicSharePreviewPage"));
+const LazySupportPortalView = React.lazy(() => import("./components/support/SupportPortalView"));
+const LazyAskThreadsWorksWidget = React.lazy(() => import("./components/assistant/AskThreadsWorksWidget"));

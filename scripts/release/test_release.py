@@ -80,6 +80,149 @@ class ReleaseGuardsTest(unittest.TestCase):
         self.assertEqual(self.run_guard("production-traffic", args, serving="threadsworks-old"), (0, "threadsworks-old"))
         self.assertEqual(self.run_guard("production-traffic", args, serving="threadsworks-external"), (1, "threadsworks-external"))
 
+    def test_preview_workflow_invokes_replace_script_uncommented(self):
+        workflow = (ROOT / ".github/workflows/cloud-run-preview-deploy.yml").read_text(encoding="utf-8")
+        lines = [line.strip() for line in workflow.splitlines()]
+        self.assertIn("bash scripts/release/replace-preview-service.sh", lines)
+        self.assertTrue(any('ENV_UPDATES="$ENV_UPDATES"' in line for line in lines))
+        self.assertTrue(any('PROD_REVISION="${{ steps.baseline.outputs.prod_revision }}"' in line for line in lines))
+
+    def test_promote_workflow_accepts_verified_revision_image(self):
+        workflow = (ROOT / ".github/workflows/cloud-run-production-promote.yml").read_text(encoding="utf-8")
+        self.assertIn('"$candidate_image" != "$VERIFIED_REVISION_IMAGE"', workflow)
+        self.assertIn('VERIFIED_REVISION_IMAGE="$VERIFIED_REVISION_IMAGE" python3', workflow)
+        self.assertIn('if image not in allowed_images:', workflow)
+
+    def test_preview_replace_script_strips_template_revision_name(self):
+        script = (ROOT / "scripts/release/replace-preview-service.sh").read_text(encoding="utf-8")
+        self.assertIn('template_meta.pop("name", None)', script)
+
+    def test_auto_release_pr_guards_reject_draft_conflict_failed_ci_missing_label_and_emergency_stop(self):
+        fake_gh = r'''#!/usr/bin/env python3
+import json, os, sys
+case = os.environ["PR_CASE"]
+pr = {
+    "number": 200,
+    "state": "OPEN",
+    "isDraft": case == "draft",
+    "baseRefName": "main",
+    "headRepositoryOwner": {"login": "fork-user" if case == "fork" else "example"},
+    "mergeable": "CONFLICTING" if case == "conflict" else "MERGEABLE",
+    "mergeStateStatus": "DIRTY" if case == "conflict" else "CLEAN",
+    "labels": [] if case == "no_label" else [{"name": "auto-release"}],
+    "statusCheckRollup": [{"name": "ThreadsWorks validation", "conclusion": "FAILURE" if case == "failed_ci" else "SUCCESS"}],
+}
+print(json.dumps(pr))
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            gh_bin = work / "gh"
+            gh_bin.write_text(fake_gh)
+            gh_bin.chmod(0o755)
+            base_env = {
+                **os.environ,
+                "PATH": f"{work}:{os.environ['PATH']}",
+                "PR_NUMBER": "200",
+                "GITHUB_REPOSITORY": "example/repo",
+                "AUTO_RELEASE_EMERGENCY_STOP": "false",
+            }
+            # Eligible PR passes
+            ok = subprocess.run(
+                ["bash", "scripts/release/check-auto-release-pr.sh"],
+                cwd=ROOT, capture_output=True, text=True, timeout=5,
+                env={**base_env, "PR_CASE": "eligible"},
+            )
+            self.assertEqual(ok.returncode, 0)
+
+            # Ineligible PRs fail closed
+            for case in ("draft", "conflict", "failed_ci", "no_label", "fork"):
+                with self.subTest(case=case):
+                    res = subprocess.run(
+                        ["bash", "scripts/release/check-auto-release-pr.sh"],
+                        cwd=ROOT, capture_output=True, text=True, timeout=5,
+                        env={**base_env, "PR_CASE": case},
+                    )
+                    self.assertNotEqual(res.returncode, 0)
+
+            # Emergency stop halts even an eligible PR
+            halted = subprocess.run(
+                ["bash", "scripts/release/check-auto-release-pr.sh"],
+                cwd=ROOT, capture_output=True, text=True, timeout=5,
+                env={**base_env, "PR_CASE": "eligible", "AUTO_RELEASE_EMERGENCY_STOP": "true"},
+            )
+            self.assertNotEqual(halted.returncode, 0)
+
+    def test_smoke_check_passes_healthy_and_fails_broken_release(self):
+        fake_curl = r'''#!/usr/bin/env python3
+import os, sys
+out_idx = sys.argv.index("-o") + 1
+out_path = sys.argv[out_idx]
+url = sys.argv[-1]
+fail_mode = os.environ.get("SMOKE_FAIL", "")
+if fail_mode == "health" and url.endswith("/api/health"):
+    open(out_path, "w").write("error")
+    print("503", end="")
+else:
+    if url.endswith("/api/health"):
+        open(out_path, "w").write('{"status":"ok","revision":"rev-123"}')
+    elif url.endswith("/robots.txt"):
+        open(out_path, "w").write("User-agent: *\nSitemap: https://threadsworks.com/sitemap.xml\n")
+    elif url.endswith("/sitemap.xml"):
+        open(out_path, "w").write("<urlset></urlset>")
+    else:
+        open(out_path, "w").write("<html><title>ThreadsWorks</title></html>")
+    print("200", end="")
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            c = work / "curl"
+            c.write_text(fake_curl)
+            c.chmod(0o755)
+            env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}"}
+            ok = subprocess.run(
+                ["bash", "scripts/release/smoke-check.sh", "https://example.invalid", "rev-123"],
+                cwd=ROOT, capture_output=True, text=True, timeout=5, env=env,
+            )
+            self.assertEqual(ok.returncode, 0)
+            bad = subprocess.run(
+                ["bash", "scripts/release/smoke-check.sh", "https://example.invalid", "rev-123"],
+                cwd=ROOT, capture_output=True, text=True, timeout=5,
+                env={**env, "SMOKE_FAIL": "health"},
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+    def test_notify_release_writes_audit_json_without_fabricating_delivery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_file = Path(directory) / "audit.json"
+            res = subprocess.run(
+                ["python3", "scripts/release/notify-release.py"],
+                cwd=ROOT, capture_output=True, text=True, timeout=5,
+                env={
+                    **os.environ,
+                    "RELEASE_STATUS": "success",
+                    "RELEASE_STAGE": "production",
+                    "SOURCE_COMMIT": SHA,
+                    "RELEASE_NOTIFY_TO": "henkedouglas1@gmail.com",
+                    "RESEND_API_KEY": "",
+                    "RELEASE_SMTP_HOST": "",
+                    "RELEASE_AUDIT_FILE": str(audit_file),
+                },
+            )
+            self.assertEqual(res.returncode, 0)
+            data = json.loads(audit_file.read_text(encoding="utf-8"))
+            self.assertEqual(data["recipient"], "henkedouglas1@gmail.com")
+            self.assertEqual(data["notificationDelivery"], "not_configured")
+
+    def test_autonomous_workflows_enforce_concurrency_and_emergency_stop(self):
+        auto_merge = (ROOT / ".github/workflows/autonomous-auto-merge.yml").read_text(encoding="utf-8")
+        self.assertIn("AUTO_RELEASE_EMERGENCY_STOP", auto_merge)
+        self.assertIn("gh pr merge", auto_merge)
+        self.assertIn("--auto", auto_merge)
+
+        release_wf = (ROOT / ".github/workflows/autonomous-release-pipeline.yml").read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: false", release_wf)
+        self.assertIn("henkedouglas1@gmail.com", release_wf)
+
 
 if __name__ == "__main__":
     unittest.main()

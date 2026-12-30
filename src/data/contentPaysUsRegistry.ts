@@ -238,7 +238,7 @@ export const CONTENT_PAYS_US_APPS: EcosystemApp[] = [
     shortDescription:
       "Draft voice-preserved Meta Threads posts and multi-part threads, lock stronger opening hooks, manage your content library, track synced analytics, and schedule publishing via official Meta OAuth.",
     availability: "Available",
-    availabilityNote: "Live today on ThreadsWorks.com with 60 free posts/month (150 AI generations) and Pro unlimited plans.",
+    availabilityNote: "Live today on ThreadsWorks.com with 15 free generated posts/month and Pro unlimited plans (7-day free trial).",
     badgeColor: "text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-500/30",
     purpose:
       "Provide Meta Threads creators with a dependable AI writing studio, hook workspace, content library, and automated publishing calendar.",

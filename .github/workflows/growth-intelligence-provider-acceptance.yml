@@ -1,0 +1,80 @@
+name: Growth Intelligence provider acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+# No pull_request / pull_request_target trigger, deployment, or automatic merge.
+# The exact candidate is reviewed on main; a changed PR head fails closed.
+env:
+  GROWTH_CANDIDATE_SHA: '9c62012e3ab27bab40ddc3c0dbdbbc43aa333a8d'
+
+jobs:
+  live-provider-acceptance:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'henkedouglas1-star' &&
+      github.triggering_actor == 'henkedouglas1-star'
+    environment: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
+    concurrency:
+      group: growth-intelligence-provider-acceptance
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Require founder approval and verify the exact candidate CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/release/require-founder-approval.sh preview
+          gh api "repos/$GITHUB_REPOSITORY/pulls/182" |
+            jq -e --arg sha "$GROWTH_CANDIDATE_SHA" --arg repo "$GITHUB_REPOSITORY" \
+              '.state == "open" and .draft == true and .head.sha == $sha and .head.repo.full_name == $repo' >/dev/null
+          for workflow in threadsworks-validation.yml roadmap-validation.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GROWTH_CANDIDATE_SHA&event=pull_request&per_page=30" |
+              jq -e --arg sha "$GROWTH_CANDIDATE_SHA" \
+                'any(.workflow_runs[]?; .head_sha == $sha and .event == "pull_request" and .status == "completed" and .conclusion == "success")' >/dev/null
+          done
+          echo "Reviewed PR #182 candidate and successful CI verified: $GROWTH_CANDIDATE_SHA"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.GROWTH_CANDIDATE_SHA }}
+          path: acceptance-candidate
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Prepare only reviewed read-only source files (no npm scripts)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release/test_growth_provider_acceptance.py
+          python3 scripts/release/growth-provider-acceptance.py prepare
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+
+      - name: Run allowlisted provider checks without deploying
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release/growth-provider-acceptance.py run | tee -a "$GITHUB_STEP_SUMMARY"

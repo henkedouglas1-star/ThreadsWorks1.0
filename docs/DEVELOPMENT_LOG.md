@@ -1,8 +1,49 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 
+## Interactive creator guides · 2026-12-28
+
+Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
+
+## Discovery phase 1 · 2026-12-28 · PR #179
+
+Updated server.ts, src/marketing/marketingRoutes.ts and scripts/check_discovery.py. Production baseline found 39 public pages with readable HTML after redirects, three directory redirects and missing pricing offers. Simulated four crawler agents on three core pages. Generated offers passed a local comparison with production HTML and a wrong amount was detected. Level 1 full build and Level 2 full suite pending CI. Levels 3–6 unverified for this patch. No deployment. Next verify /tools, /academy and /guides directly return 200 on preview, then rerun python3 scripts/check_discovery.py after approved rollout. Check actual Google and Bing URL inspection reports separately.
+
+
 Permanent chronological log maintained across all AI and human development sessions.
 
 ---
+
+## Calendar and scheduling pages · 2026-12-28
+
+Updated four existing URLs for the planner, scheduler, automation guide and Buffer comparison. Fixed the planner link and clarified the seven-idea signup limit. Calendar render and nine frequency checks passed locally. Verify signup and copying in preview.
+
+## Session 18 — 2026-12-25 (Threads OAuth Credential Hardening — Live Validation Pending)
+
+### Production OAuth failure repair
+
+- Located the server-side short-lived and long-lived Threads token exchange in `server.ts` and extracted it into `server/threadsOAuth.ts`.
+- Removed the hardcoded/fallback Meta App Secret and legacy parent App ID behavior. The server now requires the production `THREADS_APP_SECRET` environment variable and accepts only T-Works App ID `2270750866796278`.
+- Preserved the approved scopes (`threads_basic`, `threads_content_publish`, `threads_manage_insights`) and the existing callback URL (`https://ThreadsWorks.com/auth/threads/callback`).
+- Added safe configuration, provider-error, and diagnostic handling that never returns or logs secret/token values.
+- Added OAuth exchange tests for success, missing secret, stale App ID, invalid credentials, and sensitive-value redaction. Production and preview promotion checks now refuse revisions missing the required OAuth variable names.
+
+### Validation
+
+- Focused OAuth tests: **5/5 PASS**
+- `npm run lint`: **PASS**
+- Full offline suite: **602/602 PASS** (`THREADSWORKS_TEST_OFFLINE=1 node --import tsx --test ...`)
+- Production build: **PASS** (Vite, prerender, esbuild, and `node --check dist/server.cjs`; the package wrapper's `tsx` IPC step is blocked by this sandbox's `EPERM` policy, so the same prerender step was run with Node's loader)
+- Live production OAuth exchange: **pending Cloud Run credential rotation/update and authenticated validation**
+
+### Required production action
+
+Update the Cloud Run production variable/secret named `THREADS_APP_SECRET` with the current Meta App Secret matching T-Works App ID `2270750866796278`. Rotate the Meta App Secret first because the old fallback was present in the prior source. Do not place the secret in GitHub source, browser-visible configuration, logs, or chat.
+
+---
+
+## ChatGPT guides · 2026-12-28
+
+Two guides cover Windsor.ai account linking and manual transfer of ChatGPT drafts to the ThreadsWorks calendar. Keep the distinction until native account linking and scheduling are verified. Check both guide URLs and setup links at preview.
 
 ## Session 1 — 2026-12-01 (Google Antigravity — Master Handoff, Phase 1 Audit & Phase 2 Persistent Memory)
 
@@ -369,11 +410,84 @@ Permanent chronological log maintained across all AI and human development sessi
     - HMAC-SHA256 `Stripe-Signature` verification with replay window rejects forged/tampered webhooks (`400`), deduplicates by `event.id`, grants single idempotent entitlement only after confirmed payment, handles failed/expired sessions without access, revokes active entitlements on refund/dispute (including out-of-order tombstones), and stores zero card details.
     - DeliveryWorks buyer library exposes purchase history and short-lived HMAC-signed expiring download tokens (`60–900s`, re-verifying live entitlement status on every download, zero public paid URLs) + seller-isolated fulfillment & buyer support/refund workflow.
   - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **493/493 PASS** (`tests/paidMarketplacePrompt17.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `test_controller.py` **8/8 PASS**.
+- **PR #135 & PR #134 Reconciliation (2026-12-03):**
+  - Reconciled merged PR #135 (Meta Business Verification legal operator in footer/Privacy/Terms) cleanly into `roadmap/v2.1-integration` (`2d509fa`).
+  - Independently audited PR #134 (`fix/core-threads-oauth-scopes`): confirmed `graph.threads.net/debug_token` + `TH|<APP_ID>|<APP_SECRET>` against official Meta Threads API docs; fixed callback open-redirect/unsigned-state (`sanitizeOAuthOrigin` + HMAC-SHA256 signed state) and Firestore dotted-key `.set({ merge: true })` bug (`tokenMetadata` nested map); reconciled `main` (PR #135); validated (`487/487` tests PASS, CI `validate` & `roadmap` PASS) and marked PR #134 ready for founder review (`416b532`).
+- **Prompt 19 — FunnelWorks (`engineering_complete`):**
+  - Created `server/funnelPagesService.ts`, `server/funnelPagesRoutes.ts`, `src/components/ecosystem/FunnelWorksModule.tsx`, mounted `/api/ecosystem/funnel-pages` (public) & `/api/ecosystem/funnels` (authenticated) in `server/ecosystemRoutes.ts`, and wired `case "funnelworks":` in `ContentPaysUsUnifiedWorkspace.tsx`:
+    - Editable landing page, lead magnet, thank-you, and draft follow-up sequence templates with unique immutable slugs, revision history, XSS-safe sanitization, and mobile-friendly responsive HTML preview (`viewport`, `44px` touch targets, `16px` inputs).
+    - Minimal consent-logged lead capture deduplicated into canonical `crm_contacts`, honeypot + per-visitor/per-page rate limits, owner-only lead isolation (`403`), permanent unsubscribe/suppression honored across resubmissions, honest disabled/test email provider status (`liveSendsEnabled: false`), and truthful stats (`pageViews: null`, `conversionRate: null`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **504/504 PASS** (`tests/funnelworksPrompt19.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 20 — Content Intelligence (`engineering_complete`):**
+  - Created `server/contentIntelligenceService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/content-intelligence/templates`, `/content-intelligence/campaigns`, `/content-intelligence/quality-feedback`, `/content-intelligence/campaigns/:id/image-attempt`):
+    - Goal-driven weekly plans & reusable campaign templates with deterministic `idempotencyKey` deduplication (`autoScheduled: false`, `deliveryMode: "draft_only"`).
+    - Shared Intelligence integration strictly honoring `optedOutAll`/`optedOutApp` and topic exclusions.
+    - Subjective content quality feedback (`specificity`, `usefulness`, `voice`, `variety`, `hooks`, `cta`) explicitly separated from measured analytics (`measuredPerformance: null`, zero fake virality scores).
+    - Centralized per-channel constraint checking (Threads 500-char parts, optional Instagram draft-only with `externalPublishingSupported: false`, X 280, LinkedIn 3000) and reusable brand art prompts with album reuse & bounded image/retry caps (`429` on cap breach, `403` owner isolation).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **509/509 PASS** (`tests/contentIntelligencePrompt20.test.ts` 5/5) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+
 
 ### Verified release automation reconciliation
 
 Recovered the original local implementation and integrated its publishing, freshness, and rollback safeguards into the existing West1 preview and production workflows. The release path remains disabled by default and retains both founder approval gates. Resolved dependency audit findings using compatible lockfile updates and scoped Firestore gRPC and Express query-parser overrides. See [Verified Cloud Run release](VERIFIED_CLOUD_RUN_RELEASE.md) for setup and recovery.
 
-### Supervised development queue
+### Threads analytics sync and disconnect
 
-Audited current main and retained the existing roadmap, protected release workflows, and structured runtime logging. Added read-only issue prioritization and a bot-only atomic claim for one approved issue at a time. Reconciled the first supervised patch, PR #138, with its passing CI and pending authenticated preview retest.
+Preview QA found a generic sync transport error and a disconnect that did not persist. Disconnect now removes both credential records in one authenticated batch, and connection verification treats a confirmed missing connection as authoritative. Analytics honors its post limit, bounds Meta requests, and distinguishes temporary failures from missing Insights permission. Authenticated preview retesting remains pending.
+- **Prompt 21 — DemandWorks & TopicSniper (`engineering_complete`):**
+  - Created `server/demandTopicService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/demand/opportunities`, `/demand/opportunities/:id`, `/demand/opportunities/:id/outreach-draft`):
+    - Honest empty external-source state (`scrapingDisabled: true`, manual input fallback).
+    - Opportunity records strictly separating observed evidence from inferred intent signals, with explainable relevance/freshness ranking (zero fabricated purchase probability) and automatic stale evidence labeling (> 14 days).
+    - Per-user URL/text deduplication, keyword exclusions, search/filter/save/dismiss, owner isolation (`403`), rate limiting (`429`), draft-only contextual replies (`sent: false`), and optional explicit CRM promotion into canonical `crm_contacts`.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **523/523 PASS** (`tests/demandTopicPrompt21.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 22 — Analytics & GrowthWorks (`engineering_complete`):**
+  - Created `server/analyticsGrowthService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/analytics-growth/snapshots-24h`, `/analytics-growth/alert-preferences`, `/analytics-growth/experiments`):
+    - Normalized nullable post metrics (missing provider values stay `null`, never `0`) and honest dashboard summary with sample-size and non-causation disclaimers (`attributedRevenuePerPost: null`).
+    - Idempotent 24-hour post performance snapshots handling revoked tokens (`reauthorization_required`) and rate limits (`retryAfterSeconds`) with zero extra publish calls.
+    - Opt-in (`alertsEnabled: false` by default), deduplicated high-performer alerts and First-Sale-linked user growth experiments.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **526/526 PASS** (`tests/analyticsGrowthPrompt22.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 23 — Connected Application Workflows (`engineering_complete`, Milestone 18–23):**
+  - Created `server/connectedWorkflowsService.ts`, mounted 3 authenticated routes in `server/ecosystemRoutes.ts` (`/workflows/handoffs`, `/workflows/handoffs/:id/:action`):
+    - Versioned typed cross-app handoff envelope (`schemaVersion: 1`) preserving `sourceAppId`, `destinationAppId`, `projectId`, `entityType`, `entityId`, `entityVersion`, `contextSourceIds`, `actorUserId`, and `idempotencyKey`.
+    - Strictly draft-by-default (`deliveryMode: "draft_only"`, rejecting `autoPublishExternal: true` with `403`), canonical alias deep-link resolution, shared project activity history, destination owner isolation (`403`), and retry/cancel recovery state machine.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **528/528 PASS** (`tests/connectedWorkflowsPrompt23.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 24 — Academy (`engineering_complete`):**
+  - Created `server/academyProgressService.ts`, mounted `/academy-v2/paths` and `/academy-v2/lessons/:lessonId/complete` in `server/ecosystemRoutes.ts`, preserving existing `src/data/academy.ts` courses untouched:
+    - First-sale-staged lessons with canonical `/apps/*` assignment deep links, cross-device progress persistence (`academy_user_progress/{userId}`), server-side entitlement checks (`free`/`pro`/`club`/`bundle`/`owner`), and explicit `countsAsVerifiedSale: false` separation.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **530/530 PASS** (`tests/academyPrompt24.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 25 — Community (`engineering_complete`):**
+  - Created `server/communitySafetyService.ts`, mounted 7 authenticated routes in `server/ecosystemRoutes.ts` (`/community-v2/posts*`, `/community-v2/safety`, `/community-v2/posts/:id/report`, `/community-v2/moderation/reports/:reportId/review`):
+    - Explicit visibility (`public`/`members`/`private_group`) stripping private emails from public display names, blocking private drafts, and enforcing `404`/`403` on deleted/private posts.
+    - Per-user block/mute controls, report queue that never auto-sanctions (`autoSanctioned: false`), role-gated audited moderator review, spam rate limits (`429`), and opt-in deduplicated notifications.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **532/532 PASS** (`tests/communityPrompt25.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 26 — Partner Hub & AffiliateWorks (`engineering_complete`):**
+  - Created `server/partnerAffiliateService.ts`, mounted `/partner-v2/earnings` and `/partner-v2/attribution` in `server/ecosystemRoutes.ts`:
+    - Unified idempotent first-touch attribution requiring explicit consent and blocking self-referrals (`400`) & hijack replays.
+    - Verified-billing-only sandbox commission calculation reading approved config rate (never hardcoding new percentages), clean refund reversals (`status: "reversed"`), strict partner data isolation (`403`), and zero automatic payout execution (`payoutExecutionEnabled: false`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **534/534 PASS** (`tests/partnerAffiliatePrompt26.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 27 — Unified Account & Mobile Experience (`engineering_complete`):**
+  - Created `server/accountPreferencesService.ts`, mounted `/account/preferences`, `/account/preferences/migrate`, and `/account/pwa-auth-audit` in `server/ecosystemRoutes.ts`:
+    - Cross-device preferences (`theme`, `favoriteAppIds`, `recentAppIds`, `timezone`, opt-in `notifications`) with non-destructive local migration & version-conflict merging, strict owner isolation (`403`), safe auth return-path validation, and honest PWA device OAuth status (`installedPwaDeviceOAuthVerified: false`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **536/536 PASS** (`tests/accountMobilePrompt27.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 28 — AutomationWorks (`engineering_complete`, Milestone 24–28):**
+  - Created `server/automationEngineService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/automations-v2/templates`, `/automations-v2/rules`, `/automations-v2/rules/:id/status`, `/automations-v2/rules/:id/trigger`):
+    - Versioned rules (`schemaVersion: 1`), 4 safe default templates with zero external side effects, default-off external publish/send/payment actions (`403 external_action_disabled`), duplicate trigger idempotency, pause/disable enforcement (`409`), bounded retries (max 3) transitioning to visible `dead_letter` state, and timezone-aware daily budgets (`429`).
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **538/538 PASS** (`tests/automationworksPrompt28.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 29 — MeetingWorks & TeamWorks (`engineering_complete`):**
+  - Created `server/meetingTeamService.ts`, mounted 7 authenticated routes in `server/ecosystemRoutes.ts` (`/meeting-team/media-status`, `/meeting-team/workspaces*`, `/meeting-team/meetings*`):
+    - Links/agenda/notes/tasks workflow with honestly disabled WebRTC media status (`liveWebRtcMediaEnabled: false`), explicit participant recording consent (`403 recording_consent_required` when unconsented), clearly labeled editable AI summaries (`aiGenerated: true`), and least-privilege TeamWorks roles (`owner`/`admin`/`member`/`viewer`) with invite/revoke/audit and zero implicit access to personal memory or billing.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **540/540 PASS** (`tests/meetingTeamPrompt29.test.ts` 2/2) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 30 — FinanceWorks (`engineering_complete`):**
+  - Created `server/financeLedgerService.ts`, mounted `/finance-v2/summary`, `/finance-v2/entries`, and `/finance-v2/entries/:id/correct` in `server/ecosystemRoutes.ts`:
+    - Owner-only ledger separating revenue, expenses, refunds, fees, and payouts per ISO currency & `YYYY-MM` period, deduplicating external Stripe events, preserving immutable correction history, tracking pending vs settled & actuals vs estimates, enforcing `403` across accounts, and preventing public-profile or default AI-context leakage.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **541/541 PASS** (`tests/financeworksPrompt30.test.ts` 1/1) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS**.
+- **Prompt 31 — AdsWorks & Final Roadmap Audit (`engineering_complete`, Milestone 29–31):**
+  - Created `server/adsWorksService.ts`, mounted 4 authenticated routes in `server/ecosystemRoutes.ts` (`/ads-v2/provider-status`, `/ads-v2/drafts`, `/ads-v2/drafts/:id`, `/ads-v2/metrics/normalize`):
+    - Editable campaign briefs, ad copy, and creative variants (`status: "draft"`, `liveLaunched: false`, `spendExecutedCents: 0`), sensitive protected-class targeting guard (`422`), default-off live ad launch/spend (`403 live_ad_spend_disabled`), read-only authorized metrics normalization with attribution windows, missing-permission clarity, and token-revocation handling.
+    - Final roadmap audit verified all 18 Prompts (14–31) regression test suites present and passing.
+  - Validation: `npm run lint` PASS · `test:auth` 23/23 · `test:voice` 13/13 · `npm test` **544/544 PASS** (`tests/adsworksPrompt31.test.ts` 3/3) · `npm run build` & `node --check dist/server.cjs` PASS · `npm run test:layout` **56/56 PASS** · `python3 scripts/roadmap/test_controller.py` PASS.
+
+
+## Creator acquisition pages · 2026-12-28
+
+Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.
