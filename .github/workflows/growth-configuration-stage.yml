@@ -1,0 +1,46 @@
+name: Stage Growth configuration (zero traffic)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloud-run-threadsworks-us-west1
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'henkedouglas1-star' &&
+      github.triggering_actor == 'henkedouglas1-star'
+    environment: preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Enforce founder approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release/require-founder-approval.sh preview
+      - name: Test staging safety and inventory redaction
+        run: |
+          python3 scripts/release/test_growth_config_inventory.py
+          python3 scripts/release/test_stage_growth_config.py
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: studio-6594275665-9cb0f
+          workload_identity_provider: projects/509495617419/locations/global/workloadIdentityPools/contentpaysus-github/providers/github-actions
+          service_account: contentpaysus-deployer@studio-6594275665-9cb0f.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Stage only the owner-confirmed references and article inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release/stage_growth_config.py | tee -a "$GITHUB_STEP_SUMMARY"

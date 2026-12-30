@@ -1142,7 +1142,7 @@ export function createEcosystemRouter(db: Firestore, auth: Auth, bucketName?: st
       return res.status(429).json({ error: "Rate limit exceeded. Please wait a minute before running more AI tools." });
     }
 
-    // Enforce monthly generation quota (Pro = unlimited, Free = 150/month)
+    // Enforce monthly generation quota (Pro = unlimited, Free = 15/month)
     // A paid Bundle grants unlimited generations for included ecosystem tools.
     // Club alone does not waive the application generation allowance.
     // Preserve existing Free/ThreadsWorks Pro policy until the scoped rollout is complete.

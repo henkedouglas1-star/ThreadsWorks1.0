@@ -12,6 +12,7 @@
  */
 
 import { summarizeDraftForLedger, type AngleLedgerEntry } from "./writeDiversityEngine";
+import type { TopReplyExemplar } from "./viralContentEngine";
 
 export interface GenerationIntelligenceSnapshot {
   schemaVersion: number;
@@ -35,6 +36,8 @@ export interface GenerationIntelligenceSnapshot {
   recentClosings: string[];
   recentCTAs: string[];
   recentAngleLedger?: AngleLedgerEntry[];
+  topReplyExemplars?: TopReplyExemplar[];
+  voiceSamples?: string[];
   topPerformingTopics: string[];
   topPerformingStructures: string[];
   performanceInsights: {

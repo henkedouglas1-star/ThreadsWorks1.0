@@ -105,7 +105,21 @@ export interface CommerceEntitlementsSummary {
   isBundleSubscriber: boolean;
   isClubSubscriber: boolean;
   isProSubscriber: boolean;
+  isTrialingPro?: boolean;
+  proTrialEligible?: boolean;
   mode: "live" | "test" | "free";
+}
+
+export interface CommerceUsageSnapshot {
+  periodKey: string;
+  postsUsed: number;
+  postsLimit: number;
+  postsRemaining: number;
+  postsPercentage: number;
+  isUnlimited: boolean;
+  resetDateIso: string;
+  scheduledPostsPerDayLimit: number;
+  productWorksFreeLimit: number;
 }
 
 export interface CommerceAccountSnapshot {
@@ -117,6 +131,7 @@ export interface CommerceAccountSnapshot {
   freeAllowances: FreePlanAllowances;
   overlapWarning: CommerceOverlapWarning | null;
   hasBillingPortal: boolean;
+  usage?: CommerceUsageSnapshot;
 }
 
 export interface CheckoutSessionStatusResponse {
@@ -125,4 +140,7 @@ export interface CheckoutSessionStatusResponse {
   planId: string | null;
   active: boolean;
   message: string;
+  amountPaidCents?: number;
+  currency?: string;
+  isTrialStart?: boolean;
 }

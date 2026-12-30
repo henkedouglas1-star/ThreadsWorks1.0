@@ -49,10 +49,8 @@ test("all public marketing routes have unique SEO titles, descriptions, and cano
   const descriptions = new Set<string>();
   const paths = new Set<string>();
 
-  // 14 intended public indexable routes:
-  // /, /how-to-start, /applications, /learn, /about, /productworks, /ai-threads-post-generator,
-  // /threads-hook-generator, /threads-scheduler, /content-ideas, /pricing, /privacy, /terms
-  assert.equal(PUBLIC_MARKETING_ROUTES.length, 14);
+  // 23 original routes plus the writing challenge and Windsor.ai comparison.
+  assert.equal(PUBLIC_MARKETING_ROUTES.length, 25);
 
   for (const route of PUBLIC_MARKETING_ROUTES) {
     assert.ok(!paths.has(route.path), `Duplicate route path: ${route.path}`);
@@ -91,8 +89,9 @@ test("homepage renders customer-outcome hero, connected journey, ThreadsWorks fr
     html,
     /Create · Organize · Publish/
   );
-  assert.match(html, /60 FREE POSTS EVERY MONTH ON THREADSWORKS\./);
-  assert.match(html, /GET STARTED FREE/);
+  assert.match(html, /15 FREE GENERATED POSTS EVERY MONTH ON THREADSWORKS\./);
+  assert.match(html, /Get Started Free/);
+  assert.match(html, /Start your 7-day Pro trial/);
 
   // 8-stage connected journey + origin story + mission
   assert.match(html, /Learn → Identify → Build → Attract → Connect → Sell → Deliver → Grow/);
@@ -127,10 +126,10 @@ test("homepage renders customer-outcome hero, connected journey, ThreadsWorks fr
   assert.ok(turnIdeasSection.length > 0, "Turn Ideas Into Posts section must exist");
   assert.ok(!/Attention,\s*Trust,\s*(?:or|and)\s*Sales/i.test(turnIdeasSection));
 
-  // Free plan matches verified live backend limit (150 monthly generations / 5 daily scheduled posts)
-  assert.equal(FREE_MONTHLY_GENERATION_LIMIT, 150);
-  assert.match(html, /60 FREE POSTS\. EVERY MONTH\./);
-  assert.match(html, /150 free AI generations every month/);
+  // Free plan matches verified live backend limit (15 monthly generated posts / 5 daily scheduled posts)
+  assert.equal(FREE_MONTHLY_GENERATION_LIMIT, 15);
+  assert.match(html, /15 FREE GENERATED POSTS\. EVERY MONTH\./);
+  assert.match(html, /15 free generated posts every month/);
   assert.match(html, /Up to 5 scheduled Meta Threads posts per day/);
 });
 
@@ -210,14 +209,29 @@ test("pre-rendered public HTML has exactly one H1, indexable robots, valid JSON-
     const ldScripts = [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)];
     assert.ok(ldScripts.length >= 2, `Route ${route.path} must include structured data JSON-LD`);
 
+    let pricedApps = 0;
     for (const match of ldScripts) {
       const parsed = JSON.parse(match[1]);
       assert.equal(parsed["@context"], "https://schema.org");
       // Ensure zero invented ratings, reviews, or inaccurate $19 prices
       assert.equal(parsed.aggregateRating, undefined);
       assert.equal(parsed.review, undefined);
-      assert.equal(parsed.offers, undefined);
+      if (route.path === "/pricing" && parsed["@type"] === "SoftwareApplication") {
+        pricedApps++;
+        assert.equal(parsed.name, "ThreadsWorks");
+        assert.deepEqual(parsed.offers.map((offer: any) => {
+          assert.equal(offer["@type"], "Offer");
+          assert.equal(offer.url, SITE_ORIGIN + "/pricing");
+          assert.equal(offer.priceCurrency, "USD");
+          assert.equal(offer.priceSpecification.price, offer.price);
+          assert.equal(offer.priceSpecification.priceCurrency, "USD");
+          return [offer.price, offer.priceSpecification.unitText, offer.priceSpecification.billingDuration];
+        }), [[0, "month", "P1M"], [7, "month", "P1M"], [59, "year", "P1Y"], [100, "month", "P1M"]]);
+      } else {
+        assert.equal(parsed.offers, undefined);
+      }
     }
+    assert.equal(pricedApps, route.path === "/pricing" ? 1 : 0);
 
     const schemas = buildStructuredDataForRoute(route);
     assert.equal(schemas.length, ldScripts.length);
@@ -243,7 +257,7 @@ test("sitemap.xml and robots.txt include only public indexable routes and disall
     "/creator-profile",
     "/todays-plan",
     "/apps",
-    "/create",
+    "/growth",
     "/calendar",
     "/analytics",
     "/profile",
@@ -262,11 +276,16 @@ test("sitemap.xml and robots.txt include only public indexable routes and disall
   assert.match(robots, /Sitemap: https:\/\/threadsworks\.com\/sitemap\.xml/);
 });
 
-test("all internal navigation and related links resolve to valid public marketing routes", () => {
-  const validPaths = new Set(PUBLIC_MARKETING_ROUTES.map((r) => r.path));
+test("all internal navigation and related links resolve to valid public marketing routes", async () => {
+  const { GUIDES_HUB_META, PUBLIC_GUIDE_ARTICLES } = await import("../src/marketing/guidesRegistry");
+  const validPaths = new Set([
+    ...PUBLIC_MARKETING_ROUTES.map((r) => r.path),
+    GUIDES_HUB_META.path,
+    ...PUBLIC_GUIDE_ARTICLES.map((g) => g.path)
+  ]);
   assert.deepEqual(
     HEADER_NAV_ROUTES.map((r) => r.path),
-    ["/productworks", "/ai-threads-post-generator", "/threads-scheduler", "/content-ideas", "/pricing"]
+    ["/create", "/tools", "/threads-scheduler", "/content-ideas", "/pricing"]
   );
   for (const navItem of HEADER_NAV_ROUTES) {
     assert.ok(validPaths.has(navItem.path));

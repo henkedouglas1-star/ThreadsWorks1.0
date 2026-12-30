@@ -278,6 +278,10 @@ export async function createBillingCheckoutSession(
   const customerId = await resolveExistingCustomerId(db, stripe, userId, userEmail, isLive);
 
   const checkoutMode = isRecurring ? "subscription" : "payment";
+  const isThreadsWorksPro = plan.id === "threadsworks-pro";
+  const trialEligible =
+    isRecurring && isThreadsWorksPro ? await isUserEligibleForProTrial(db, userId) : false;
+
   const successSep = safeSuccessUrl.includes("?") ? "&" : "?";
   const sessionParams: Record<string, any> = {
     payment_method_types: ["card"],
@@ -288,6 +292,15 @@ export async function createBillingCheckoutSession(
         quantity: 1,
       },
     ],
+    after_expiration: {
+      recovery: {
+        enabled: true,
+        allow_promotion_codes: false,
+      },
+    },
+    consent_collection: {
+      promotions: "auto",
+    },
     success_url: `${safeSuccessUrl}${successSep}session_id={CHECKOUT_SESSION_ID}&plan=${encodeURIComponent(plan.id)}`,
     cancel_url: safeCancelUrl,
     client_reference_id: userId,
@@ -297,17 +310,23 @@ export async function createBillingCheckoutSession(
       appId: plan.appId || "",
       billingInterval,
       priceId: priceConfig.priceId,
+      trialApplied: trialEligible ? "true" : "false",
     },
   };
 
   if (isRecurring) {
+    if (isThreadsWorksPro) {
+      sessionParams.payment_method_collection = "always";
+    }
     sessionParams.subscription_data = {
+      ...(trialEligible ? { trial_period_days: 7 } : {}),
       metadata: {
         userId,
         planId: plan.id,
         appId: plan.appId || "",
         billingInterval,
         priceId: priceConfig.priceId,
+        trialApplied: trialEligible ? "true" : "false",
       },
     };
   }
@@ -350,6 +369,9 @@ export async function createBillingCheckoutSession(
     priceId: priceConfig.priceId,
     amountCents: priceConfig.expectedAmountCents,
     currency: "usd",
+    recoveryEnabled: true,
+    consentCollectionPromotions: "auto",
+    trialApplied: trialEligible,
     createdAt: new Date().toISOString(),
     status: "created",
     livemode: Boolean(session.livemode),
@@ -362,6 +384,60 @@ export async function createBillingCheckoutSession(
     billingInterval,
     overlappingPlanIds,
   };
+}
+
+/**
+ * Server-authoritative 7-day Pro trial eligibility check.
+ * Prevents repeat trial abuse by denying a new trial if the user has any prior
+ * ThreadsWorks Pro subscription (active, trialing, canceled, past_due, unpaid),
+ * prior ThreadsWorks Pro purchase, or recorded `proTrialUsed` flag.
+ */
+export async function isUserEligibleForProTrial(
+  db: Firestore,
+  userId: string
+): Promise<boolean> {
+  if (!userId || userId.includes("/")) return false;
+
+  try {
+    const userDoc = await db.collection("users").doc(userId).get();
+    if (userDoc.exists && userDoc.data()?.proTrialUsed === true) {
+      return false;
+    }
+  } catch {
+    // Non-blocking; continue checking ledgers
+  }
+
+  try {
+    const priorSubs = await db
+      .collection("stripe_subscriptions")
+      .where("userId", "==", userId)
+      .get();
+    for (const doc of priorSubs.docs) {
+      const data = doc.data();
+      if (data?.planId === "threadsworks-pro" || data?.appId === "threadsworks") {
+        return false;
+      }
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  try {
+    const priorPurchases = await db
+      .collection("stripe_purchases")
+      .where("userId", "==", userId)
+      .get();
+    for (const doc of priorPurchases.docs) {
+      const data = doc.data();
+      if (data?.planId === "threadsworks-pro" && (data?.status === "paid" || data?.status === "refunded")) {
+        return false;
+      }
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  return true;
 }
 
 export async function createBillingCustomerPortalSession(
@@ -453,12 +529,18 @@ export async function getCheckoutSessionStatus(
   const isActivated = Boolean(planId && entitlements.activePlanIds.includes(planId));
 
   if (isActivated || intent.status === "consumed") {
+    const isTrialStart = Boolean(intent.trialApplied === true && intent.planId === "threadsworks-pro");
     return {
       sessionId,
       status: "confirmed",
       planId,
       active: true,
-      message: "Your membership is active.",
+      message: isTrialStart
+        ? "Your 7-day Pro trial is active."
+        : "Your membership is active.",
+      amountPaidCents: isTrialStart ? 0 : Number(intent.amountCents ?? 0),
+      currency: typeof intent.currency === "string" ? intent.currency.toUpperCase() : "USD",
+      isTrialStart,
     };
   }
 

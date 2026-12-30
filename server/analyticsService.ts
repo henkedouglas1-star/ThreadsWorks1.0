@@ -1175,16 +1175,23 @@ export function createAnalyticsService(deps: AnalyticsServiceDependencies) {
         // Update compact Generation Intelligence Snapshot with fresh analytics intelligence
         try {
           const signals = selectVerifiedPerformanceSignals(normalizedPosts);
-          if (signals.sampleSize > 0) {
+          const { extractTopReplyExemplars } = await import("./viralContentEngine");
+          const topReplyExemplars = extractTopReplyExemplars(normalizedPosts, 4);
+          if (signals.sampleSize > 0 || topReplyExemplars.length > 0) {
             await updateGenerationIntelligenceSnapshot(serverDb, userId, undefined, {
-              topPerformingTopics: signals.topics,
-              topPerformingStructures: signals.formats,
-              performanceInsights: {
-                topPillars: signals.pillars,
-                topFormats: signals.formats,
-                topAngles: [],
-                observations: [`Ranked by verified views across ${signals.sampleSize} mature posts; descriptive, not predictive.`]
-              }
+              ...(signals.sampleSize > 0
+                ? {
+                    topPerformingTopics: signals.topics,
+                    topPerformingStructures: signals.formats,
+                    performanceInsights: {
+                      topPillars: signals.pillars,
+                      topFormats: signals.formats,
+                      topAngles: [],
+                      observations: [`Ranked by verified views & replies across ${signals.sampleSize} mature posts; descriptive, not predictive.`]
+                    }
+                  }
+                : {}),
+              ...(topReplyExemplars.length > 0 ? { topReplyExemplars } : {})
             });
           }
         } catch (_) {}

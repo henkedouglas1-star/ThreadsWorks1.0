@@ -53,8 +53,8 @@
       {
         "source": "/api/**",
         "run": {
-          "serviceId": "ais-dev-wqabw2zr6tsvgudvy34ugu",
-          "region": "us-west2"
+          "serviceId": "threadsworks",
+          "region": "us-west1"
         }
       },
       {

@@ -8,13 +8,13 @@ import crypto from "crypto";
 
 // --- Canonical Available Gemini Models for ThreadsWorks ---
 export const THREADSWORKS_MODELS = {
-  FLASH_38: "gemini-3.8-flash",           // High-quality escalation (explicit workflows only)
-  FLASH_37: "gemini-3.7-flash",           // Quality fallback for transient/model failures
-  FLASH_36: "gemini-3.8-flash",           // Primary standard content generation workhorse
-  FLASH_LITE_35: "gemini-3.5-flash-lite", // Lightweight tasks (metadata, extraction, summaries)
-  FLASH_35: "gemini-3.5-flash",           // Standard flash alternate
+  FLASH_38: "gemini-helium",              // High-quality flagship (recommended upgrade from 3.8 Flash)
+  FLASH_37: "gemini-3.5-flash-lite",      // Fast resilient failover for high-demand / transient errors
+  FLASH_36: "gemini-helium",              // Primary standard content generation workhorse
+  FLASH_LITE_35: "gemini-3.5-flash-lite", // Fastest lightweight tasks (metadata, extraction, requests)
+  FLASH_35: "gemini-3.6-flash",           // Standard flash tertiary fallback
   FLASH_LITE_31: "gemini-3.1-flash-lite", // Very light background tasks
-  FLASH_PREVIEW_31: "gemini-3.1-flash-preview", // Preview testing only
+  FLASH_PREVIEW_31: "gemini-3-flash-preview", // Preview testing only
   FLASH_LATEST: "gemini-flash-latest",     // Explicit admin override alias
   GEMINI_LATEST: "gemini-latest"          // Explicit admin override alias
 } as const;

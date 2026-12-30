@@ -501,6 +501,12 @@ service cloud.firestore {
     }
 
     // Shared Intelligence historical content index & backfill metadata (strictly server-owned)
+    // Integration secrets and owner state are accessible only through authenticated Admin SDK routes.
+    match /automation_integration_state/{uid} { allow read, write: if false; }
+    match /collaboration_owner_state/{uid} { allow read, write: if false; }
+    match /smart_links_profiles/{uid} { allow read, write: if false; }
+    match /smart_links_usernames/{username} { allow read, write: if false; }
+
     match /shared_intelligence_backfill_runs/{runId} {
       allow read, write: if false;
     }
