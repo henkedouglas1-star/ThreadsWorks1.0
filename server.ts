@@ -14837,7 +14837,7 @@ async function main() {
         await runDueArticlePublishingSweep(articleStudioStore);
         const allArticles = await articleStudioStore.listArticles();
         publishedBlogArticles = allArticles
-          .filter((a) => a.status === "published")
+          .filter((a) => a.status === "published" && a.indexable !== false)
           .map((a) => ({ slug: a.slug, updatedAt: a.updatedAt, publishedAt: a.publishedAt || undefined }));
       } catch (blogErr: any) {
         console.warn("[SITEMAP_BLOG_WARN] Could not query published articles for sitemap:", blogErr?.message || blogErr);
@@ -15200,6 +15200,7 @@ async function main() {
           const guideArticle = publicRoute ? null : getPublicGuideByPath(requestPath);
           const isGuidesHub = !publicRoute && !guideArticle && isGuidesHubPath(requestPath);
           const academyRoute = publicRoute || guideArticle || isGuidesHub ? null : getAcademyPublicRoute(requestPath);
+          const isPublicHtml = Boolean(publicRoute || guideArticle || isGuidesHub || academyRoute);
           const html = publicRoute
             ? renderPublicRouteHtml(template, publicRoute)
             : guideArticle
@@ -15214,6 +15215,7 @@ async function main() {
             .set({
               "Content-Type": "text/html; charset=utf-8",
               "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+              ...(!isPublicHtml ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
             })
             .end(html);
           return;
@@ -15298,6 +15300,7 @@ async function main() {
           const found = slug ? published.find((a) => a.slug === slug) : undefined;
           if (!found) {
             res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            res.setHeader("X-Robots-Tag", "noindex, nofollow");
             return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
           }
 
@@ -15315,6 +15318,7 @@ async function main() {
           console.error("[BLOG_SSR_ERROR]", blogErr?.message || blogErr);
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
           return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
         }
       }
@@ -15338,6 +15342,7 @@ async function main() {
           res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
           if (!foundToolkit || foundToolkit.visibility !== "published") {
             res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            res.setHeader("X-Robots-Tag", "noindex, nofollow");
             return res.status(404).send(renderPublicToolkitNotFoundHtml(baseTemplate));
           }
           const tkItems = await creatorToolkitStore.listItems(foundToolkit.ownerId);
@@ -15348,6 +15353,7 @@ async function main() {
         } catch {
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          res.setHeader("X-Robots-Tag", "noindex, nofollow");
           return res.status(404).send(renderPublicToolkitNotFoundHtml(baseTemplate));
         }
       }
@@ -15393,6 +15399,7 @@ async function main() {
 
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
