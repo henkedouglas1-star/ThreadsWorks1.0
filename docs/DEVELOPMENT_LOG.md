@@ -517,3 +517,7 @@ Implemented exact scheduling in the shared transaction and optional account nati
 ## Preview verification race (PR #156)
 
 Retry a temporarily missing preview tag for up to 12 observations. Unexpected production traffic, duplicate tags, nonzero preview traffic or a preview tag on production fail immediately. Existing MCP configuration and protected deployment gates remain unchanged. Live verification pending CI and protected deployment.
+
+## Release audit follow-up (fix/verified-release-audit)
+
+Preview and production now archive separate verified records for each run attempt. The audit workflow validates their fields and links to the triggering run. Missing email configuration generates a warning. Eleven release tests and actionlint passed locally. After review, verify the artifacts and authenticated notification on the next founder-approved release. No deployment was dispatched for this change.
