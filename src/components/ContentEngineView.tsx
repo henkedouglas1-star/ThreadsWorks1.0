@@ -68,6 +68,16 @@ import {
   clearPendingMarketplacePromotion,
   readPendingMarketplacePromotion
 } from "../lib/marketplacePromoHandoff";
+import { DiscoverabilitySelector } from "./smartSeo/DiscoverabilitySelector";
+import { DiscoverabilityInsightsPanel } from "./smartSeo/DiscoverabilityInsightsPanel";
+import { ImproveDiscoveryModal } from "./smartSeo/ImproveDiscoveryModal";
+import {
+  DISCOVERABILITY_MODE_STORAGE_KEY,
+  type DiscoverabilityMetadata,
+  type DiscoverabilityMode,
+  normalizeDiscoverabilityMode,
+} from "../../shared/smartSeoTypes";
+import { trackSmartSeoEvent } from "../utils/smartSeoAnalytics";
 
 interface FormattedTextProps {
   content: string;
@@ -367,6 +377,30 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
 
   // Content Generator V3 State (Viral Modes, Write Like Me voice samples, Content Request Generator, 1-Click Rewrites)
   const [viralMode, setViralMode] = useState<"spark_replies" | "hot_take" | "relatable" | "story">("spark_replies");
+  const [discoverabilityMode, setDiscoverabilityMode] = useState<DiscoverabilityMode>(() => {
+    try {
+      return normalizeDiscoverabilityMode(localStorage.getItem(DISCOVERABILITY_MODE_STORAGE_KEY));
+    } catch {
+      return "smart";
+    }
+  });
+  const [improveDiscoveryPreview, setImproveDiscoveryPreview] = useState<{
+    post: GeneratedPost;
+    index: number;
+    originalText: string;
+    improvedPost: GeneratedPost;
+    improvedText: string;
+  } | null>(null);
+
+  const handleDiscoverabilityModeChange = (nextMode: DiscoverabilityMode) => {
+    setDiscoverabilityMode(nextMode);
+    try {
+      localStorage.setItem(DISCOVERABILITY_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // ignore storage errors
+    }
+    trackSmartSeoEvent("seo_mode_selected", { mode: nextMode, workflow: "content_generator" });
+  };
   const [showVoiceDrawer, setShowVoiceDrawer] = useState(false);
   const [voiceSamplesText, setVoiceSamplesText] = useState<string>(() => {
     try {
@@ -1363,11 +1397,14 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
   const handleOptimizePost = async (
     post: GeneratedPost,
     index: number,
-    rewriteAction: "optimize" | "spicier" | "shorter" | "more_replyable" | "more_entertaining" = "optimize"
+    rewriteAction: "optimize" | "spicier" | "shorter" | "more_replyable" | "more_entertaining" | "improve_discovery" = "optimize"
   ) => {
     if (optimizingPostIds[post.id]) return;
     setOptimizingPostIds(prev => ({ ...prev, [post.id]: true }));
     setRewritingActionByPostId(prev => ({ ...prev, [post.id]: rewriteAction }));
+    if (rewriteAction === "improve_discovery") {
+      trackSmartSeoEvent("seo_improvement_requested", { mode: discoverabilityMode, workflow: "improve_discovery" });
+    }
 
     try {
       const activePillar = isPillarFilteringActive && pillars.length > 0 ? pillars[activePillarIndex] : undefined;
@@ -1378,6 +1415,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         body: JSON.stringify({
           post,
           rewriteAction,
+          discoverabilityMode,
           category: activeCategory,
           offer: profile?.offer || "",
           audience: profile?.audience || "",
@@ -1433,6 +1471,19 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                 category: activeCategory
               }
             });
+
+        if (rewriteAction === "improve_discovery") {
+          const originalText = (post.threadParts && post.threadParts.length > 0 ? post.threadParts : [post.singlePost || ""]).join("\n\n");
+          const improvedText = (repaired.threadParts && repaired.threadParts.length > 0 ? repaired.threadParts : [repaired.singlePost || ""]).join("\n\n");
+          setImproveDiscoveryPreview({
+            post,
+            index,
+            originalText,
+            improvedPost: { ...post, ...repaired, id: post.id },
+            improvedText,
+          });
+          return;
+        }
 
         const list = [...getPostsForCategory(activeCategory)];
         list[index] = {
@@ -2155,6 +2206,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         topic: effectiveTopic,
         contentRequest: (manualTopic || "").trim() || strategicCreatorRequest || (activeIdea ? (activeIdea.originalIdea || activeIdea.title) : "") || (rawCreatorThought || "").trim() || undefined,
         viralMode,
+        discoverabilityMode,
         voiceSamples: parsedVoiceSamples.length > 0 ? parsedVoiceSamples : undefined,
         category: targetCat,
         offer: profile?.offer || "",
@@ -3321,6 +3373,12 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
             </button>
           </div>
 
+          <DiscoverabilitySelector
+            value={discoverabilityMode}
+            onChange={handleDiscoverabilityModeChange}
+            compact
+          />
+
           {showVoiceDrawer && (
             <div className="rounded-xl border border-brand-border bg-brand-surface/30 p-3.5 space-y-2 animate-fade-in" id="write-like-me-drawer">
               <div className="flex items-center justify-between gap-2">
@@ -4212,6 +4270,7 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                               {/* 1-Click Rewrite Pills */}
                               <div className="pt-1 flex items-center flex-wrap gap-1.5">
                                 {([
+                                  { id: "improve_discovery", label: "Improve Discovery" },
                                   { id: "more_entertaining", label: "✨ More Entertaining" },
                                   { id: "spicier", label: "🌶️ Spicier" },
                                   { id: "shorter", label: "✂️ Shorter" },
@@ -4237,6 +4296,46 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
                                   );
                                 })}
                               </div>
+
+                              <DiscoverabilityInsightsPanel
+                                discoverability={post.discoverability}
+                                onToggleOpen={() =>
+                                  trackSmartSeoEvent("seo_insights_opened", {
+                                    mode: post.discoverability?.mode || discoverabilityMode,
+                                    intensity: post.discoverability?.intensity,
+                                    search_intent: post.discoverability?.searchIntent,
+                                    data_source: post.discoverability?.dataSource,
+                                  })
+                                }
+                                onAcceptTopic={(topic) => {
+                                  const list = [...getPostsForCategory(activeCategory)];
+                                  const existingTopics = Array.isArray(post.topics) ? post.topics : [];
+                                  list[index] = {
+                                    ...post,
+                                    topics: Array.from(new Set([...existingTopics, topic])),
+                                    discoverability: post.discoverability
+                                      ? { ...post.discoverability, topicDecision: "accepted" }
+                                      : undefined,
+                                  };
+                                  setPostsForCategory(activeCategory, list);
+                                  trackSmartSeoEvent("seo_topic_accepted", {
+                                    mode: post.discoverability?.mode || discoverabilityMode,
+                                  });
+                                }}
+                                onDismissTopic={() => {
+                                  const list = [...getPostsForCategory(activeCategory)];
+                                  list[index] = {
+                                    ...post,
+                                    discoverability: post.discoverability
+                                      ? { ...post.discoverability, topicDecision: "dismissed" }
+                                      : undefined,
+                                  };
+                                  setPostsForCategory(activeCategory, list);
+                                  trackSmartSeoEvent("seo_topic_dismissed", {
+                                    mode: post.discoverability?.mode || discoverabilityMode,
+                                  });
+                                }}
+                              />
 
                               {/* Action buttons: + Add AI Part, Add Empty Part, + Add CTA */}
                               <div className="pt-2 flex items-center flex-wrap gap-2">
@@ -4566,6 +4665,52 @@ export default function ContentEngineView({ profile, onNavigateToTab, onRefreshP
         </div>
       )}
 
+      {improveDiscoveryPreview && (
+        <ImproveDiscoveryModal
+          isOpen={true}
+          originalText={improveDiscoveryPreview.originalText}
+          improvedText={improveDiscoveryPreview.improvedText}
+          discoverability={improveDiscoveryPreview.improvedPost.discoverability}
+          characterLimit={500}
+          isRegenerating={Boolean(optimizingPostIds[improveDiscoveryPreview.post.id])}
+          onApply={(editedImprovedText) => {
+            const list = [...getPostsForCategory(activeCategory)];
+            const editedParts = editedImprovedText
+              .split(/\n{2,}/)
+              .map((p) => p.trim())
+              .filter(Boolean);
+            const nextParts = editedParts.length > 0 ? editedParts : [editedImprovedText];
+            list[improveDiscoveryPreview.index] = {
+              ...improveDiscoveryPreview.improvedPost,
+              singlePost: nextParts[0] || editedImprovedText,
+              threadParts: nextParts,
+              discoverability: improveDiscoveryPreview.improvedPost.discoverability
+                ? { ...improveDiscoveryPreview.improvedPost.discoverability, outdated: false }
+                : undefined,
+            };
+            setPostsForCategory(activeCategory, list);
+            trackSmartSeoEvent("seo_improvement_applied", {
+              mode: discoverabilityMode,
+              workflow: "improve_discovery",
+            });
+            setImproveDiscoveryPreview(null);
+          }}
+          onKeepOriginal={() => {
+            trackSmartSeoEvent("seo_improvement_rejected", {
+              mode: discoverabilityMode,
+              workflow: "improve_discovery",
+            });
+            setImproveDiscoveryPreview(null);
+          }}
+          onRegenerate={() => {
+            handleOptimizePost(
+              improveDiscoveryPreview.post,
+              improveDiscoveryPreview.index,
+              "improve_discovery"
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

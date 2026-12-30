@@ -29,6 +29,7 @@ export interface McpServerDependencies {
   rateLimiter: McpRateLimiter;
   activityLogger: McpActivityLogger;
   baseUrl?: string;
+  disableSchedulingMutations?: boolean;
 }
 
 class PublicMcpError extends Error {}
@@ -342,7 +343,7 @@ export function createThreadsWorksMcpServer(
   );
 
   // 10. schedule_posts
-  if (caller.scopes.includes("schedule:write")) server.tool(
+  if (!deps.disableSchedulingMutations && caller.scopes.includes("schedule:write")) server.tool(
     "schedule_posts",
     "Schedule Threads posts into the live publishing calendar ONLY after the user has independently confirmed the exact single-use approvalToken issued by preview_schedule.",
     {
@@ -389,7 +390,7 @@ export function createThreadsWorksMcpServer(
   );
 
   // 11. cancel_schedule
-  if (caller.scopes.includes("schedule:write")) server.tool(
+  if (!deps.disableSchedulingMutations && caller.scopes.includes("schedule:write")) server.tool(
     "cancel_schedule",
     "Atomically cancel a scheduled Threads post ONLY after the user has independently confirmed the exact single-use approvalToken issued by preview_schedule.",
     {

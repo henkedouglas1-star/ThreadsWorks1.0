@@ -582,3 +582,82 @@ test("OAuth refresh rejects concurrent replay, expired credentials and revoked c
   await store.saveToken({ ...token, refreshExpiresAtMs: Date.now() - 1000 });
   assert.equal((await oauth.exchangeRefreshToken({ refreshToken: raw, clientId: "client" })).ok, false);
 });
+
+
+test("Shared Cloud Run Preview fails closed, uses its tagged issuer, and isolates test account credentials and publishing", async () => {
+  const { db, collections } = createFakeFirestore();
+  const previewUrl = "https://preview---threadsworks-w6rbim5tsa-uw.a.run.app";
+  const makeApp = (uids?: string[], baseUrl = previewUrl) => {
+    const app = express();
+    app.use(express.json());
+    app.use(createThreadsWorksMcpRouter(db, null, {
+      forceEnabled: true,
+      baseUrl,
+      previewTestUids: uids,
+      verifyFirebaseToken: async (token) => ({ uid: token }),
+    }));
+    return app;
+  };
+  for (const [uids, issuer] of [[[], previewUrl], [["test_uid"], "https://threadsworks.com"]] as const) {
+    await withServer(makeApp([...uids], issuer), async (base) => {
+      assert.equal((await fetch(base + "/.well-known/oauth-protected-resource/mcp")).status, 503);
+    });
+  }
+
+  await withServer(makeApp(["test_uid"]), async (base) => {
+    const metadata = await (await fetch(base + "/.well-known/oauth-protected-resource/mcp")).json();
+    assert.equal(metadata.resource, previewUrl + "/mcp");
+    assert.deepEqual(metadata.authorization_servers, [previewUrl]);
+    const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const regRes = await fetch(base + "/oauth/register", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [redirectUri] }),
+    });
+    assert.equal(regRes.status, 201);
+    const reg = await regRes.json();
+    const verifier = crypto.randomBytes(32).toString("base64url");
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const authorize = await fetch(base + "/oauth/authorize?" + new URLSearchParams({
+      client_id: reg.client_id, redirect_uri: redirectUri,
+      scope: ALL_MCP_SCOPES.join(" "), state: "preview-test",
+      code_challenge: challenge, code_challenge_method: "S256",
+    }), { redirect: "manual" });
+    assert.equal(authorize.status, 302);
+    const requestId = new URL(authorize.headers.get("location")!, base).searchParams.get("oauth_request");
+    assert.ok(requestId);
+    const approve = (uid: string) => fetch(base + "/api/mcp/oauth/approve", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + uid },
+      body: JSON.stringify({ requestId, approvedScopes: ALL_MCP_SCOPES }),
+    });
+    assert.equal((await approve("customer_uid")).status, 401);
+    const approvedRes = await approve("test_uid");
+    assert.equal(approvedRes.status, 200);
+    const approved = await approvedRes.json();
+    const tokenResponse = await fetch(base + "/oauth/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code", code: approved.code, client_id: reg.client_id,
+        redirect_uri: redirectUri, code_verifier: verifier,
+      }),
+    });
+    assert.equal(tokenResponse.status, 200);
+    const token = await tokenResponse.json();
+    const tools = (await mcpRpc(base, token.access_token, "tools/list")).body.result.tools.map((t: any) => t.name);
+    assert.equal(tools.length, 10);
+    assert.ok(tools.includes("preview_schedule"));
+    assert.ok(!tools.includes("schedule_posts"));
+    assert.ok(!tools.includes("cancel_schedule"));
+    assert.ok(collections.get("mcp_preview_oauth_tokens")?.size);
+    await withServer(makeApp(undefined, "https://threadsworks.com"), async (production) => {
+      assert.equal((await mcpRpc(production, token.access_token, "tools/list")).status, 401);
+    });
+    await withServer(makeApp(["other_test_uid"]), async (changed) => {
+      assert.equal((await mcpRpc(changed, token.access_token, "tools/list")).status, 401);
+      const refresh = await fetch(changed + "/oauth/token", {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refresh_token, client_id: reg.client_id }),
+      });
+      assert.equal(refresh.status, 400);
+    });
+  });
+});

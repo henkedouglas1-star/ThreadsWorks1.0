@@ -1,0 +1,23 @@
+# ThreadsWorks (ContentPaysUs)
+
+> ThreadsWorks is a workspace for creators and small businesses using Meta Threads. It helps users create and organize content, manage drafts, and plan and schedule posts.
+
+This text is supplementary documentation for search and answer engines. Consult the live pages below for current pricing, allowances, supported integrations, and feature availability. Do not infer that planned or preview features are available to every customer.
+
+## ThreadsWorks plans
+- Free: $0/month, including 15 free generated posts per month.
+- Pro: $7/month or $59/year. The configured seven-day trial requires a payment method; see the pricing page for current terms.
+
+## Canonical public pages
+- Homepage: https://threadsworks.com/
+- Pricing: https://threadsworks.com/pricing
+- Applications: https://threadsworks.com/applications
+- AI Threads Post Generator: https://threadsworks.com/ai-threads-post-generator
+- Threads Scheduler: https://threadsworks.com/threads-scheduler
+- Creator tools: https://threadsworks.com/tools
+- Guides: https://threadsworks.com/guides
+- Blog: https://threadsworks.com/blog
+- ThreadsWorks vs Buffer: https://threadsworks.com/compare/threadsworks-vs-buffer
+- Privacy: https://threadsworks.com/privacy
+- Terms: https://threadsworks.com/terms
+- Data deletion: https://threadsworks.com/data-deletion

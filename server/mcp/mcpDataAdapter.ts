@@ -211,7 +211,7 @@ function hashIdempotencyKey(uid: string, scope: string, key: string): string {
  * and ZERO mock/simulated fallback in production.
  */
 export class FirestoreMcpDataAdapter implements McpDataAdapter {
-  constructor(private db: Firestore) {
+  constructor(private db: Firestore, private namespace = "mcp") {
     if (!db) {
       throw new Error("FirestoreMcpDataAdapter requires an initialized Firestore instance.");
     }
@@ -326,7 +326,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
       await postRef.set(docPayload);
       return { draft: mapFirestorePostDoc(postRef.id, docPayload), deduplicated: false };
     }
-    const idemRef = this.db.collection("mcp_idempotency").doc(hashIdempotencyKey(uid, "save_draft", input.idempotencyKey));
+    const idemRef = this.db.collection(`${this.namespace}_idempotency`).doc(hashIdempotencyKey(uid, "save_draft", input.idempotencyKey));
     const payloadHash = crypto.createHash("sha256").update(JSON.stringify([cleanTitle, parts, cleanTopic || ""])).digest("hex");
     // A retried transaction must return the winning document, never its unused local ID.
     return this.db.runTransaction(async tx => {
