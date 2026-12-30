@@ -1921,6 +1921,45 @@ function AppContent() {
     );
   }
 
+  if (legalPath.startsWith("/links/")) {
+    const username = legalPath.slice("/links/".length);
+    return (
+      <Suspense fallback={null}>
+        <LazyPublicSmartLinksPage username={username} onNavigate={navigateRoot} />
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/smart-links") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazySmartLinksManagerView onNavigate={navigateRoot} />
+        </div>
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/integrations") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazyIntegrationsHubView onNavigate={navigateRoot} />
+        </div>
+      </Suspense>
+    );
+  }
+
+  if (legalPath === "/collaborate") {
+    return (
+      <Suspense fallback={null}>
+        <div className="min-h-screen bg-bg-app text-text-primary">
+          <LazyCollaborationSchedulerView onNavigate={navigateRoot} />
+        </div>
+      </Suspense>
+    );
+  }
+
   return (
     <>
       <MainApp />
@@ -1939,3 +1978,8 @@ const LazyConnectIntegrationsPage = React.lazy(() => import("./components/connec
 const LazyPublicSharePreviewPage = React.lazy(() => import("./components/sharing/PublicSharePreviewPage"));
 const LazySupportPortalView = React.lazy(() => import("./components/support/SupportPortalView"));
 const LazyAskThreadsWorksWidget = React.lazy(() => import("./components/assistant/AskThreadsWorksWidget"));
+
+const LazyPublicSmartLinksPage = React.lazy(() => import("./components/smartLinks/PublicSmartLinksPage"));
+const LazySmartLinksManagerView = React.lazy(() => import("./components/smartLinks/SmartLinksManagerView"));
+const LazyIntegrationsHubView = React.lazy(() => import("./components/automation/IntegrationsHubView"));
+const LazyCollaborationSchedulerView = React.lazy(() => import("./components/collaboration/CollaborationSchedulerView"));

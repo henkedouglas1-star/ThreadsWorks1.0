@@ -79,6 +79,7 @@ import {
 } from "./server/articleStudioRoutes";
 import { createThreadsWorksMcpRouter } from "./server/mcp/mcpHttpRouter";
 import { createCustomerExperienceRouter } from "./server/customerExperienceRoutes";
+import { createAutomationSmartLinksCollabRouter } from "./server/automationSmartLinksCollabRoutes";
 import {
   ArticleToAudioService,
   FirebaseAudioBinaryStore,
@@ -544,6 +545,7 @@ app.use("/api/unified", createUnifiedRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicBlogApiRouter(articleStudioStore));
 app.use(createThreadsWorksMcpRouter(serverDb, serverAuth));
 app.use("/api/cx", createCustomerExperienceRouter(serverDb, serverAuth));
+app.use("/api/v1", createAutomationSmartLinksCollabRouter(serverDb, serverAuth));
 app.use("/api/public", createPublicArticleAudioRouter(articleStudioStore, articleToAudioService));
 if (isPreviewAuthHandoffEnvironment()) {
   app.use("/api/auth/preview-handoff", createPreviewAuthHandoffRouter(serverAuth));
