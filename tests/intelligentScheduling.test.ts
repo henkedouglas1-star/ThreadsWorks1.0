@@ -1015,3 +1015,30 @@ test("docs/SUCCESS_ROADMAP.md identifies Prompt 15 as First Sale Engine & Succes
   const content = fs.readFileSync(roadmapPath, "utf8");
   assert.match(content, /\|\s*\*\*Prompt 15\*\*\s*\|\s*\*\*First Sale Engine & Success Score\*\*/);
 });
+
+
+test("MCP exact scheduling commits distinct approved instants without shifting and rejects partial conflicts", async () => {
+  const env = createInMemoryFirestore();
+  const uid = "exact_user";
+  env.seedProUser(uid);
+  const items = makeGeneratedItems(2, "Exact").map((item, i) => ({
+    ...item, exactScheduledFor: i === 0 ? "2026-06-15T18:13:00.000Z" : "2026-06-16T00:47:00.000Z",
+  }));
+  const input = { db: env.db, uid, mode: "bulk" as const, exactSchedule: true, allowPartial: false,
+    timeZone: "America/Los_Angeles", nowMs: FIXED_NOW_LA_MORNING, items, idempotencyKey: "mcp_exact_test" };
+  const receipt = await executeUnifiedSchedule(input);
+  assert.deepEqual(receipt.scheduled.map(x => x.scheduledFor), items.map(x => x.exactScheduledFor));
+  const retry = await executeUnifiedSchedule(input);
+  assert.equal(retry.deduplicated, true);
+  assert.deepEqual(retry.scheduled.map(x => x.id), receipt.scheduled.map(x => x.id));
+  const conflicting = makeGeneratedItems(2, "Conflict").map((item, i) => ({
+    ...item, exactScheduledFor: i === 0 ? "2026-06-15T19:00:00.000Z" : items[1].exactScheduledFor,
+  }));
+  await assert.rejects(executeUnifiedSchedule({ ...input, items: conflicting, idempotencyKey: "mcp_conflict_test" }), /occupied/i);
+  assert.ok(!env.store.has("posts/" + conflicting[0].deterministicDocId));
+  const stale = "existing_exact_draft";
+  env.seedDraftPost(uid, stale, { threadParts: ["Current text"] });
+  await assert.rejects(executeUnifiedSchedule({ ...input, idempotencyKey: "mcp_stale_test",
+    items: [{ id: stale, threadParts: ["Old text"], exactScheduledFor: "2026-06-15T20:00:00.000Z" }] }), /changed/i);
+  assert.equal(env.store.get("posts/" + stale)?.status, "Draft");
+});

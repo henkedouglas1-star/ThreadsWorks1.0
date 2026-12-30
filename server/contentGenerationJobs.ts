@@ -53,6 +53,8 @@ export interface ContentGenerationAutoSchedulePreference {
 
 export interface ContentGenerationExecutionState {
   stepMode: "durable_chunked";
+  /** Server-selected provider pinned at job creation; legacy jobs default to Gemini. */
+  writingProvider?: "gemini" | "openai";
   body: Record<string, unknown>;
   activeUserId: string;
   effectiveTabId?: string | null;
