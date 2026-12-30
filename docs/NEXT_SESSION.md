@@ -1,5 +1,9 @@
 # Next Session Entry Point
 
+## Native ChatGPT scheduling · 2026-12-30
+
+Candidate adds explicit native OAuth delegation, host-confirmed writes, exact transactional scheduling, cancellation and status receipts. Legacy independent website approval remains. Review the trust boundary and complete CI, merge, gated immutable release and founder MCP activation; then reconnect and verify native confirmation, cancellation and actual Meta publication. See [MCP integration runbook](CHATGPT_MCP_INTEGRATION.md). No production verification claimed.
+
 ## Universal writing provider V1 · 2026-12-30
 
 Public authenticated OpenAI writing candidate added to existing sync and durable post generation at founder request. Eight focused offline tests passed. Full CI, independent review, real provider acceptance and approved preview/production remain pending. Existing server-mounted key activates the public option; shared 20-call daily cap and explicit false kill switch protect spend. See [pilot checklist](WRITING_PROVIDER_PILOT.md).

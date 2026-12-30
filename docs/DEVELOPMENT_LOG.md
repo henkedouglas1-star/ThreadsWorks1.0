@@ -500,3 +500,8 @@ Added /30-days-of-threads-posts with the existing draft generator and /compare/t
 
 ### Public eligibility amendment
 Founder explicitly requested immediate public eligibility. Removed founder-only authorization, retained verified signed-in authentication and server-owned job selection, added transactional service-wide 20-call daily cap across all accounts, and exposed OpenAI automatically when the key is mounted unless explicitly disabled. PR #203. Eight focused tests passed; full CI and live release remain unverified.
+
+
+## Native ChatGPT scheduling candidate · 2026-12-30
+
+Implemented exact scheduling in the shared transaction and optional account native scope, host-confirmed tools, ownership/time/content cancellation guard, status receipt and regression tests. Legacy approvals retained. See MCP integration runbook for the trust boundary and acceptance checklist. CI, independent review and production acceptance pending. No production data or configuration changed.
