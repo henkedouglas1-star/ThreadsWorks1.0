@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloud-run-threadsworks-release-audit
+  group: cloud-run-threadsworks-release-audit-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -39,6 +39,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Collect verified upstream records without executing artifacts
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --pattern "verified-*-$ATTEMPT" --dir "$RUNNER_TEMP/provenance"
+          python3 scripts/release/read-provenance.py "$RUNNER_TEMP/provenance" "$ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Run automated health and critical smoke checks
         id: smoke
         continue-on-error: true
@@ -50,14 +61,18 @@ jobs:
             echo "Upstream release workflow concluded with: $WORKFLOW_CONCLUSION"
             exit 1
           fi
-          bash scripts/release/smoke-check.sh "$TARGET_URL"
+          bash scripts/release/smoke-check.sh "$TARGET_URL" "${{ steps.evidence.outputs.productionRevision }}"
       - name: Record release audit log and send authenticated notification
         if: always()
         env:
           RELEASE_STATUS: ${{ steps.smoke.outcome == 'success' && 'success' || 'failure' }}
           RELEASE_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.event.workflow_run.name }}
-          SOURCE_COMMIT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
-          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SOURCE_COMMIT: ${{ steps.evidence.outputs.commit || github.event.workflow_run.head_sha || github.sha }}
+          IMAGE_DIGEST: ${{ steps.evidence.outputs.imageDigest }}
+          PREVIEW_REVISION: ${{ steps.evidence.outputs.previewRevision }}
+          PRODUCTION_REVISION: ${{ steps.evidence.outputs.productionRevision }}
+          ROLLBACK_REVISION: ${{ steps.evidence.outputs.rollbackRevision }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id || github.run_id }}
           RELEASE_NOTIFY_TO: henkedouglas1@gmail.com
           RELEASE_SUMMARY: ${{ steps.smoke.outcome == 'success' && 'Release verification and critical smoke checks passed.' || 'Release workflow or post-deploy smoke verification failed. Inspect audit log and rollback status immediately.' }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}

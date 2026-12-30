@@ -40,6 +40,38 @@ else:
 
 
 class ReleaseGuardsTest(unittest.TestCase):
+    def test_preview_manifest(self):
+        script = (ROOT / "scripts/release/replace-preview-service.sh").read_text()
+        transform = script.split("python3 - <<'PY'", 1)[1].split("\nPY\n", 1)[0]
+        for enabled, uids, secret, valid in [
+            ("false", "", False, True), ("true", "tester", False, True),
+            ("false", "tester", False, False), ("false", "", True, False),
+        ]:
+            with self.subTest(enabled=enabled, uids=uids, secret=secret), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "service.json"
+                price = {"valueFrom": {}} if secret else {"value": "old"}
+                entries = [{"name": "MCP_PREVIEW_TEST_UIDS", "value": "old-user"},
+                           {"name": "STRIPE_MONTHLY_PRICE_ID", **price},
+                           {"name": "KEEP", "value": "unchanged"}]
+                template = {"spec": {"containers": [{"env": entries}]}}
+                path.write_text(json.dumps({"spec": {"template": template}}))
+                result = subprocess.run(["python3", "-c", transform], capture_output=True, env={
+                    **os.environ, "SERVICE_JSON": str(path), "IMAGE_DIGEST": "image",
+                    "PROD_REVISION": "stable", "ENV_UPDATES":
+                    f"MCP_SERVER_ENABLED={enabled},MCP_PREVIEW_TEST_UIDS={uids}"})
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                if valid:
+                    spec = json.loads(path.read_text())["spec"]
+                    self.assertEqual(spec["traffic"], [{"revisionName": "stable", "percent": 100}])
+                    env = {e["name"]: e.get("value") for e in spec["template"]["spec"]["containers"][0]["env"]}
+                    self.assertEqual(env["KEEP"], "unchanged")
+                    if enabled == "false":
+                        self.assertNotIn("MCP_PREVIEW_TEST_UIDS", env)
+                        self.assertEqual(env["STRIPE_MONTHLY_PRICE_ID"], "price_1U86MSK7Obw8ICyawKx6BSPY")
+                    else:
+                        self.assertEqual(env["MCP_PREVIEW_TEST_UIDS"], uids)
+                        self.assertEqual(env["STRIPE_MONTHLY_PRICE_ID"], "old")
+
     def run_guard(self, script, args, scenario="", serving="threadsworks-new"):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -212,6 +244,26 @@ else:
             data = json.loads(audit_file.read_text(encoding="utf-8"))
             self.assertEqual(data["recipient"], "henkedouglas1@gmail.com")
             self.assertEqual(data["notificationDelivery"], "not_configured")
+
+    def test_verified_provenance_is_attempt_scoped_and_single_line(self):
+        import runpy
+        collect = runpy.run_path(str(ROOT / "scripts/release/read-provenance.py"))["collect"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            common = dict(commit="a"*40, imageDigest="us-west1-docker.pkg.dev/p/r/i@sha256:"+"b"*64,
+                          rollbackRevision="threadsworks-old")
+            for stage in ("preview", "production"):
+                folder = root / f"verified-{stage}-2"
+                folder.mkdir()
+                path = folder / f"{stage}.json"
+                record = {**common, stage+"Revision": "threadsworks-"+stage}
+                path.write_text(json.dumps(record))
+                self.assertEqual(collect(root, 2)[stage+"Revision"], "threadsworks-"+stage)
+            self.assertRaises(ValueError, collect, root, 1)
+            for invalid in ({"commit": "c"*40}, {"imageDigest": "latest"},
+                            {"productionRevision": "threadsworks-live\nother=value"}):
+                path.write_text(json.dumps({**record, **invalid}))
+                self.assertRaises(ValueError, collect, root, 2)
 
     def test_autonomous_workflows_enforce_concurrency_and_emergency_stop(self):
         auto_merge = (ROOT / ".github/workflows/autonomous-auto-merge.yml").read_text(encoding="utf-8")

@@ -115,6 +115,40 @@ def classify_revision(data, inspect_ref):
                 for e in entries)}
 
 
+def serving_evidence(revision):
+    """Use only resolved revision status, never the service template or a tag."""
+    status = revision.get("status") or {}
+    images = [status.get("imageDigest")]
+    images.extend(c.get("imageDigest") for c in status.get("containerStatuses") or [])
+    digests = set()
+    for image in images:
+        if isinstance(image, str):
+            match = re.fullmatch(r"(?:[^@\s]+@)?(sha256:[a-f0-9]{64})", image)
+            if match:
+                digests.add(match.group(1))
+    containers = (revision.get("spec") or {}).get("containers") or []
+    result = {"resolvedImageDigest": "unavailable", "mcpServerFlag": "unknown",
+              "matchesReviewedMonthlyPrice": "unknown"}
+    if len(containers) != 1:
+        return result
+    if len(digests) == 1:
+        result["resolvedImageDigest"] = digests.pop()
+
+    def literal(name):
+        entries = [e for e in containers[0].get("env") or [] if e.get("name") == name]
+        if len(entries) == 1 and "valueFrom" not in entries:
+            return entries[0].get("value")
+
+    flag = literal("MCP_SERVER_ENABLED")
+    if isinstance(flag, str):
+        result["mcpServerFlag"] = "enabled" if flag.strip().lower() == "true" else "disabled"
+    price = literal("STRIPE_MONTHLY_PRICE_ID")
+    # Public catalog identifier verified against the active USD 7 monthly price.
+    if isinstance(price, str) and price:
+        result["matchesReviewedMonthlyPrice"] = "yes" if price == "price_1U86MSK7Obw8ICyawKx6BSPY" else "no"
+    return result
+
+
 def inventory(command_fn=command):
     base = ["--project", PROJECT, "--region", REGION]
     service = read(command_fn, ["run", "services", "describe", SERVICE, *base,
@@ -156,6 +190,8 @@ def inventory(command_fn=command):
         if not roles:
             roles.append("historical")
         summary = classify_revision(result, version_metadata) if isinstance(result, dict) else {"revisionStatus": "unavailable"}
+        if name in live and isinstance(result, dict):
+            summary["servingEvidence"] = serving_evidence(result)
         return {"revision": name, "roles": roles, **summary}
 
     with ThreadPoolExecutor(max_workers=4) as pool:
