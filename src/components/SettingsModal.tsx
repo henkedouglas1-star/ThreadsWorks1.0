@@ -23,6 +23,7 @@ import { useThreadsConnection } from "../context/ThreadsConnectionContext";
 import ThreadsConnectButton from "./ThreadsConnectButton";
 import { clearThreadsLocalConnection } from "../utils/threadsApi";
 import { useGenerationUsage } from "../services/generationLimitService";
+import WritingProviderSettings from "./WritingProviderSettings";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -366,6 +367,7 @@ export default function SettingsModal({
           {/* TAB 3: SYSTEM & SECURITY */}
           {activeTab === "preferences" && (
             <div className="space-y-5">
+              <WritingProviderSettings key={auth.currentUser?.uid || "signed-out"} />
               <div className="p-5 rounded-2xl border border-border-primary bg-bg-app space-y-4">
                 <span className="block text-[10px] font-bold font-mono uppercase tracking-wider text-text-muted">INTERFACE & THEME</span>
 

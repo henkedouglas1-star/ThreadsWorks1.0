@@ -17,7 +17,9 @@
     "growth:live-smoke": "tsx scripts/growth-intelligence-live-smoke.ts"
   },
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "@google/genai": "^2.4.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@react-three/drei": "^10.7.8",
     "@react-three/fiber": "^9.7.0",
     "@resvg/resvg-js": "^2.6.2",
@@ -35,7 +37,8 @@
     "react-dom": "^19.0.1",
     "stripe": "^22.3.0",
     "three": "^0.185.1",
-    "vite": "^6.2.3"
+    "vite": "^6.2.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/compression": "^1.8.1",

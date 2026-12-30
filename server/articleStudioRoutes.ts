@@ -10,6 +10,7 @@
  * - Duplicate concurrent publish requests are prevented via an in-flight article lock.
  */
 
+import { selectRelatedArticles } from "./relatedArticles";
 import crypto from "node:crypto";
 import express, { type Request, type Response } from "express";
 import type { Auth } from "firebase-admin/auth";
@@ -43,9 +44,11 @@ import {
   type SectionImproveAction
 } from "./articleStudioService";
 import type { SeoArticle } from "../src/types/articleStudio";
+import type { ArticleToAudioService } from "./articleToAudioService";
 
 export interface ArticleStudioRouterOptions {
   store?: ArticleStudioStore;
+  audioService?: ArticleToAudioService;
   verifyToken?: (token: string) => Promise<{ uid: string; email?: string; name?: string } | null>;
   isOwnerAdmin?: (uid: string) => Promise<boolean>;
   generateDraft?: typeof generateSeoArticleDraft;
@@ -940,6 +943,80 @@ export function createArticleStudioRouter(
     }
   });
 
+  // POST /api/article-studio/articles/:id/attach-audio — Explicitly attach a completed audio episode ("Listen to This Article")
+  router.post("/articles/:id/attach-audio", async (req, res) => {
+    const user = await requireAuth(req, res);
+    if (!user) return;
+    try {
+      if (!options.audioService) {
+        return res.status(503).json({ error: "Article to Audio service is not configured." });
+      }
+      const existing = await store.getArticleById(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Article not found." });
+      assertCanAccessArticle(existing, user);
+
+      const episodeId = String(req.body?.episodeId || "").trim();
+      if (!episodeId) {
+        return res.status(400).json({ error: "episodeId is required." });
+      }
+
+      const episode = await options.audioService.markEpisodePublicOnArticle(
+        user.uid,
+        episodeId,
+        existing.id
+      );
+
+      const now = new Date().toISOString();
+      const updated: SeoArticle = {
+        ...existing,
+        attachedAudio: {
+          episodeId: episode.id,
+          title: episode.title,
+          ...(episode.showName ? { showName: episode.showName } : {}),
+          durationSeconds: episode.durationSeconds,
+          format: "mp3",
+          publicAudioUrl: `/api/public/blog/${encodeURIComponent(existing.slug)}/audio`,
+          publishedAt: now
+        },
+        updatedAt: now,
+        updatedBy: user.uid
+      };
+      await store.saveArticle(updated);
+      return res.json({ article: updated });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not attach audio recording to article.");
+    }
+  });
+
+  // DELETE /api/article-studio/articles/:id/attach-audio — Detach audio recording from article
+  router.delete("/articles/:id/attach-audio", async (req, res) => {
+    const user = await requireAuth(req, res);
+    if (!user) return;
+    try {
+      const existing = await store.getArticleById(req.params.id);
+      if (!existing) return res.status(404).json({ error: "Article not found." });
+      assertCanAccessArticle(existing, user);
+
+      if (existing.attachedAudio?.episodeId && options.audioService) {
+        await options.audioService
+          .markEpisodePublicOnArticle(user.uid, existing.attachedAudio.episodeId, null)
+          .catch(() => {});
+      }
+
+      const now = new Date().toISOString();
+      const updated: SeoArticle = {
+        ...existing,
+        attachedAudio: null,
+        updatedAt: now,
+        updatedBy: user.uid
+      };
+      await store.saveArticle(updated);
+      return res.json({ article: updated });
+    } catch (err) {
+      return handleRouteError(res, err, "Could not detach audio recording from article.");
+    }
+  });
+
   return router;
 }
 
@@ -977,14 +1054,7 @@ export function createPublicBlogApiRouter(store: ArticleStudioStore) {
       }
 
       const all = await store.listArticles();
-      const publishedOthers = all.filter((a) => a.status === "published" && a.id !== found.id);
-      const related = (
-        found.relatedArticleIds?.length
-          ? publishedOthers.filter((a) => found.relatedArticleIds.includes(a.id))
-          : publishedOthers.filter((a) => a.category === found.category)
-      )
-        .slice(0, 3)
-        .map(toPublicSeoArticle);
+      const related = selectRelatedArticles(found, all).map(toPublicSeoArticle);
 
       return res.json({
         article: toPublicSeoArticle(found),

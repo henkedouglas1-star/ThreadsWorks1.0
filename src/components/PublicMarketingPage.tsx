@@ -9,6 +9,8 @@ import {
 import PageShareButton from "./PageShareButton";
 import PublicFreeToolWidget from "./PublicFreeToolWidget";
 import { THREADSWORKS_PLAN_CONFIG } from "../config/threadsWorksPlans";
+import { getAppUpgradeConfig, getBundleEcosystemGroups } from "../config/upgradeRegistry";
+import { PlanComparison } from "./upgrade/PlanComparison";
 
 export interface PublicMarketingPageProps {
   route: PublicMarketingRoute;
@@ -531,16 +533,17 @@ export default function PublicMarketingPage({
 
             <div
               className={`mt-8 grid gap-6 ${
-                route.kind === "legal" ? "grid-cols-1" : "md:grid-cols-2"
+                route.kind === "legal" ? "grid-cols-1" : isPricing ? "grid-cols-1 lg:grid-cols-3" : "md:grid-cols-2"
               }`}
             >
               {route.features.map((feature, idx) => {
                 const isFreePricingCard = isPricing && idx === 0;
                 const isProPricingCard = isPricing && idx === 1;
+                const isBundlePricingCard = isPricing && idx === 2;
                 return (
                   <article
                     key={feature.heading}
-                    className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between gap-6 ${
+                    className={`min-w-0 break-words rounded-2xl border p-6 sm:p-7 flex flex-col justify-between gap-6 ${
                       isProPricingCard
                         ? "border-purple-500/60 bg-zinc-950/90"
                         : "border-zinc-800/90 bg-zinc-950/80"
@@ -567,6 +570,32 @@ export default function PublicMarketingPage({
                         </ul>
                       )}
                     </div>
+
+                    {isBundlePricingCard && (
+                      <div className="space-y-3 border-t border-zinc-800 pt-4">
+                        <p className="text-xs font-bold uppercase tracking-wide text-zinc-400">Included Ecosystem Applications</p>
+                        {getBundleEcosystemGroups().map(group => (
+                          <div key={group.category} className="space-y-1">
+                            <h4 className="text-sm font-semibold text-zinc-100">{group.category}</h4>
+                            <ul className="flex flex-wrap gap-1.5">
+                              {group.apps.map(app => (
+                                <li key={app.id} className={`max-w-full rounded-md border px-2 py-1 text-xs ${app.availability === "Available" ? "border-emerald-700/50 text-emerald-300" : "border-zinc-700 text-zinc-400"}`}>
+                                  {app.name} — {app.availability}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                        <p className="text-xs leading-relaxed text-zinc-400">In Development applications are included when they launch, not available today.</p>
+                        <a
+                          href={authHref("signup")}
+                          onClick={(e) => handleAuthAction(e, "signup", "/pricing")}
+                          className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-purple-500/60 bg-purple-950/40 px-4 py-2.5 text-center text-sm font-bold text-purple-100 hover:bg-purple-900/50"
+                        >
+                          Explore ContentPaysBundle
+                        </a>
+                      </div>
+                    )}
 
                     {isFreePricingCard && (
                       <a
@@ -596,6 +625,11 @@ export default function PublicMarketingPage({
                 );
               })}
             </div>
+            {isPricing && (
+              <div className="mt-8 min-w-0">
+                <PlanComparison appConfig={getAppUpgradeConfig("threadsworks")} />
+              </div>
+            )}
           </section>
         )}
 

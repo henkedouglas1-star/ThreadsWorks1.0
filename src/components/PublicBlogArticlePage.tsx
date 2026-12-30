@@ -94,6 +94,7 @@ export interface PublicBlogArticlePageProps {
   slug?: string;
   /** True when embedded inside Article Generator Stage 5 Preview (hides sticky outer header/footer) */
   embeddedPreview?: boolean;
+  onArticleClick?: (slug: string, kind: "related" | "cta" | "resource") => void;
   onNavigate?: (path: string) => void;
   onOpenAuth?: (mode: "signin" | "signup") => void;
 }
@@ -112,6 +113,7 @@ export default function PublicBlogArticlePage({
   indexArticles: initialIndexArticles = EMPTY_ARTICLES,
   slug,
   embeddedPreview = false,
+  onArticleClick,
   onNavigate,
   onOpenAuth
 }: PublicBlogArticlePageProps) {
@@ -426,7 +428,10 @@ export default function PublicBlogArticlePage({
     }
   }, [embeddedPreview, mode, notFound, activeArticle, activeIndexList]);
 
-  const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+  const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string, kind?: "related" | "cta" | "resource") => {
+    if (kind && activeArticle && !embeddedPreview) {
+      onArticleClick?.(activeArticle.slug, kind);
+    }
     if (!onNavigate || !path.startsWith("/")) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -605,6 +610,33 @@ export default function PublicBlogArticlePage({
             </figure>
           )}
 
+          {activeArticle.attachedAudio?.publicAudioUrl && (
+            <section
+              aria-label="Listen to This Article"
+              className="mt-6 rounded-2xl border border-indigo-500/30 bg-zinc-900/90 p-4 sm:p-5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <span aria-hidden="true">🎧</span>
+                  <span>Listen to This Article</span>
+                </div>
+                <span className="text-xs text-zinc-400">
+                  {activeArticle.attachedAudio.showName ? `${activeArticle.attachedAudio.showName} · ` : ""}
+                  {Math.max(1, Math.round((activeArticle.attachedAudio.durationSeconds || 0) / 60))} min listen
+                </span>
+              </div>
+              <audio
+                controls
+                preload="metadata"
+                src={activeArticle.attachedAudio.publicAudioUrl}
+                className="w-full h-11"
+                aria-label={`Audio version of ${activeArticle.title}`}
+              >
+                Your browser does not support embedded audio playback.
+              </audio>
+            </section>
+          )}
+
           {/* Structured Safe Content Blocks */}
           <div className="mt-8 space-y-5">
             {(activeArticle.blocks || []).map((blk) => {
@@ -689,7 +721,7 @@ export default function PublicBlogArticlePage({
                   <a
                     key={blk.id}
                     href={blk.buttonUrl}
-                    onClick={(e) => handleLink(e, blk.buttonUrl!)}
+                    onClick={(e) => handleLink(e, blk.buttonUrl!, "cta")}
                     className="block rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-purple-500/40 transition-colors"
                   >
                     <div className="text-sm font-bold text-purple-300">{blk.heading} →</div>
@@ -725,7 +757,7 @@ export default function PublicBlogArticlePage({
                   <a
                     key={link.url}
                     href={link.url}
-                    onClick={(e) => handleLink(e, link.url)}
+                    onClick={(e) => handleLink(e, link.url, "resource")}
                     className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 hover:border-purple-500/40 transition-colors"
                   >
                     <div className="text-sm font-bold text-white">{link.label}</div>
@@ -745,7 +777,7 @@ export default function PublicBlogArticlePage({
               </div>
               <a
                 href={activeArticle.cta.buttonUrl || "/create"}
-                onClick={(e) => handleLink(e, activeArticle.cta.buttonUrl || "/create")}
+                onClick={(e) => handleLink(e, activeArticle.cta.buttonUrl || "/create", "cta")}
                 className="shrink-0 inline-flex items-center justify-center rounded-xl bg-purple-600 px-5 py-3 text-sm font-extrabold text-white hover:bg-purple-500"
               >
                 {activeArticle.cta.buttonLabel || "Generate My Posts Free"}
@@ -762,7 +794,7 @@ export default function PublicBlogArticlePage({
                   <a
                     key={rel.id}
                     href={`/blog/${rel.slug}`}
-                    onClick={(e) => handleLink(e, `/blog/${rel.slug}`)}
+                    onClick={(e) => handleLink(e, `/blog/${rel.slug}`, "related")}
                     className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 hover:border-purple-500/40"
                   >
                     <div className="text-xs font-bold text-purple-300">{rel.category}</div>

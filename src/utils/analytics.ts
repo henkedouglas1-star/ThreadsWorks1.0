@@ -21,6 +21,7 @@ let isInitialized = false;
 const recentEvents = new Map<string, number>();
 
 export type AnalyticsEventName =
+  | "article_click"
   | "page_view"
   | "tool_opened"
   | "generation_started"
@@ -37,9 +38,26 @@ export type AnalyticsEventName =
   | "pricing_viewed"
   | "view_item_list"
   | "begin_checkout"
+  | "add_payment_info"
   | "purchase"
+  | "trial_started"
+  | "trial_converted"
+  | "trial_cancelled"
   | "generate_product"
-  | "download_product";
+  | "download_product"
+  | "upgrade_viewed"
+  | "upgrade_modal_opened"
+  | "upgrade_modal_dismissed"
+  | "upgrade_cta_clicked"
+  | "plan_selected"
+  | "usage_limit_reached"
+  | "checkout_started"
+  | "checkout_cancelled"
+  | "checkout_completed"
+  | "subscription_activated"
+  | "subscription_cancelled"
+  | "bundle_upgrade_selected"
+  | "premium_feature_attempted";
 
 export interface AnalyticsEventParams {
   page_path?: string;
@@ -53,6 +71,14 @@ export interface AnalyticsEventParams {
   currency?: string;
   item_count?: number;
   error_category?: string;
+  ai_source?: string;
+  application_id?: string;
+  feature_id?: string;
+  entry_point?: string;
+  current_plan?: string;
+  selected_plan?: string;
+  usage_percentage?: number;
+  device_category?: "mobile" | "tablet" | "desktop";
   landing_page?: string;
   utm_source?: string;
   utm_medium?: string;
@@ -64,6 +90,7 @@ export interface AnalyticsEventParams {
 }
 
 export interface AcquisitionAttribution {
+  ai_source?: string;
   landing_page?: string;
   utm_source?: string;
   utm_medium?: string;
@@ -108,7 +135,7 @@ export function shouldInitializeAnalytics(): boolean {
   if (!hasAnalyticsConsent()) return false;
   const hostname = window.location.hostname;
   return Boolean(
-    (import.meta as any).env?.PROD &&
+    ((import.meta as any).env?.PROD || (window as any).__TW_ANALYTICS_TEST_ALLOW__ === true) &&
       (hostname === "threadsworks.com" || hostname === "www.threadsworks.com")
   );
 }
@@ -119,13 +146,40 @@ function sanitizeToken(value: unknown, maxLen = 64): string | undefined {
   return cleaned || undefined;
 }
 
+// Only fixed labels enter analytics. Do not store referrer URLs or conversation IDs.
+const aiHosts = new Map([
+  ["chatgpt.com", "chatgpt"], ["chat.openai.com", "chatgpt"],
+  ["gemini.google.com", "gemini"], ["perplexity.ai", "perplexity"],
+  ["claude.ai", "claude"], ["copilot.microsoft.com", "copilot"]
+]);
+
+function aiLabel(source: unknown): string | undefined {
+  if (typeof source !== "string") return;
+  const key = source.toLowerCase().replace(/^www[.]/, "");
+  return aiHosts.get(key) || [...aiHosts.values()].find(label => key === label);
+}
+
+export function identifyAiSource(source: string | null, referrer: string): string | undefined {
+  if (source) return aiLabel(source);
+  try {
+    const url = new URL(referrer);
+    if (url.protocol === "https:") return aiHosts.get(url.hostname.replace(/^www[.]/, ""));
+  } catch {
+    // A missing referrer is normal for privacy-preserving clients.
+  }
+  return undefined;
+}
+
 export function captureAttributionFromUrl(): AcquisitionAttribution {
-  if (typeof window === "undefined") return {};
+  if (!hasAnalyticsConsent()) return {};
   try {
     const existingRaw = sessionStorage.getItem(ATTRIBUTION_STORAGE_KEY);
     const existing: AcquisitionAttribution = existingRaw ? JSON.parse(existingRaw) : {};
     const search = new URLSearchParams(window.location.search);
     const next: AcquisitionAttribution = {
+      // Keep the first landing source across internal navigation and checkout returns.
+      ai_source: existing.landing_page ? aiLabel(existing.ai_source)
+        : identifyAiSource(search.get("utm_source"), typeof document === "undefined" ? "" : document.referrer),
       landing_page:
         existing.landing_page ||
         (window.location.pathname && /^\/[a-z0-9/_-]*$/i.test(window.location.pathname)
@@ -150,6 +204,8 @@ export function captureAttributionFromUrl(): AcquisitionAttribution {
  */
 export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Record<string, any> {
   const safe: Record<string, any> = {};
+  const aiSource = aiLabel(params.ai_source);
+  if (aiSource) safe.ai_source = aiSource;
 
   if (typeof params.page_path === "string" && /^\/[a-z0-9/_-]*$/i.test(params.page_path)) {
     safe.page_path = params.page_path.slice(0, 120);
@@ -185,6 +241,22 @@ export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Recor
   if (typeof params.transaction_id === "string" && /^(cs_|pi_|in_|sub_)[a-zA-Z0-9_]{8,}$/.test(params.transaction_id)) {
     safe.transaction_id = params.transaction_id;
   }
+  for (const idKey of ["application_id", "feature_id", "entry_point", "current_plan", "selected_plan"] as const) {
+    if (typeof params[idKey] === "string" && /^[a-z0-9_-]{2,64}$/i.test(params[idKey].trim())) {
+      safe[idKey] = params[idKey].trim();
+    }
+  }
+  if (
+    typeof params.usage_percentage === "number" &&
+    Number.isFinite(params.usage_percentage) &&
+    params.usage_percentage >= 0 &&
+    params.usage_percentage <= 100
+  ) {
+    safe.usage_percentage = Math.round(params.usage_percentage);
+  }
+  if (["mobile", "tablet", "desktop"].includes(params.device_category)) {
+    safe.device_category = params.device_category;
+  }
 
   for (const attrKey of ["landing_page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const) {
     const val = sanitizeToken(params[attrKey], 80);
@@ -192,6 +264,14 @@ export function sanitizeAnalyticsParams(params: Record<string, any> = {}): Recor
   }
 
   return safe;
+}
+
+export function detectDeviceCategory(): "mobile" | "tablet" | "desktop" {
+  if (typeof window === "undefined") return "desktop";
+  const w = window.innerWidth || 1280;
+  if (w < 640) return "mobile";
+  if (w < 1024) return "tablet";
+  return "desktop";
 }
 
 export function isDuplicateEvent(
@@ -205,6 +285,10 @@ export function isDuplicateEvent(
     cleanParams.tool_id || "",
     cleanParams.mode || "",
     cleanParams.plan_id || "",
+    cleanParams.application_id || "",
+    cleanParams.feature_id || "",
+    cleanParams.selected_plan || "",
+    cleanParams.entry_point || "",
     cleanParams.transaction_id || ""
   ].join("|");
   const prev = recentEvents.get(key);
@@ -358,4 +442,70 @@ export function trackVerifiedPurchase(input: {
   } catch {
     return false;
   }
+}
+
+export function trackSignUp(
+  method: "google" | "password" | "email" | "guest_handoff",
+  extra: Omit<AnalyticsEventParams, "method"> = {}
+): boolean {
+  return trackEvent("sign_up", {
+    ...extra,
+    method,
+    device_category: extra.device_category || detectDeviceCategory()
+  });
+}
+
+export function trackBeginCheckout(input: {
+  planId: string;
+  value?: number;
+  currency?: string;
+  applicationId?: string;
+  entryPoint?: string;
+}): boolean {
+  return trackEvent("begin_checkout", {
+    plan_id: input.planId,
+    selected_plan: input.planId,
+    value: input.value,
+    currency: input.currency || "USD",
+    application_id: input.applicationId,
+    entry_point: input.entryPoint,
+    device_category: detectDeviceCategory()
+  });
+}
+
+export function trackAddPaymentInfo(input: {
+  planId: string;
+  value?: number;
+  currency?: string;
+  applicationId?: string;
+  entryPoint?: string;
+}): boolean {
+  return trackEvent("add_payment_info", {
+    plan_id: input.planId,
+    selected_plan: input.planId,
+    value: input.value,
+    currency: input.currency || "USD",
+    application_id: input.applicationId,
+    entry_point: input.entryPoint,
+    device_category: detectDeviceCategory()
+  });
+}
+
+export function trackTrialEvent(
+  eventName: "trial_started" | "trial_converted" | "trial_cancelled",
+  input: {
+    planId?: string;
+    transactionId?: string;
+    applicationId?: string;
+    entryPoint?: string;
+  } = {}
+): boolean {
+  return trackEvent(eventName, {
+    plan_id: input.planId || "threadsworks-pro",
+    selected_plan: input.planId || "threadsworks-pro",
+    transaction_id: input.transactionId,
+    application_id: input.applicationId,
+    entry_point: input.entryPoint,
+    device_category: detectDeviceCategory()
+  });
 }

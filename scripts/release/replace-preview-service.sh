@@ -15,8 +15,8 @@ if gcloud run services replace --help 2>&1 | grep -q -- '--no-traffic'; then
   echo 'Unexpected gcloud SDK surface: services replace advertises --no-traffic.' >&2
   exit 1
 fi
-if ! gcloud run services update-traffic --help 2>&1 | grep -q -- '--set-tags'; then
-  echo 'Installed gcloud SDK lacks update-traffic --set-tags.' >&2
+if ! gcloud run services update-traffic --help 2>&1 | grep -q -- '--update-tags'; then
+  echo 'Installed gcloud SDK lacks update-traffic --update-tags.' >&2
   exit 1
 fi
 
@@ -49,7 +49,21 @@ container["image"] = os.environ["IMAGE_DIGEST"]
 updates = dict(item.split("=", 1) for item in os.environ["ENV_UPDATES"].split(",") if item)
 env = {item["name"]: item for item in container.get("env", []) if item.get("name")}
 for name, value in updates.items():
+    # Cloud Run can omit an empty literal's value field. Remove the key entirely.
+    if name == "MCP_PREVIEW_TEST_UIDS" and value == "":
+        env.pop(name, None)
+        continue
     env[name] = {"name": name, "value": value}
+# Cloud Run can omit the value field for an empty string. Never leave
+# a preview identity entry (even an inherited secret) on a general release.
+if updates.get("MCP_SERVER_ENABLED") == "false":
+    if updates.get("MCP_PREVIEW_TEST_UIDS"):
+        raise SystemExit("Disabled MCP cannot have preview identities")
+    env.pop("MCP_PREVIEW_TEST_UIDS", None)
+    key = "STRIPE_MONTHLY_PRICE_ID"
+    if "valueFrom" in env.get(key, {}):
+        raise SystemExit("Review monthly price secret binding before release")
+    env[key] = {"name": key, "value": "price_1U86MSK7Obw8ICyawKx6BSPY"}
 container["env"] = list(env.values())
 
 svc["metadata"] = meta
@@ -88,13 +102,12 @@ if [[ -z "$new_revision" ]]; then
   exit 1
 fi
 
+# Cloud Run applies tag changes before traffic changes when both are supplied.
+# Use update-tags to preserve unrelated tags while targeting the exact revision.
 gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
   --project="$GCP_PROJECT" --region="$GCP_REGION" \
-  --to-revisions "$PROD_REVISION=100" --quiet
-
-gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
-  --project="$GCP_PROJECT" --region="$GCP_REGION" \
-  --set-tags "$PREVIEW_TAG=$new_revision" --quiet
+  --update-tags="$PREVIEW_TAG=$new_revision" \
+  --to-revisions="$PROD_REVISION=100" --quiet
 
 for attempt in {1..12}; do
   current=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
