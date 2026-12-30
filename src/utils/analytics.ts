@@ -37,7 +37,11 @@ export type AnalyticsEventName =
   | "pricing_viewed"
   | "view_item_list"
   | "begin_checkout"
+  | "add_payment_info"
   | "purchase"
+  | "trial_started"
+  | "trial_converted"
+  | "trial_cancelled"
   | "generate_product"
   | "download_product"
   | "upgrade_viewed"
@@ -128,7 +132,7 @@ export function shouldInitializeAnalytics(): boolean {
   if (!hasAnalyticsConsent()) return false;
   const hostname = window.location.hostname;
   return Boolean(
-    (import.meta as any).env?.PROD &&
+    ((import.meta as any).env?.PROD || (window as any).__TW_ANALYTICS_TEST_ALLOW__ === true) &&
       (hostname === "threadsworks.com" || hostname === "www.threadsworks.com")
   );
 }
@@ -406,4 +410,70 @@ export function trackVerifiedPurchase(input: {
   } catch {
     return false;
   }
+}
+
+export function trackSignUp(
+  method: "google" | "password" | "email" | "guest_handoff",
+  extra: Omit<AnalyticsEventParams, "method"> = {}
+): boolean {
+  return trackEvent("sign_up", {
+    ...extra,
+    method,
+    device_category: extra.device_category || detectDeviceCategory()
+  });
+}
+
+export function trackBeginCheckout(input: {
+  planId: string;
+  value?: number;
+  currency?: string;
+  applicationId?: string;
+  entryPoint?: string;
+}): boolean {
+  return trackEvent("begin_checkout", {
+    plan_id: input.planId,
+    selected_plan: input.planId,
+    value: input.value,
+    currency: input.currency || "USD",
+    application_id: input.applicationId,
+    entry_point: input.entryPoint,
+    device_category: detectDeviceCategory()
+  });
+}
+
+export function trackAddPaymentInfo(input: {
+  planId: string;
+  value?: number;
+  currency?: string;
+  applicationId?: string;
+  entryPoint?: string;
+}): boolean {
+  return trackEvent("add_payment_info", {
+    plan_id: input.planId,
+    selected_plan: input.planId,
+    value: input.value,
+    currency: input.currency || "USD",
+    application_id: input.applicationId,
+    entry_point: input.entryPoint,
+    device_category: detectDeviceCategory()
+  });
+}
+
+export function trackTrialEvent(
+  eventName: "trial_started" | "trial_converted" | "trial_cancelled",
+  input: {
+    planId?: string;
+    transactionId?: string;
+    applicationId?: string;
+    entryPoint?: string;
+  } = {}
+): boolean {
+  return trackEvent(eventName, {
+    plan_id: input.planId || "threadsworks-pro",
+    selected_plan: input.planId || "threadsworks-pro",
+    transaction_id: input.transactionId,
+    application_id: input.applicationId,
+    entry_point: input.entryPoint,
+    device_category: detectDeviceCategory()
+  });
 }

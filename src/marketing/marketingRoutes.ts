@@ -1915,12 +1915,13 @@ export function buildStructuredDataForRoute(route: PublicMarketingRoute): Record
   });
 
   const softwareApplication = {
-    // Only the pricing page displays all three billing options.
+    // Only the pricing page displays all billing options including ContentPaysBundle.
     ...(route.path === "/pricing" ? {
       offers: [
         planOffer(free.name, free.priceMonthlyUsd, "month"),
         planOffer(pro.name + " Monthly", pro.monthlyCents / 100, "month"),
-        planOffer(pro.name + " Annual", pro.annualCents / 100, "year")
+        planOffer(pro.name + " Annual", pro.annualCents / 100, "year"),
+        planOffer("ContentPaysBundle", 100, "month")
       ]
     } : {}),
     "@context": "https://schema.org",
