@@ -1,3 +1,4 @@
+import { selectRelatedArticles } from "./server/relatedArticles";
 import { deleteThreadsConnection } from "./server/threadsDisconnect";
 import {
   buildThreadsAuthorizeUrl,
@@ -15307,13 +15308,7 @@ async function main() {
             return res.status(404).send(renderBlogNotFoundHtml(baseTemplate));
           }
 
-          const related = (
-            found.relatedArticleIds?.length
-              ? published.filter((a) => a.id !== found.id && found.relatedArticleIds.includes(a.id))
-              : published.filter((a) => a.id !== found.id && a.category === found.category)
-          )
-            .slice(0, 3)
-            .map(toPublicSeoArticle);
+          const related = selectRelatedArticles(found, published).map(toPublicSeoArticle);
 
           res.setHeader("Cache-Control", "public, max-age=60, must-revalidate");
           return res.status(200).send(renderBlogArticleHtml(baseTemplate, toPublicSeoArticle(found), related));

@@ -1415,6 +1415,9 @@ function MainApp() {
       <PublicBlogArticlePage
         mode={blogSlug ? "article" : "index"}
         slug={blogSlug}
+        onArticleClick={(slug, kind) => trackEvent("article_click", {
+          page_path: `/blog/${slug}`, mode: kind
+        })}
         onNavigate={handlePublicNavigate}
         onOpenAuth={(mode) => openAuthPortal(mode)}
       />
