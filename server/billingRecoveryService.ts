@@ -364,8 +364,7 @@ export async function handleCheckoutSessionExpired(
   }
 
   // 5. Atomic duplicate notification lock via Firestore transaction
-  let claimStatus: "claimed" | "duplicate" | "already_resolved" = "claimed";
-  await db.runTransaction(async tx => {
+  const claimStatus = await db.runTransaction<"claimed" | "duplicate" | "already_resolved">(async tx => {
     const existingSnap = await tx.get(recoveryRef);
     const existing = existingSnap.exists ? existingSnap.data() : undefined;
     if (
@@ -373,12 +372,10 @@ export async function handleCheckoutSessionExpired(
       existing?.status === "sending" ||
       existing?.notificationSentAt
     ) {
-      claimStatus = "duplicate";
-      return;
+      return "duplicate";
     }
     if (existing?.status === "recovered" || existing?.status === "suppressed_already_paid") {
-      claimStatus = "already_resolved";
-      return;
+      return "already_resolved";
     }
 
     tx.set(
@@ -400,6 +397,7 @@ export async function handleCheckoutSessionExpired(
       },
       { merge: true }
     );
+    return "claimed";
   });
 
   if (claimStatus === "duplicate") {
