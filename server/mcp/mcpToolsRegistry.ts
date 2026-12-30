@@ -12,7 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getMcpBaseUrl, type McpScope } from "../../shared/mcpTypes";
 import type { McpApprovalStore } from "./mcpApprovalService";
-import type { McpDataAdapter, McpDraftRecord } from "./mcpDataAdapter";
+import { normalizeMcpSchedule, type McpScheduleItem, type McpDataAdapter, type McpDraftRecord } from "./mcpDataAdapter";
 import type { McpActivityLogger, McpRateLimiter } from "./mcpRateLimitAndAudit";
 
 export interface McpCallerContext {
@@ -30,9 +30,22 @@ export interface McpServerDependencies {
   activityLogger: McpActivityLogger;
   baseUrl?: string;
   disableSchedulingMutations?: boolean;
+  enableNativeScheduling?: boolean;
 }
 
 class PublicMcpError extends Error {}
+
+const schedulePostSchema = z.object({
+  postId: z.string().max(100).optional().describe("Existing owned draft ID; omit for a new text post."),
+  text: z.string().min(1).max(500).describe("Exact text to publish, or first part of a multipart thread."),
+  threadParts: z.array(z.string().min(1).max(500)).min(1).max(10).optional(),
+  scheduledFor: z.string().min(10).describe("Exact future ISO timestamp including Z or UTC offset."),
+});
+
+function exactSchedule(posts: McpScheduleItem[], timeZone?: string) {
+  try { return normalizeMcpSchedule(posts, timeZone); }
+  catch { throw new PublicMcpError("Provide 1–10 nonempty posts, unique draft IDs and future calendar minutes, explicit ISO offsets, and a valid IANA timezone. Thread parts must match the first text and be within 500 characters."); }
+}
 
 function privateDraft(row: McpDraftRecord, uid: string) {
   if (row.userId !== uid || row.status !== "draft") throw new PublicMcpError("Draft unavailable.");
@@ -55,9 +68,10 @@ export function createThreadsWorksMcpServer(
 ): McpServer {
   const server = new McpServer({
     name: "ThreadsWorks",
-    version: "1.1.0",
+    version: "1.2.0",
   });
   const baseUrl = (deps.baseUrl || getMcpBaseUrl()).replace(/\/+$/, "");
+  const native = deps.enableNativeScheduling && !deps.disableSchedulingMutations && caller.scopes.includes("schedule:write") && caller.scopes.includes("schedule:native");
 
   async function guardedTool<T>(
     toolName: string,
@@ -215,6 +229,7 @@ export function createThreadsWorksMcpServer(
       startIso: z.string().optional(),
       endIso: z.string().optional(),
     },
+    { readOnlyHint: true, openWorldHint: false },
     async ({ startIso, endIso }) =>
       guardedTool("get_calendar", "calendar:read", async () => ({
         items: await deps.adapter.getCalendar(caller.uid, startIso, endIso),
@@ -230,6 +245,7 @@ export function createThreadsWorksMcpServer(
       timeZone: z.string().max(60).optional(),
       count: z.number().int().min(1).max(6).optional(),
     },
+    { readOnlyHint: true, openWorldHint: false },
     async ({ dateKey, timeZone, count }) =>
       guardedTool("find_available_slots", "calendar:read", () =>
         deps.adapter.findAvailableSlots(caller.uid, dateKey, timeZone || "UTC", count ?? 3)
@@ -262,26 +278,20 @@ export function createThreadsWorksMcpServer(
     "Preview proposed Threads post scheduling or cancellation, detect conflicts, and issue an unconfirmed approvalToken + confirmationUrl that the user must independently confirm on ThreadsWorks before execution.",
     {
       action: z.enum(["schedule_posts", "cancel_schedule"]).optional(),
-      posts: z
-        .array(
-          z.object({
-            postId: z.string().optional(),
-            text: z.string().min(1).max(500),
-            scheduledFor: z.string().min(10),
-          })
-        )
+      posts: z.array(schedulePostSchema)
         .max(10)
         .optional(),
       cancelPostId: z.string().optional(),
+      timeZone: z.string().max(60).optional(),
     },
-    async ({ action, posts, cancelPostId }) =>
+    async ({ action, posts, cancelPostId, timeZone }) =>
       guardedTool("preview_schedule", "schedule:write", async () => {
         const targetAction = action || (cancelPostId ? "cancel_schedule" : "schedule_posts");
         if (targetAction === "cancel_schedule") {
           if (!cancelPostId) throw new PublicMcpError("cancelPostId is required to preview a cancellation.");
           const existing = await deps.adapter.getPostById(caller.uid, cancelPostId);
-          if (!existing) throw new PublicMcpError("Scheduled post not found or not owned by this account.");
-          const payload = { postId: cancelPostId };
+          if (!existing || existing.status !== "scheduled" || !existing.scheduledFor) throw new PublicMcpError("Scheduled post not found or not owned by this account.");
+          const payload = { postId: cancelPostId, scheduledFor: existing.scheduledFor, threadParts: existing.threadParts };
           const issued = await deps.approvals.issue(
             caller.uid,
             "cancel_schedule",
@@ -300,37 +310,25 @@ export function createThreadsWorksMcpServer(
           };
         }
 
-        const proposed = posts || [];
-        if (proposed.length === 0) throw new PublicMcpError("At least one post with text and ISO scheduledFor is required.");
-        for (const p of proposed) {
-          if (Number.isNaN(Date.parse(p.scheduledFor))) {
-            throw new PublicMcpError("Invalid ISO timestamp.");
-          }
-        }
+        const normalized = exactSchedule(posts || [], timeZone);
         const sub = await deps.adapter.getSubscription(caller.uid, caller.email);
         const existingCalendar = await deps.adapter.getCalendar(caller.uid);
-        const warnings: string[] = [];
-        for (const p of proposed) {
-          const slotKey = p.scheduledFor.slice(0, 16);
-          if (existingCalendar.some((c) => c.status === "scheduled" && (c.scheduledFor || "").slice(0, 16) === slotKey)) {
-            warnings.push(`Time conflict at ${p.scheduledFor}`);
-          }
-        }
-        const canonicalPayload = proposed.map((p) => ({
-          postId: p.postId || "",
-          text: p.text,
-          scheduledFor: p.scheduledFor,
-        }));
+        const warnings = normalized.posts.filter(p => existingCalendar.some(c =>
+          (c.status === "scheduled" || c.status === "publishing") &&
+          c.scheduledFor?.slice(0, 16) === p.scheduledFor.slice(0, 16)
+        )).map(p => "Time conflict at " + p.scheduledFor);
+        const canonicalPayload = normalized;
         const issued = await deps.approvals.issue(
           caller.uid,
           "schedule_posts",
           canonicalPayload,
-          `Schedule ${canonicalPayload.length} Threads post(s) starting ${canonicalPayload[0].scheduledFor}`
+          `Schedule ${canonicalPayload.posts.length} Threads post(s) starting ${canonicalPayload.posts[0].scheduledFor}`
         );
         return {
           action: "schedule_posts",
           requiresIndependentUserConfirmation: true,
-          proposedPosts: canonicalPayload,
+          proposedPosts: canonicalPayload.posts,
+          timeZone: canonicalPayload.timeZone,
           dailyScheduleLimit: sub.dailyScheduleLimit,
           conflicts: warnings,
           approvalToken: issued.approvalToken,
@@ -350,24 +348,13 @@ export function createThreadsWorksMcpServer(
       approvalToken: z.string().min(10),
       timeZone: z.string().max(60).optional(),
       idempotencyKey: z.string().max(120).optional(),
-      posts: z
-        .array(
-          z.object({
-            postId: z.string().optional(),
-            text: z.string().min(1).max(500),
-            scheduledFor: z.string().min(10),
-          })
-        )
+      posts: z.array(schedulePostSchema)
         .min(1)
         .max(10),
     },
     async ({ approvalToken, timeZone, idempotencyKey, posts }) =>
       guardedTool("schedule_posts", "schedule:write", async () => {
-        const canonicalPayload = posts.map((p) => ({
-          postId: p.postId || "",
-          text: p.text,
-          scheduledFor: p.scheduledFor,
-        }));
+        const canonicalPayload = exactSchedule(posts, timeZone);
         const check = await deps.approvals.verifyAndConsume(
           caller.uid,
           "schedule_posts",
@@ -377,13 +364,13 @@ export function createThreadsWorksMcpServer(
         if (!check.ok) {
           throw new PublicMcpError(`${check.errorCode}: ${check.error}`);
         }
-        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, posts, {
-          timeZone,
+        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, canonicalPayload.posts, {
+          timeZone: canonicalPayload.timeZone,
           idempotencyKey,
           email: caller.email,
         });
         if (result.conflicts.length > 0) {
-          throw new PublicMcpError("Scheduling conflict. Review your calendar and request a fresh preview.");
+          throw new PublicMcpError("Scheduling rejected: " + result.conflicts.join("; ") + ". Review your calendar and request a fresh preview.");
         }
         return result;
       })
@@ -399,16 +386,97 @@ export function createThreadsWorksMcpServer(
     },
     async ({ postId, approvalToken }) =>
       guardedTool("cancel_schedule", "schedule:write", async () => {
+        const approval = await deps.approvals.getForUser(caller.uid, approvalToken);
+        const payload = approval?.approvalPayload as { scheduledFor?: unknown; threadParts?: string[] } | undefined;
+        const expected = payload?.scheduledFor;
+        if (typeof expected !== "string" || !Array.isArray(payload?.threadParts)) throw new PublicMcpError("Request a fresh cancellation preview.");
         const check = await deps.approvals.verifyAndConsume(caller.uid, "cancel_schedule", approvalToken, {
-          postId,
+          postId, scheduledFor: expected, threadParts: payload.threadParts,
         });
         if (!check.ok) {
           throw new PublicMcpError(`${check.errorCode}: ${check.error}`);
         }
-        const canceled = await deps.adapter.cancelApprovedSchedule(caller.uid, postId);
+        const canceled = await deps.adapter.cancelApprovedSchedule(caller.uid, postId, expected, payload.threadParts);
         if (!canceled) throw new PublicMcpError("Scheduled post not found or not owned by this account.");
         return { canceledPost: canceled };
       })
+  );
+
+  // Native execution is a separately authorized delegation, not a fabricated
+  // independent-approval record. Older grants retain the Firebase-confirmed path.
+  // ChatGPT presents the exact write-tool arguments for host confirmation.
+  if (native) {
+    server.tool(
+      "preview_native_schedule",
+      "Preview the exact content and timestamps for a native ChatGPT schedule. Read-only; does not reserve a slot or grant approval. Use find_available_slots first when dates are flexible. Present this plan to the user.",
+      { posts: z.array(schedulePostSchema).min(1).max(10), timeZone: z.string().min(1).max(60) },
+      { readOnlyHint: true, openWorldHint: false },
+      async ({ posts, timeZone }) => guardedTool("preview_native_schedule", "schedule:native", async () => {
+        const normalized = exactSchedule(posts, timeZone);
+        const [profile, sub, calendar] = await Promise.all([
+          deps.adapter.getProfile(caller.uid), deps.adapter.getSubscription(caller.uid, caller.email),
+          deps.adapter.getCalendar(caller.uid),
+        ]);
+        const conflicts = normalized.posts.filter(p => calendar.some(c =>
+          (c.status === "scheduled" || c.status === "publishing") &&
+          c.scheduledFor?.slice(0, 16) === p.scheduledFor.slice(0, 16)
+        )).map(p => "Occupied minute: " + p.scheduledFor);
+        for (const item of normalized.posts) {
+          if (item.postId) {
+            const draft = await deps.adapter.getPostById(caller.uid, item.postId);
+            if (!draft || draft.status !== "draft" || JSON.stringify(draft.threadParts) !== JSON.stringify(item.threadParts)) {
+              throw new PublicMcpError("Selected draft is missing, changed, or not eligible. Refresh your drafts.");
+            }
+          }
+        }
+        return { ...normalized, threadsUsername: profile.threadsUsername, threadsConnected: profile.threadsConnected, dailyScheduleLimit: sub.dailyScheduleLimit, conflicts,
+          instructions: "Review exact text, account, timestamps and timezone. For execution use schedule_posts_native, which ChatGPT presents for write confirmation. No slots are reserved until execution." };
+      })
+    );
+    server.tool(
+      "schedule_posts_native",
+      "After the user reviews the exact post(s), schedule 1–10 posts for publishing to their connected Threads account. ChatGPT must present its write confirmation; do not call without the user's request. Include all exact text and times in the write call. Never shifts an occupied slot. To publish soon, choose a near-future available time. Returns scheduling, not publication, evidence.",
+      { posts: z.array(schedulePostSchema).min(1).max(10), timeZone: z.string().min(1).max(60), threadsUsername: z.string().min(1).max(100).describe("Exact connected Threads username from get_profile or preview.") },
+      { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+      async ({ posts, timeZone, threadsUsername }) => guardedTool("schedule_posts_native", "schedule:native", async () => {
+        const normalized = exactSchedule(posts, timeZone);
+        const profile = await deps.adapter.getProfile(caller.uid);
+        if (!profile.threadsConnected || profile.threadsUsername !== threadsUsername) throw new PublicMcpError("Threads account is disconnected or changed. Refresh profile and confirm the destination.");
+        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, normalized.posts, { timeZone: normalized.timeZone, email: caller.email });
+        if (result.conflicts.length || result.scheduled.length !== normalized.posts.length) {
+          throw new PublicMcpError("Schedule rejected. " + (result.conflicts.join("; ") || "No complete scheduling receipt. Check the calendar before retrying."));
+        }
+        return { ...result, threadsUsername: profile.threadsUsername, timeZone: normalized.timeZone, publicationVerified: false,
+          note: result.deduplicated ? "Existing receipt; current post statuses may have changed. Nothing was rescheduled." : "Queued in the existing publishing pipeline. Publication is not yet verified." };
+      })
+    );
+    server.tool(
+      "cancel_schedule_native",
+      "Cancel a specific scheduled Threads post, keeping its draft. First show the user the current post and time; ChatGPT must present write confirmation. Never cancels a changed, published, or already-dispatching schedule.",
+      { postId: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/), scheduledFor: z.string().min(10), threadParts: z.array(z.string().min(1).max(500)).min(1).max(10) },
+      { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      async ({ postId, scheduledFor, threadParts }) => guardedTool("cancel_schedule_native", "schedule:native", async () => {
+        const current = await deps.adapter.getPostById(caller.uid, postId);
+        if (!current || current.status !== "scheduled" || !current.scheduledFor || Date.parse(current.scheduledFor) !== Date.parse(scheduledFor) || JSON.stringify(current.threadParts) !== JSON.stringify(threadParts)) {
+          throw new PublicMcpError("Scheduled post changed or is unavailable. Refresh the calendar.");
+        }
+        const canceled = await deps.adapter.cancelApprovedSchedule(caller.uid, postId, current.scheduledFor, threadParts);
+        if (!canceled || canceled.status !== "draft" || canceled.scheduledFor) throw new PublicMcpError("Cancellation not verified. Refresh the calendar.");
+        return { canceledPost: canceled };
+      })
+    );
+  }
+
+  if (caller.scopes.includes("calendar:read") && native) server.tool(
+    "get_post_status",
+    "Check an owned post's actual dispatcher status and persisted Threads publication receipt, if available. A scheduled post is not proof of publication.",
+    { postId: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/) },
+    { readOnlyHint: true, openWorldHint: false },
+    async ({ postId }) => guardedTool("get_post_status", "calendar:read", async () => {
+      const post = await deps.adapter.getPostById(caller.uid, postId);
+      if (!post) throw new PublicMcpError("Post not found.");
+      return { post, publicationReceiptAvailable: post.status === "published" && Boolean(post.threadsPostId && post.publishedAt && post.permalink) };
+    })
   );
 
   // 12. get_analytics
