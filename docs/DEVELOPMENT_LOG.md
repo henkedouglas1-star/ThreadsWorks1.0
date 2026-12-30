@@ -491,3 +491,12 @@ Preview QA found a generic sync transport error and a disconnect that did not pe
 ## Creator acquisition pages · 2026-12-28
 
 Added /30-days-of-threads-posts with the existing draft generator and /compare/threadsworks-vs-windsor-ai. Both server-rendering tests and focused TypeScript checks passed. Next, check the generator and signup flow in preview. No ChatGPT integration is advertised for ThreadsWorks.
+
+## 2026-12-30 — Universal writing provider V1
+
+- Scope: verified founder-only selectable OpenAI writer/reviewer/repair for existing sync and durable post generation; additive server-owned preference; Gemini unchanged for other users/tools.
+- Files: `server.ts`, `server/writingProvider.ts`, `server/contentGenerationJobs.ts`, `src/components/SettingsModal.tsx`, `src/components/WritingProviderSettings.tsx`, `tests/writingProvider.test.ts`, `docs/WRITING_PROVIDER_PILOT.md` and decision/session notes.
+- Branch: `feat/universal-writing-provider-v1`; focused Node test suite 7/7 passed (offline, mocked provider); full Level 1/2 and live Levels 3–6 pending. No production change. Follow pilot checklist and independent release gates.
+
+### Public eligibility amendment
+Founder explicitly requested immediate public eligibility. Removed founder-only authorization, retained verified signed-in authentication and server-owned job selection, added transactional service-wide 20-call daily cap across all accounts, and exposed OpenAI automatically when the key is mounted unless explicitly disabled. PR #203. Eight focused tests passed; full CI and live release remain unverified.

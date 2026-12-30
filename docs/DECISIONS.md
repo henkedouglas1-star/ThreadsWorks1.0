@@ -88,3 +88,13 @@ Every significant technical decision is recorded here so future AI agents and en
 - **Security Implications:** All membership tier checks (`Free` 5/day vs `Pro`/`ContentPaysBundle`/`Founder` rolling 250 publish-units/24h) and post ownership checks run exclusively on the server via `readMembershipAccess` (`hasOwnerEntitlement`). Privacy-safe telemetry (`users/{uid}/telemetry/scheduling_metrics`) records only aggregate counts and explicitly separates measured scheduling duration (`measuredSchedulingDurationMsTotal`, `measuredWorkflowSecondsSaved: null`) from heuristic time-savings estimates (`estimatedWorkflowSecondsSavedTotal`, `timeSavingsBasis: "estimate"`) — never post text, tokens, or PII.
 - **Reversal / Rollback:** Standard Cloud Run traffic rollback to previous production revision (`threadsworks-00301-biq`); Firestore schema is 100% additive and forward-compatible.
 
+
+## Universal writing provider V1 — 2026-12-30
+- **Problem:** Creators need better generation quality while retaining the existing context, validation and scheduling workflow.
+- **Options:** Duplicate the generator; plug provider APIs into the existing writer; or use a separate ChatGPT connector. Selected a single adapter in the existing writer, preserving the connector's separate purpose.
+- **Tradeoffs:** Initial founder-only flag and daily call cap prevent unapproved broad API spending; quality, cost and live integration must be evaluated before public eligibility. The provider is pinned in server-owned durable job state. A disabled selected provider fails closed rather than switching silently. Existing jobs default to Gemini.
+- **Reversal:** Switch preference to Gemini, disable the pilot flag, or restore the previous reviewed Cloud Run digest. No destructive data migration.
+- **Release acceptance:** See [writing provider pilot](WRITING_PROVIDER_PILOT.md).
+
+### Founder-approved public eligibility amendment (2026-12-30)
+The founder expressly requested immediate public eligibility, superseding founder-only access. Any signed-in account may select OpenAI when the server key is configured; anonymous users remain on Gemini. Preserve the previous daily total exposure with a shared default of 20 provider calls across all users plus the existing per-user cap. The operator may configure higher capacity after budget approval. Keep the explicit false kill switch, verified job ownership, independent review and release approvals.

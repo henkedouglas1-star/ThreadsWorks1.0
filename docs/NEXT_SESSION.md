@@ -1,5 +1,9 @@
 # Next Session Entry Point
 
+## Universal writing provider V1 · 2026-12-30
+
+Public authenticated OpenAI writing candidate added to existing sync and durable post generation at founder request. Eight focused offline tests passed. Full CI, independent review, real provider acceptance and approved preview/production remain pending. Existing server-mounted key activates the public option; shared 20-call daily cap and explicit false kill switch protect spend. See [pilot checklist](WRITING_PROVIDER_PILOT.md).
+
 ## Interactive creator guides · 2026-12-28
 
 Added a ChatGPT voice prompt and replies per 1,000 views calculator on existing guide URLs. Focused TypeScript and all ten guide render and sitemap checks passed. Next, verify both guides in the release preview before publishing. No MCP connection required.
