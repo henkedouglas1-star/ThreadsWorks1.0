@@ -40,6 +40,38 @@ else:
 
 
 class ReleaseGuardsTest(unittest.TestCase):
+    def test_preview_manifest(self):
+        script = (ROOT / "scripts/release/replace-preview-service.sh").read_text()
+        transform = script.split("python3 - <<'PY'", 1)[1].split("\nPY\n", 1)[0]
+        for enabled, uids, secret, valid in [
+            ("false", "", False, True), ("true", "tester", False, True),
+            ("false", "tester", False, False), ("false", "", True, False),
+        ]:
+            with self.subTest(enabled=enabled, uids=uids, secret=secret), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "service.json"
+                price = {"valueFrom": {}} if secret else {"value": "old"}
+                entries = [{"name": "MCP_PREVIEW_TEST_UIDS", "value": "old-user"},
+                           {"name": "STRIPE_MONTHLY_PRICE_ID", **price},
+                           {"name": "KEEP", "value": "unchanged"}]
+                template = {"spec": {"containers": [{"env": entries}]}}
+                path.write_text(json.dumps({"spec": {"template": template}}))
+                result = subprocess.run(["python3", "-c", transform], capture_output=True, env={
+                    **os.environ, "SERVICE_JSON": str(path), "IMAGE_DIGEST": "image",
+                    "PROD_REVISION": "stable", "ENV_UPDATES":
+                    f"MCP_SERVER_ENABLED={enabled},MCP_PREVIEW_TEST_UIDS={uids}"})
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                if valid:
+                    spec = json.loads(path.read_text())["spec"]
+                    self.assertEqual(spec["traffic"], [{"revisionName": "stable", "percent": 100}])
+                    env = {e["name"]: e.get("value") for e in spec["template"]["spec"]["containers"][0]["env"]}
+                    self.assertEqual(env["KEEP"], "unchanged")
+                    if enabled == "false":
+                        self.assertNotIn("MCP_PREVIEW_TEST_UIDS", env)
+                        self.assertEqual(env["STRIPE_MONTHLY_PRICE_ID"], "price_1U86MSK7Obw8ICyawKx6BSPY")
+                    else:
+                        self.assertEqual(env["MCP_PREVIEW_TEST_UIDS"], uids)
+                        self.assertEqual(env["STRIPE_MONTHLY_PRICE_ID"], "old")
+
     def run_guard(self, script, args, scenario="", serving="threadsworks-new"):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

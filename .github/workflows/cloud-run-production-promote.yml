@@ -216,6 +216,8 @@ jobs:
               sys.exit("Refusing production traffic shift: MCP must remain disabled until dedicated production activation.")
           if "MCP_PREVIEW_TEST_UIDS" in env_map and env_map["MCP_PREVIEW_TEST_UIDS"] != "":
               sys.exit("Refusing production traffic shift: target contains Preview MCP accounts.")
+          if action == "promote" and env_map.get("STRIPE_MONTHLY_PRICE_ID") != "price_1U86MSK7Obw8ICyawKx6BSPY":
+              sys.exit("Refusing promotion without reviewed monthly price")
           if action == "rollback" and workers_disabled:
               sys.exit("Refusing rollback to a Preview revision.")
 
@@ -483,6 +485,8 @@ jobs:
           env = {e["name"]: e.get("value") for e in rev["spec"]["containers"][0].get("env", [])}
           founder_pilot = os.environ["RELEASE_ACTION"] == "activate-founder-mcp"
           public_rollout = os.environ["RELEASE_ACTION"] == "activate-public-mcp"
+          if env.get("STRIPE_MONTHLY_PRICE_ID") != "price_1U86MSK7Obw8ICyawKx6BSPY":
+              sys.exit("Candidate monthly price changed before traffic shift")
           if env.get("MCP_SERVER_ENABLED") != ("true" if founder_pilot or public_rollout else "false") or env.get("MCP_PUBLIC_BASE_URL") != "https://threadsworks.com" or "MCP_PREVIEW_TEST_UIDS" in env or "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" in env:
               sys.exit("Candidate MCP configuration is not safe for production.")
           if founder_pilot and (env.get("MCP_PRODUCTION_FOUNDER_ONLY") != "true" or not {"CONTENTPAYS_FOUNDER_UID", "CONTENTPAYS_FOUNDER_EMAIL"} <= set(env)):
