@@ -18,10 +18,14 @@ import type {
   UserSubscriptionRecord,
 } from "../src/types/commerce";
 
+import { mapLegacyEntitlementsToUnifiedApps } from "../shared/unifiedEntitlementMapper";
+import type { UnifiedAppId } from "../shared/unifiedAppsRegistry";
+
 export interface UserEntitlements {
   userId: string;
   activePlanIds: string[];
   accessibleAppIds: string[];
+  unifiedAccessibleAppIds?: UnifiedAppId[];
   isBundleSubscriber: boolean;
   isOwner: boolean;
   isClubSubscriber: boolean;
@@ -208,10 +212,20 @@ export async function getUserEntitlements(
     });
   }
 
+  const finalAccessibleAppIds = Array.from(new Set(accessibleAppIds)).sort();
+  const unifiedSummary = mapLegacyEntitlementsToUnifiedApps({
+    accessibleAppIds: finalAccessibleAppIds,
+    activePlanIds,
+    isBundleSubscriber,
+    isProSubscriber,
+    isOwner,
+  });
+
   return {
     userId,
     activePlanIds,
-    accessibleAppIds: Array.from(new Set(accessibleAppIds)).sort(),
+    accessibleAppIds: finalAccessibleAppIds,
+    unifiedAccessibleAppIds: unifiedSummary.unifiedAccessibleAppIds,
     isBundleSubscriber,
     isOwner,
     isClubSubscriber,

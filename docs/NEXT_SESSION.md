@@ -4,6 +4,10 @@
 
 Added the founder-provided public verification file at `public/openai-business-profile-4439a8e27b394f506fb1cb23467fccda6c141ba6f814d843ea2d313fd36466ea.html`. Original upload was 267 bytes; removed its one terminal LF to meet the specified 266-byte requirement while keeping the verification token and HTML identical. SHA-256 of the served candidate: `339ecbe62c5fcbc1936d55bb14dd9d720cbc972f08c37a3bfafc86d7d4b5cf9a`. Vite copies public files to dist and the existing production static middleware serves them before the SPA; the Docker build preserves both directories. A focused byte-integrity test protects the exact candidate. CI and protected deployment pending; verify the canonical URL returns HTTP 200, Content-Type text/html, Content-Length 266 (request identity encoding), and the matching digest before selecting Verify website. Deadline supplied by founder: Dec 31, 2026, 3:34 AM. Do not treat an app-shell fallback as verification. The older Growth stage workflow was cancelled with founder authorization (run 52630545857); preserve preview/production approvals.
 
+## Unified app consolidation · 2026-12-29 · PR #189
+
+Seven primary app cards and nine ThreadsWorks studios implemented using existing legacy tools and routes. See `UNIFIED_CONSOLIDATION_V1_RELEASE.md`. Reconciled foundation with main; retain exact per-tool entitlements and keep experimental unified write endpoints offline-only. Next: validate latest PR revision, zero-traffic preview and protected founder production approval; follow up on canonical durable quota/handoff integration separately.
+
 ## Protected creator rollout
 
 The creator activation candidate preserves the founder pilot, scoped consent and independent review. After successful founder acceptance on the serving main image, use the protected `activate-public-mcp` action and verify ordinary Free/Pro account parity before distributing. See [runbook](CHATGPT_MCP_INTEGRATION.md).

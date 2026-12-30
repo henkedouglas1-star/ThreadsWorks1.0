@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { GoogleGenAI } from "@google/genai";
+import { getAI } from "./geminiClient";
 import type { Firestore } from "firebase-admin/firestore";
 import type { Auth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
@@ -303,7 +303,7 @@ export function createPostArtRouter(db: Firestore, auth: Auth, bucketName?: stri
         typeof studioConfig?.variationInstruction === "string" ? studioConfig.variationInstruction.slice(0, 400) : undefined
       );
 
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const ai = getAI();
       const contents: unknown =
         refValidation.images.length > 0
           ? [
