@@ -55,6 +55,7 @@ export interface GeneratedPost {
     signals: string[];
     tip: string;
   };
+  discoverability?: import("../../shared/smartSeoTypes").DiscoverabilityMetadata;
 }
 
 interface ContentPersistenceContextType {
