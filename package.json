@@ -13,7 +13,8 @@
     "test:voice": "tsx --test tests/voiceToText.test.ts",
     "test:layout": "tsx scripts/verify-responsive-layout.ts",
     "test": "tsx --test tests/**/*.test.ts",
-    "validate": "npm run lint && npm run test:auth && npm run test:voice && npm test && npm run build"
+    "validate": "npm run lint && npm run test:auth && npm run test:voice && npm test && npm run build",
+    "growth:live-smoke": "tsx scripts/growth-intelligence-live-smoke.ts"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",

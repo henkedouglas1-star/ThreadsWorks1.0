@@ -39,6 +39,7 @@ import { composeBatchWriterSystemInstruction, composeReviewerSystemInstruction, 
 import { normalizeViralMode, normalizeQuickRewriteAction, getQuickRewriteInstruction, getViralModeDirective, sanitizeVoiceSamples, scoreReplyMagnet, BATCH_FORMAT_VARIETY, CONTENT_QUALITY_CORE_STANDARD, buildBatchDiversityPlan } from "./server/viralContentEngine";
 import { analyzeDiscoverability, deriveCreatorSeoPreferences, finalizePostWithDiscoverability, normalizeDiscoverabilityMode } from "./server/smartSeo/smartSEOService";
 import { createGrowthOperatorRouter } from "./server/growthOperatorRoutes";
+import { createGrowthIntelligenceRouter } from "./server/growthIntelligenceRouter";
 import { THREADSWORKS_MODELS } from "./server/aiCostOptimizationEngine";
 import {
   contentGenerationJobStore,
@@ -501,6 +502,7 @@ app.use("/api/post-art", createPostArtRouter(serverDb, serverAuth, firebaseConfi
 app.use("/api/ecosystem", createEcosystemRouter(serverDb, serverAuth, firebaseConfig?.storageBucket));
 app.use("/api/business-discovery", createBusinessDiscoveryRouter(serverDb, serverAuth));
 app.use("/api/growth-operator", createGrowthOperatorRouter(serverDb, serverAuth));
+app.use("/api/growth-intelligence", createGrowthIntelligenceRouter(serverAuth, serverDb));
 app.use("/api/billing", createBillingRouter(serverDb));
 app.use("/api/public", createPublicGuestGeneratorRouter());
 const articleStudioStore = serverDb
