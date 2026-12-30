@@ -418,7 +418,12 @@ jobs:
                 any(.env[]?; .name == "MCP_SERVER_ENABLED" and .value == $enabled) and
                 any(.env[]?; .name == "MCP_PUBLIC_BASE_URL" and .value == $url) and
                 ("${{ inputs.release_without_mcp }}" != "true" or all(.env[]?; (.name != "MCP_PUBLIC_ROLLOUT_ENABLED" and .name != "MCP_PRODUCTION_FOUNDER_ONLY") or .value == "false")) and
-                any(.env[]?; .name == "MCP_PREVIEW_TEST_UIDS" and (.value // "") == $uids)
+                (if $enabled == "false" then
+                  all(.env[]?; .name != "MCP_PREVIEW_TEST_UIDS") and
+                  any(.env[]?; .name == "STRIPE_MONTHLY_PRICE_ID" and .value == "price_1U86MSK7Obw8ICyawKx6BSPY")
+                else
+                  any(.env[]?; .name == "MCP_PREVIEW_TEST_UIDS" and .value == $uids)
+                end)
               ' <<< "$revision" >/dev/null; then
                 echo "Reusing the zero-traffic revision for this digest. Smoke checks will run again."
                 exit 0
@@ -589,6 +594,13 @@ jobs:
           if sa != os.environ["PROD_SA"]:
               sys.exit(f"Runtime SA drifted: got {sa}, expected {os.environ['PROD_SA']}")
 
+          if "${{ steps.mcp_config.outputs.enabled }}" == "false":
+              values = {e["name"]: e.get("value") for e in container.get("env", [])}
+              if values.get("MCP_SERVER_ENABLED") != "false" or "MCP_PREVIEW_TEST_UIDS" in env_set:
+                  sys.exit("General preview must disable MCP and omit preview accounts")
+              if values.get("STRIPE_MONTHLY_PRICE_ID") != "price_1U86MSK7Obw8ICyawKx6BSPY":
+                  sys.exit("Preview monthly price does not match reviewed catalog")
+              env_before.discard("MCP_PREVIEW_TEST_UIDS")
           missing_prior = sorted(env_before - env_set)
           if missing_prior:
               sys.exit(f"Prior env vars lost on preview revision: {missing_prior}")
