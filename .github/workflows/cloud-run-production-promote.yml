@@ -25,6 +25,7 @@ on:
         type: choice
         options:
           - promote
+          - activate-founder-mcp
           - rollback
       target_revision:
         description: "Exact Cloud Run revision name (verified preview revision for promote, or recorded prior revision for rollback)"
@@ -39,7 +40,7 @@ on:
         required: false
         type: string
       confirm_action:
-        description: "Type PROMOTE_TO_PRODUCTION (for promote) or ROLLBACK_PRODUCTION (for rollback)"
+        description: "Type PROMOTE_TO_PRODUCTION, ACTIVATE_FOUNDER_MCP, or ROLLBACK_PRODUCTION"
         required: true
         type: string
 
@@ -102,10 +103,12 @@ jobs:
           target_rev = os.environ["TARGET_REVISION"].strip()
           confirm = os.environ["CONFIRM_ACTION"].strip()
 
-          if action not in {"promote", "rollback"}:
+          if action not in {"promote", "rollback", "activate-founder-mcp"}:
               sys.exit(f"Invalid action: {action}")
 
-          expected_confirm = "PROMOTE_TO_PRODUCTION" if action == "promote" else "ROLLBACK_PRODUCTION"
+          expected_confirm = {"promote": "PROMOTE_TO_PRODUCTION", "rollback": "ROLLBACK_PRODUCTION", "activate-founder-mcp": "ACTIVATE_FOUNDER_MCP"}[action]
+          if action == "activate-founder-mcp" and (os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or not re.fullmatch(r"[a-f0-9]{40}", os.environ["SOURCE_COMMIT"]) or os.environ.get("EXPECTED_IMAGE", "").strip()):
+              sys.exit("Founder MCP activation requires manual dispatch, current main source_commit and no image_digest override.")
           if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
               if action != "promote" or not re.fullmatch(r"[a-f0-9]{40}", os.environ["SOURCE_COMMIT"]):
                   sys.exit("Automatic releases can only promote a verified main commit.")
@@ -146,6 +149,14 @@ jobs:
               sys.exit("No passing ThreadsWorks validation run found for source_commit.")
           print(f"Verified direct release digest and passing CI provenance for {source}.")
           PY
+
+      - name: Verify founder MCP activation source and passing validation
+        if: inputs.action == 'activate-founder-mcp'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/release/require-main.sh
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/threadsworks-validation.yml/runs?head_sha=$SOURCE_COMMIT&per_page=20" | jq -e --arg sha "$SOURCE_COMMIT" 'any(.workflow_runs[]; .head_sha == $sha and .status == "completed" and .conclusion == "success")' >/dev/null
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
@@ -204,6 +215,13 @@ jobs:
           if action == "rollback" and workers_disabled:
               sys.exit("Refusing rollback to a Preview revision.")
 
+          if action == "activate-founder-mcp":
+              if len(serving) != 1 or int(serving[0].get("percent", 0)) != 100 or target_rev != rollback_rev or workers_disabled:
+                  sys.exit("Activation must target the exact currently serving production revision.")
+              if commit_sha != os.environ["SOURCE_COMMIT"] or not re.fullmatch(re.escape(expected_repo) + r"@sha256:[a-f0-9]{64}", image):
+                  sys.exit("Activation requires the deployed reviewed main image and matching source commit.")
+              if not {"CONTENTPAYS_FOUNDER_UID", "CONTENTPAYS_FOUNDER_EMAIL"} <= set(env_map):
+                  sys.exit("Verified founder identity configuration is missing.")
           direct_digest = action == "promote" and bool(os.environ.get("EXPECTED_IMAGE", "").strip())
           if action == "promote":
               if direct_digest:
@@ -290,7 +308,7 @@ jobs:
             exit 0
           fi
 
-          if [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
+          if [ "$ACTION" = "activate-founder-mcp" ] || [ "$WORKERS_DISABLED" = "true" ] || [ -n "$EXPECTED_IMAGE" ]; then
             TARGET_IMAGE="${EXPECTED_IMAGE:-$TARGET_IMAGE}"
             # Manifest replacement is the supported equivalent of --remove-env-vars=THREADSWORKS_DISABLE_BACKGROUND_WORKERS.
             CANDIDATE_REV="threadsworks-prod-${GITHUB_RUN_ID}"
@@ -328,8 +346,13 @@ jobs:
           containers.first["image"] = target_image
           env = Array(containers.first["env"])
           env.reject! { |entry| entry["name"] == "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" }
-          env.reject! { |entry| ["MCP_SERVER_ENABLED", "MCP_PUBLIC_BASE_URL", "MCP_PREVIEW_TEST_UIDS"].include?(entry["name"]) }
-          env << {"name" => "MCP_SERVER_ENABLED", "value" => "false"}
+          env.reject! { |entry| ["MCP_SERVER_ENABLED", "MCP_PUBLIC_BASE_URL", "MCP_PREVIEW_TEST_UIDS", "MCP_PRODUCTION_FOUNDER_ONLY"].include?(entry["name"]) }
+          founder_pilot = ENV.fetch("RELEASE_ACTION") == "activate-founder-mcp"
+          if founder_pilot
+            raise "Founder identity settings missing in service template" unless %w[CONTENTPAYS_FOUNDER_UID CONTENTPAYS_FOUNDER_EMAIL].all? { |name| env.any? { |entry| entry["name"] == name } }
+          end
+          env << {"name" => "MCP_SERVER_ENABLED", "value" => founder_pilot ? "true" : "false"}
+          env << {"name" => "MCP_PRODUCTION_FOUNDER_ONLY", "value" => "true"} if founder_pilot
           env << {"name" => "MCP_PUBLIC_BASE_URL", "value" => "https://threadsworks.com"}
           unless source_commit.empty?
             marker = env.find { |entry| entry["name"] == "THREADSWORKS_COMMIT_SHA" }
@@ -452,8 +475,11 @@ jobs:
               sys.exit(f"Candidate revision is not Ready: {ready}")
           image = rev.get("spec", {}).get("containers", [{}])[0].get("image", "")
           env = {e["name"]: e.get("value") for e in rev["spec"]["containers"][0].get("env", [])}
-          if env.get("MCP_SERVER_ENABLED") != "false" or env.get("MCP_PUBLIC_BASE_URL") != "https://threadsworks.com" or "MCP_PREVIEW_TEST_UIDS" in env or "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" in env:
+          founder_pilot = os.environ["RELEASE_ACTION"] == "activate-founder-mcp"
+          if env.get("MCP_SERVER_ENABLED") != ("true" if founder_pilot else "false") or env.get("MCP_PUBLIC_BASE_URL") != "https://threadsworks.com" or "MCP_PREVIEW_TEST_UIDS" in env or "THREADSWORKS_DISABLE_BACKGROUND_WORKERS" in env:
               sys.exit("Candidate MCP configuration is not safe for production.")
+          if founder_pilot and (env.get("MCP_PRODUCTION_FOUNDER_ONLY") != "true" or not {"CONTENTPAYS_FOUNDER_UID", "CONTENTPAYS_FOUNDER_EMAIL"} <= set(env)):
+              sys.exit("Candidate lacks verified founder-only MCP configuration.")
           allowed_images = {os.environ["EXPECTED_IMAGE"]}
           verified_revision_image = os.environ.get("VERIFIED_REVISION_IMAGE", "").strip()
           if verified_revision_image:
@@ -462,6 +488,12 @@ jobs:
               sys.exit(f"Persisted candidate image mismatch: {image} not in {sorted(allowed_images)}")
           print(f"Persisted candidate revision {os.environ['PROMOTED_REV']} is Ready, uses the exact immutable image ({image}), and has no stale source annotation.")
           PY
+            if [[ "$ACTION" == activate-founder-mcp ]]; then
+              curl -fsS --retry 3 "${CAND_URL}/.well-known/oauth-protected-resource/mcp" | jq -e '.resource == "https://threadsworks.com/mcp" and .authorization_servers == ["https://threadsworks.com"]' >/dev/null
+              [[ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "${CAND_URL}/mcp")" == 401 ]]
+              bash scripts/release/require-main.sh
+              bash scripts/release/production-traffic.sh check "$PREVIOUS_REV"
+            fi
             echo "attempted_revision=${PROMOTED_REV}" >> "$GITHUB_OUTPUT"
             if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
               bash scripts/release/require-main.sh
@@ -519,7 +551,7 @@ jobs:
               data = json.load(f)
           if data.get("status") != "ok":
               sys.exit(f"Production health status not ok: {data}")
-          if os.environ["ACTION"] == "promote":
+          if os.environ["ACTION"] in {"promote", "activate-founder-mcp"}:
               if data.get("revision") != os.environ["ACTIVE_REV"]:
                   sys.exit(f"Production /api/health revision mismatch: got {data.get('revision')}, expected {os.environ['ACTIVE_REV']}")
               exp_commit = os.environ.get("EXPECTED_COMMIT", "")
@@ -527,6 +559,14 @@ jobs:
                   sys.exit(f"Production /api/health commitSha mismatch: got {data.get('commitSha')}, expected {exp_commit}")
           print(f"Verified live production {os.environ['PRODUCTION_URL']}/api/health: {json.dumps(data)}")
           PY
+
+      - name: Verify live founder MCP discovery and unauthenticated rejection
+        if: inputs.action == 'activate-founder-mcp'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 "$PRODUCTION_URL/.well-known/oauth-protected-resource/mcp" | jq -e '.resource == "https://threadsworks.com/mcp" and .authorization_servers == ["https://threadsworks.com"]' >/dev/null
+          [[ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$PRODUCTION_URL/mcp")" == 401 ]]
 
       - name: Restore prior production traffic after a failed automatic promotion
         if: failure() && steps.execute.outputs.attempted_revision != ''
