@@ -320,7 +320,7 @@ export class InMemoryMcpOAuthPersistence implements McpOAuthPersistence {
 }
 
 export class McpOAuthService {
-  constructor(private store: McpOAuthPersistence, private allowedUid: (uid: string) => boolean = () => true) {}
+  constructor(private store: McpOAuthPersistence, private allowedUid: (uid: string) => boolean | Promise<boolean> = () => true) {}
 
   getProtectedResourceMetadata(baseUrl = getMcpBaseUrl()) {
     return {
@@ -421,7 +421,7 @@ export class McpOAuthService {
     email?: string;
     approvedScopes?: McpScope[];
   }): Promise<{ ok: boolean; redirectUrl?: string; code?: string; error?: string }> {
-    if (!this.allowedUid(params.uid)) return { ok: false, error: "Account not authorized." };
+    if (!await this.allowedUid(params.uid)) return { ok: false, error: "Account not authorized." };
     const req = await this.store.consumePendingRequest(params.requestId);
     if (!req || Date.now() > req.expiresAtMs) {
       return { ok: false, error: "Authorization request expired or not found." };
@@ -462,7 +462,7 @@ export class McpOAuthService {
       return { ok: false as const, error: consumed.error || "Invalid authorization code." };
     }
     const record = consumed.record;
-    if (!this.allowedUid(record.uid)) return { ok: false as const, error: "Invalid authorization code." };
+    if (!await this.allowedUid(record.uid)) return { ok: false as const, error: "Invalid authorization code." };
     if (record.clientId !== params.clientId || record.redirectUri !== params.redirectUri) {
       return { ok: false as const, error: "Client ID or redirect URI mismatch." };
     }
@@ -511,7 +511,7 @@ export class McpOAuthService {
     if (!raw.startsWith("tw_mcpr_") || !params.clientId) return invalid;
     const oldHash = sha256Hex(raw);
     const token = await this.store.findTokenByRefreshHash(oldHash);
-    if (!token || token.revoked || !this.allowedUid(token.uid) || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
+    if (!token || token.revoked || !await this.allowedUid(token.uid) || token.clientId !== params.clientId || Date.now() >= token.refreshExpiresAtMs) return invalid;
     const accessToken = `tw_mcp_${crypto.randomBytes(28).toString("base64url")}`;
     const refreshToken = `tw_mcpr_${crypto.randomBytes(28).toString("base64url")}`;
     const now = Date.now();
@@ -532,7 +532,7 @@ export class McpOAuthService {
       return { ok: false, statusCode: 401, error: "Invalid MCP access token." };
     }
     const found = await this.store.findTokenByAccessHash(sha256Hex(clean));
-    if (!found || found.revoked || !this.allowedUid(found.uid)) {
+    if (!found || found.revoked || !await this.allowedUid(found.uid)) {
       return { ok: false, statusCode: 401, error: "Access token is invalid or revoked." };
     }
     if (Date.now() > found.expiresAtMs) {
