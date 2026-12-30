@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import {
-  ALL_MCP_SCOPES,
+  SUPPORTED_MCP_SCOPES,
   type McpConnectionSummary,
   type McpScope,
   getMcpBaseUrl,
@@ -119,7 +119,7 @@ export function parseRequestedScopes(rawScope: string | string[] | undefined): M
         .split(/[\s,]+/)
         .filter(Boolean);
   const valid = tokens.filter((t): t is McpScope =>
-    (ALL_MCP_SCOPES as readonly string[]).includes(t)
+    (SUPPORTED_MCP_SCOPES as readonly string[]).includes(t)
   );
   return tokens.length > 0 ? Array.from(new Set(valid)) : ["profile:read", "drafts:read", "calendar:read"];
 }
@@ -326,7 +326,7 @@ export class McpOAuthService {
     return {
       resource: `${baseUrl}/mcp`,
       authorization_servers: [baseUrl],
-      scopes_supported: [...ALL_MCP_SCOPES],
+      scopes_supported: [...SUPPORTED_MCP_SCOPES],
       bearer_methods_supported: ["header"],
       resource_documentation: `${baseUrl}/connect`,
     };
@@ -343,7 +343,7 @@ export class McpOAuthService {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...ALL_MCP_SCOPES],
+      scopes_supported: [...SUPPORTED_MCP_SCOPES],
     };
   }
 
@@ -392,6 +392,10 @@ export class McpOAuthService {
     }
 
     const scopes = parseRequestedScopes(params.scope);
+    if (scopes.includes("schedule:native") && (!scopes.includes("schedule:write") ||
+        !BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris.includes(params.redirectUri))) {
+      return { ok: false, error: "Native scheduling requires schedule:write and the registered ChatGPT OAuth callback." };
+    }
     if (!scopes.length) return { ok: false, error: "No supported scopes requested." };
     const requestId = `req_${crypto.randomBytes(14).toString("base64url")}`;
     const request: PendingOAuthRequest = {
@@ -430,6 +434,11 @@ export class McpOAuthService {
     const grantedScopes = Array.from(new Set(params.approvedScopes ?? []));
     if (!grantedScopes.length || grantedScopes.some(scope => !req.scopes.includes(scope))) {
       return { ok: false, error: "Select at least one permission from the requested scopes." };
+    }
+
+    if (grantedScopes.includes("schedule:native") && (!grantedScopes.includes("schedule:write") ||
+        !BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris.includes(req.redirectUri))) {
+      return { ok: false, error: "Native scheduling requires a separate explicit grant alongside schedule:write." };
     }
 
     const code = `tw_code_${crypto.randomBytes(20).toString("base64url")}`;

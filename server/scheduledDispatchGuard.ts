@@ -307,7 +307,8 @@ export type CancelOutcome =
   | "not_found"
   | "already_publishing"
   | "already_published"
-  | "forbidden";
+  | "forbidden"
+  | "schedule_changed";
 
 export interface CancelScheduledPostResult {
   ok: boolean;
@@ -328,6 +329,9 @@ export async function cancelScheduledPostTransaction(
     userId: string;
     mode: CancelMode;
     nextStatus?: "Draft" | "Ready" | "Planned" | "Canceled";
+    /** Optional expected instant for an exact MCP cancellation. */
+    expectedScheduledFor?: string;
+    expectedThreadParts?: string[];
     nowMs?: number;
   }
 ): Promise<CancelScheduledPostResult> {
@@ -345,7 +349,7 @@ export async function cancelScheduledPostTransaction(
     }
 
     const data = snap.data() || {};
-    if (data.userId && String(data.userId).trim() !== String(params.userId).trim()) {
+    if ((params.expectedScheduledFor !== undefined || data.userId) && String(data.userId || "").trim() !== String(params.userId).trim()) {
       return {
         ok: false,
         outcome: "forbidden",
@@ -355,6 +359,17 @@ export async function cancelScheduledPostTransaction(
     }
 
     const normalizedStatus = String(data.status || "").trim().toLowerCase();
+    if (params.expectedScheduledFor !== undefined &&
+        (normalizedStatus !== "scheduled" || parseScheduledTimestampMs(data.scheduledFor) !== Date.parse(params.expectedScheduledFor))) {
+      return { ok: false, outcome: "schedule_changed", evictFromCache: false, message: "The scheduled post changed or dispatch has started. Refresh the calendar before canceling." };
+    }
+    if (params.expectedThreadParts) {
+      const currentParts = Array.isArray(data.threadParts) && data.threadParts.length
+        ? data.threadParts : [String(data.singlePost || data.content || data.text || "")];
+      if (JSON.stringify(currentParts) !== JSON.stringify(params.expectedThreadParts)) {
+        return { ok: false, outcome: "schedule_changed", evictFromCache: false, message: "Post content changed. Refresh before canceling." };
+      }
+    }
     if (data.isPublished === true || normalizedStatus === "published") {
       return {
         ok: false,

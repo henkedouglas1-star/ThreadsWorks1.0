@@ -98,3 +98,12 @@ Every significant technical decision is recorded here so future AI agents and en
 
 ### Founder-approved public eligibility amendment (2026-12-30)
 The founder expressly requested immediate public eligibility, superseding founder-only access. Any signed-in account may select OpenAI when the server key is configured; anonymous users remain on Gemini. Preserve the previous daily total exposure with a shared default of 20 provider calls across all users plus the existing per-user cap. The operator may configure higher capacity after budget approval. Keep the explicit false kill switch, verified job ownership, independent review and release approvals.
+
+
+## ADR — Opt-in native ChatGPT scheduling and exact allocation (candidate)
+
+**Problem:** Repeated website confirmation and auto-shifted scheduling times break in-chat review.
+
+**Options:** Remove all independent checks (rejected), keep the existing external-only path (retained as default), or separately grant ChatGPT-host-managed write confirmation for the founder pilot.
+
+**Decision:** New optional scope with explicit unchecked OAuth consent and identical capabilities for every authorized account; preserve independent legacy confirmations and share the existing exact transactional scheduler, guard and publisher. Host confirmation is supported but not independently attested at the server; this is a distinct, review-required delegation boundary. Never label a direct tool call as Firebase-confirmed. No new infrastructure or billing. Revoking the OAuth connection disables the grant; rollback to the prior production revision restores the previous tools. Reconnect and review native tool confirmation in ChatGPT before live acceptance.

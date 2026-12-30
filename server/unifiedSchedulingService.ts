@@ -196,6 +196,8 @@ export interface UnifiedScheduleItemInput {
   deterministicDocId?: string;
   /** Optional optimistic concurrency timestamp for existing cloud drafts */
   updatedAt?: string | null;
+  /** Exact approved UTC instant (only used by server-side exactSchedule). */
+  exactScheduledFor?: string;
   /** Explicit planned YYYY-MM-DD day (used in weekly mode) */
   plannedDate?: string | null;
   /** Inline content fields used when creating/persisting newly generated or unsynced drafts */
@@ -901,6 +903,8 @@ export async function executeUnifiedSchedule(params: {
   endHour?: number;
   allowAdditionalDays?: boolean;
   allowPartial?: boolean;
+  /** Server-only: schedule precisely the supplied instants, never shift or partially commit. */
+  exactSchedule?: boolean;
   idempotencyKey?: string | null;
   requestId?: string;
   jobId?: string;
@@ -912,7 +916,8 @@ export async function executeUnifiedSchedule(params: {
   const nowMs = params.nowMs ?? Date.now();
   const now = new Date(nowMs);
   const nowIso = now.toISOString();
-  const allowPartial = params.allowPartial !== false;
+  const exactSchedule = params.exactSchedule === true;
+  const allowPartial = !exactSchedule && params.allowPartial !== false;
   const allowAdditionalDays = params.allowAdditionalDays === true;
   const idempotencyKey = normalizeUnifiedIdempotencyKey(params.idempotencyKey);
 
@@ -949,7 +954,10 @@ export async function executeUnifiedSchedule(params: {
       (item.deterministicDocId && item.deterministicDocId.trim()) ||
       (item.id && !isEphemeralClientId(item.id) ? item.id.trim() : null);
     if (dedupKey) {
-      if (seenInputIds.has(dedupKey)) continue;
+      if (seenInputIds.has(dedupKey)) {
+        if (exactSchedule) throw new UnifiedScheduleError("Duplicate post in schedule.", 400, "DUPLICATE_POST");
+        continue;
+      }
       seenInputIds.add(dedupKey);
     }
     normalizedItems.push(item);
@@ -992,7 +1000,10 @@ export async function executeUnifiedSchedule(params: {
         return `${z.dateKey}:${z.hour}:${Math.floor(z.minute / gapIntervalMinutes)}`;
       };
 
-      for (const docSnap of currentScheduledSnap.docs) {
+      const activeScheduledDocs = exactSchedule
+        ? [...currentScheduledSnap.docs, ...(await tx.get(params.db.collection("posts").where("userId", "==", params.uid).where("status", "==", "Publishing"))).docs]
+        : currentScheduledSnap.docs;
+      for (const docSnap of activeScheduledDocs) {
         const data = docSnap.data();
         if (data?.isPublished || data?.isCanceled || data?.isCancelled || data?.cancelRequested) continue;
         const isoStr = toIsoSafe(data?.scheduledFor);
@@ -1216,6 +1227,23 @@ export async function executeUnifiedSchedule(params: {
         const ref = docRefs[i];
         const snap = existingSnaps[i];
         const existingData = snap?.exists ? snap.data() : null;
+        if (exactSchedule) {
+          if (item.id && (!existingData || ref.id !== item.id)) {
+            throw new UnifiedScheduleError("Selected draft is unavailable.", 409, "DRAFT_UNAVAILABLE");
+          }
+          // Deterministic IDs prevent a repeated native request from re-creating a post
+          // after the bounded batch-receipt cache has pruned its original receipt.
+          if (item.deterministicDocId && existingData) {
+            throw new UnifiedScheduleError("This exact post already exists. Check your calendar.", 409, "DUPLICATE_POST");
+          }
+          if (existingData && existingData.userId === params.uid) {
+            const approved = extractValidThreadParts(item);
+            const current = extractValidThreadParts(existingData);
+            if (!approved.valid || !current.valid || JSON.stringify(approved.parts) !== JSON.stringify(current.parts)) {
+              throw new UnifiedScheduleError("Draft content changed. Review the current draft before scheduling.", 409, "DRAFT_CHANGED");
+            }
+          }
+        }
 
         // Ownership & state guard for existing Firestore documents
         if (existingData) {
@@ -1339,7 +1367,30 @@ export async function executeUnifiedSchedule(params: {
         // Allocate the next valid future slot according to mode, accounting for multipart thread publish units
         const candidatePublishUnits = Math.max(1, contentCheck.parts.length);
         let allocation: { date: Date; dateKey: string } | { reason: string; reasonCode: string };
-        if (params.mode === "auto_fill") {
+        if (exactSchedule) {
+          const raw = item.exactScheduledFor;
+          const ms = raw && /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
+          if (!Number.isFinite(ms) || ms <= nowMs) {
+            throw new UnifiedScheduleError("Each scheduled time must be a future ISO timestamp with an explicit timezone.", 400, "INVALID_SCHEDULE_TIME");
+          }
+          const date = new Date(ms);
+          const dateKey = formatDateKeyInTimeZone(date, timeZone);
+          const minute = Math.floor(ms / 60_000);
+          const dayCount = countsByDay.get(dateKey) || 0;
+          if (occupiedMinutes.has(minute)) {
+            throw new UnifiedScheduleError("The requested calendar minute is occupied. Choose another time.", 409, "SCHEDULE_CONFLICT");
+          }
+          if (!allowance.isPro && dayCount >= allowance.dailyLimit) {
+            throw new UnifiedScheduleError("Daily scheduling allowance reached for " + dateKey + ".", 409, "FREE_DAILY_LIMIT_REACHED");
+          }
+          if (!canFitRollingPlatformPublishLimit(rollingPlatformEvents, ms, candidatePublishUnits, THREADS_DAILY_API_PUBLISH_LIMIT)) {
+            throw new UnifiedScheduleError("Meta Threads rolling 24-hour publishing limit would be exceeded.", 409, "PLATFORM_ROLLING_24H_LIMIT_REACHED");
+          }
+          occupiedMinutes.add(minute);
+          countsByDay.set(dateKey, dayCount + 1);
+          rollingPlatformEvents.push({ ms, publishUnits: candidatePublishUnits });
+          allocation = { date, dateKey };
+        } else if (params.mode === "auto_fill") {
           allocation = allocateGapSlot(targetDateKey, candidatePublishUnits);
         } else if (params.mode === "weekly") {
           const itemDay =

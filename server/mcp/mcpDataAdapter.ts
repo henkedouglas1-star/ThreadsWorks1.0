@@ -29,6 +29,8 @@ import {
 import {
   canonicalizeTimeZone,
   executeUnifiedSchedule,
+  formatDateKeyInTimeZone,
+  UnifiedScheduleError,
   getCalendarAvailability,
   resolveSchedulingAllowance,
 } from "../unifiedSchedulingService";
@@ -48,8 +50,11 @@ export interface McpDraftRecord {
   title: string;
   text: string;
   threadParts: string[];
-  status: "draft" | "scheduled" | "published" | "canceled" | "failed";
+  status: "draft" | "scheduled" | "publishing" | "published" | "canceled" | "failed";
   scheduledFor: string | null;
+  publishedAt?: string | null;
+  threadsPostId?: string | null;
+  permalink?: string | null;
   topic?: string;
   idempotencyKey?: string;
   createdAt: string;
@@ -119,6 +124,31 @@ export interface McpAnalyticsSummary {
   note: string;
 }
 
+export interface McpScheduleItem { postId?: string; text: string; threadParts?: string[]; scheduledFor: string }
+
+/** Normalize only equivalent representations; never shift time or rewrite content. */
+export function normalizeMcpSchedule(items: McpScheduleItem[], timeZone = "UTC") {
+  const zone = new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+  const ids = new Set<string>();
+  const minutes = new Set<number>();
+  if (items.length < 1 || items.length > 10) throw new Error("Select 1 to 10 posts.");
+  const posts = items.map(item => {
+    const ms = /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(item.scheduledFor) ? Date.parse(item.scheduledFor) : NaN;
+    if (!Number.isFinite(ms) || ms <= Date.now()) throw new Error("Select a future ISO timestamp with an explicit timezone.");
+    const parts = item.threadParts?.length ? item.threadParts : [item.text];
+    if (parts[0] !== item.text || parts.length > 10 || parts.some(part => !part.trim() || part.trim() !== part || Array.from(part).length > 500)) {
+      throw new Error("Provide 1 to 10 nonempty thread parts of at most 500 characters each; text must equal the first part.");
+    }
+    if (item.postId && (!/^[A-Za-z0-9_.-]{1,100}$/.test(item.postId) || ids.has(item.postId))) throw new Error("Invalid or duplicate draft ID.");
+    if (item.postId) ids.add(item.postId);
+    const minute = Math.floor(ms / 60_000);
+    if (minutes.has(minute)) throw new Error("Two posts cannot occupy the same calendar minute.");
+    minutes.add(minute);
+    return { postId: item.postId || "", text: item.text, threadParts: parts, scheduledFor: new Date(ms).toISOString() };
+  });
+  return { posts, timeZone: zone };
+}
+
 export interface McpDataAdapter {
   getProfile(uid: string): Promise<McpProfileSummary>;
   getSubscription(uid: string, email?: string): Promise<McpSubscriptionSummary>;
@@ -146,10 +176,10 @@ export interface McpDataAdapter {
   ): Promise<{ posts: McpGeneratedPostItem[]; remainingGenerations: number | null; creatorContextApplied: boolean }>;
   scheduleApprovedPosts(
     uid: string,
-    items: Array<{ postId?: string; text: string; scheduledFor: string }>,
+    items: McpScheduleItem[],
     options?: { timeZone?: string; idempotencyKey?: string; email?: string }
   ): Promise<{ scheduled: McpDraftRecord[]; conflicts: string[]; deduplicated: boolean }>;
-  cancelApprovedSchedule(uid: string, postId: string): Promise<McpDraftRecord | null>;
+  cancelApprovedSchedule(uid: string, postId: string, expectedScheduledFor?: string, expectedThreadParts?: string[]): Promise<McpDraftRecord | null>;
   getAnalytics(uid: string): Promise<McpAnalyticsSummary>;
 }
 
@@ -165,7 +195,8 @@ function editableDraft(data: Record<string, any>, uid: string): boolean {
 
 function normalizeStatusFromDoc(data: Record<string, any>): McpDraftRecord["status"] {
   const raw = String(data.status || data.stage || "draft").trim().toLowerCase();
-  if (raw === "scheduled" || raw === "publishing") return "scheduled";
+  if (raw === "publishing") return "publishing";
+  if (raw === "scheduled") return "scheduled";
   if (raw === "published" || data.isPublished === true) return "published";
   if (raw === "canceled" || raw === "cancelled") return "canceled";
   if (raw === "failed" || raw === "publish_failed") return "failed";
@@ -195,6 +226,9 @@ function mapFirestorePostDoc(id: string, data: Record<string, any>): McpDraftRec
     threadParts: parts,
     status: normalizeStatusFromDoc(data),
     scheduledFor: toIsoFromField(data.scheduledFor),
+    publishedAt: toIsoFromField(data.publishedAt),
+    threadsPostId: typeof data.postId === "string" ? data.postId : typeof data.threadsPostId === "string" ? data.threadsPostId : null,
+    permalink: typeof data.permalink === "string" && /^https:\/\/(?:www\.)?threads\.(?:net|com)\//i.test(data.permalink) ? data.permalink : null,
     topic: Array.isArray(data.topics) && data.topics[0] ? String(data.topics[0]) : data.topic ? String(data.topic) : undefined,
     createdAt: toIsoFromField(data.createdAt) || new Date().toISOString(),
     updatedAt: toIsoFromField(data.updatedAt) || new Date().toISOString(),
@@ -396,7 +430,6 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     const snap = await this.db
       .collection("posts")
       .where("userId", "==", uid)
-      .limit(200)
       .get();
     const startMs = startIso ? Date.parse(startIso) : null;
     const endMs = endIso ? Date.parse(endIso) : null;
@@ -404,14 +437,15 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     return snap.docs
       .map((d) => mapFirestorePostDoc(d.id, d.data() || {}))
       .filter((p) => {
-        if (p.status !== "scheduled" && p.status !== "published") return false;
-        if (!p.scheduledFor) return true;
-        const ts = Date.parse(p.scheduledFor);
+        if (p.status !== "scheduled" && p.status !== "publishing" && p.status !== "published") return false;
+        const timestamp = p.scheduledFor || p.publishedAt;
+        if (!timestamp) return !startMs && !endMs;
+        const ts = Date.parse(timestamp);
         if (startMs && !Number.isNaN(startMs) && ts < startMs) return false;
         if (endMs && !Number.isNaN(endMs) && ts > endMs) return false;
         return true;
       })
-      .sort((a, b) => (a.scheduledFor || "").localeCompare(b.scheduledFor || ""));
+      .sort((a, b) => (a.scheduledFor || a.publishedAt || "").localeCompare(b.scheduledFor || b.publishedAt || ""));
   }
 
   async findAvailableSlots(uid: string, dateKey: string, timeZone: string, count: number) {
@@ -427,7 +461,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     const openSlots = (day?.slots || [])
       .filter((s) => s.status === "available")
       .map((s) => s.scheduledFor)
-      .slice(0, Math.min(6, Math.max(1, count)));
+      .slice(0, Math.min(6, Math.max(1, count), day?.remainingAllowance ?? 0));
 
     return {
       slots: openSlots,
@@ -588,31 +622,40 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
    */
   async scheduleApprovedPosts(
     uid: string,
-    items: Array<{ postId?: string; text: string; scheduledFor: string }>,
+    items: McpScheduleItem[],
     options?: { timeZone?: string; idempotencyKey?: string; email?: string }
   ): Promise<{ scheduled: McpDraftRecord[]; conflicts: string[]; deduplicated: boolean }> {
-    const cleanTz = canonicalizeTimeZone(options?.timeZone || "UTC");
-    const firstDateKey = items[0]?.scheduledFor?.slice(0, 10);
-
-    const unifiedResult = await executeUnifiedSchedule({
-      db: this.db,
-      uid,
-      caller: options?.email ? { email: options.email } : null,
-      mode: "bulk",
-      timeZone: cleanTz,
-      dateKey: firstDateKey,
-      startAtIso: items[0]?.scheduledFor,
-      allowPartial: false,
-      idempotencyKey: options?.idempotencyKey || null,
-      items: items.map((it) => ({
-        id: it.postId || undefined,
-        title: it.text.slice(0, 60),
-        hook: it.text.split("\n")[0].slice(0, 140),
-        singlePost: it.text,
-        threadParts: [it.text],
-        scheduledFor: it.scheduledFor,
-      })),
-    });
+    const normalized = normalizeMcpSchedule(items, options?.timeZone);
+    const cleanTz = normalized.timeZone;
+    const firstDateKey = formatDateKeyInTimeZone(new Date(normalized.posts[0].scheduledFor), cleanTz);
+    // Derive retry identity from actual approved content, not model-supplied keys.
+    const requestHash = crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+    let unifiedResult;
+    try {
+      unifiedResult = await executeUnifiedSchedule({
+        db: this.db,
+        uid,
+        caller: options?.email ? { email: options.email } : null,
+        mode: "bulk",
+        timeZone: cleanTz,
+        dateKey: firstDateKey,
+        exactSchedule: true,
+        allowPartial: false,
+        idempotencyKey: "mcp_exact_" + requestHash,
+        items: normalized.posts.map(it => ({
+          id: it.postId || undefined,
+          deterministicDocId: it.postId ? undefined : "mcp_exact_" + crypto.createHash("sha256").update(JSON.stringify([uid, it.scheduledFor, it.threadParts])).digest("hex"),
+          title: it.postId ? undefined : it.text.slice(0, 60),
+          hook: it.text.split("\n")[0].slice(0, 140),
+          singlePost: it.text,
+          threadParts: it.threadParts,
+          exactScheduledFor: it.scheduledFor,
+        })),
+      });
+    } catch (error) {
+      if (error instanceof UnifiedScheduleError && error.statusCode < 500) return { scheduled: [], conflicts: [error.code + ": " + error.message], deduplicated: false };
+      throw error;
+    }
 
     const conflicts = (unifiedResult.overflowDrafts || []).map((f) => f.reason || "Scheduling conflict.");
     const scheduledRecords: McpDraftRecord[] = [];
@@ -632,13 +675,15 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
    * Cancels a scheduled post atomically via `cancelScheduledPostTransaction`
    * (protects against canceling Publishing or Published posts).
    */
-  async cancelApprovedSchedule(uid: string, postId: string): Promise<McpDraftRecord | null> {
+  async cancelApprovedSchedule(uid: string, postId: string, expectedScheduledFor?: string, expectedThreadParts?: string[]): Promise<McpDraftRecord | null> {
     const store = createFirestoreScheduledPostStore(this.db);
     const res = await cancelScheduledPostTransaction(store, {
       postId,
       userId: uid,
       mode: "unschedule",
       nextStatus: "Draft",
+      expectedScheduledFor,
+      expectedThreadParts,
     });
     if (!res.ok) {
       throw new Error(res.message || "Could not cancel scheduled post.");
@@ -860,14 +905,15 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
     return Array.from(this.posts.values())
       .filter((p) => {
         if (p.userId !== uid) return false;
-        if (p.status !== "scheduled" && p.status !== "published") return false;
-        if (!p.scheduledFor) return true;
-        const ts = Date.parse(p.scheduledFor);
+        if (p.status !== "scheduled" && p.status !== "publishing" && p.status !== "published") return false;
+        const timestamp = p.scheduledFor || p.publishedAt;
+        if (!timestamp) return !startMs && !endMs;
+        const ts = Date.parse(timestamp);
         if (startMs && !Number.isNaN(startMs) && ts < startMs) return false;
         if (endMs && !Number.isNaN(endMs) && ts > endMs) return false;
         return true;
       })
-      .sort((a, b) => (a.scheduledFor || "").localeCompare(b.scheduledFor || ""));
+      .sort((a, b) => (a.scheduledFor || a.publishedAt || "").localeCompare(b.scheduledFor || b.publishedAt || ""));
   }
 
   async findAvailableSlots(uid: string, dateKey: string, timeZone: string, count: number) {
@@ -929,26 +975,33 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
 
   async scheduleApprovedPosts(
     uid: string,
-    items: Array<{ postId?: string; text: string; scheduledFor: string }>,
-    options?: { idempotencyKey?: string }
+    items: McpScheduleItem[],
+    options?: { timeZone?: string; idempotencyKey?: string }
   ) {
-    if (options?.idempotencyKey) {
-      const cached = this.idempotency.get(`${uid}:sched:${options.idempotencyKey}`);
-      if (cached) return { scheduled: cached, conflicts: [], deduplicated: true };
-    }
+    const normalized = normalizeMcpSchedule(items, options?.timeZone);
+    items = normalized.posts;
+    const key = `${uid}:sched:${crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex")}`;
+    const cached = this.idempotency.get(key) as McpDraftRecord[] | undefined;
+    if (cached) return { scheduled: cached.map(post => this.posts.get(post.id) || post), conflicts: [], deduplicated: true };
     const sub = await this.getSubscription(uid);
     const conflicts: string[] = [];
     const existingScheduled = Array.from(this.posts.values()).filter(
       (p) => p.userId === uid && p.status === "scheduled" && p.scheduledFor
     );
+    const counts = new Map<string, number>();
+    for (const p of existingScheduled) {
+      const day = formatDateKeyInTimeZone(new Date(p.scheduledFor!), normalized.timeZone);
+      counts.set(day, (counts.get(day) || 0) + 1);
+    }
     for (const item of items) {
       const slotKey = item.scheduledFor.slice(0, 16);
       if (existingScheduled.some((p) => (p.scheduledFor || "").slice(0, 16) === slotKey)) {
         conflicts.push(`Scheduling conflict: another post is already scheduled at ${item.scheduledFor}.`);
       }
       if (sub.dailyScheduleLimit !== null) {
-        const dayKey = item.scheduledFor.slice(0, 10);
-        const dayCount = existingScheduled.filter((p) => (p.scheduledFor || "").startsWith(dayKey)).length;
+        const dayKey = formatDateKeyInTimeZone(new Date(item.scheduledFor), normalized.timeZone);
+        const dayCount = counts.get(dayKey) || 0;
+        counts.set(dayKey, dayCount + 1);
         if (dayCount >= sub.dailyScheduleLimit) {
           conflicts.push(`Daily Free schedule limit (${sub.dailyScheduleLimit}/day) reached for ${dayKey}.`);
         }
@@ -956,18 +1009,24 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
     }
     if (conflicts.length > 0) return { scheduled: [], conflicts, deduplicated: false };
 
+    // Validate the entire batch before writing so test semantics match production atomicity.
+    for (const item of items) {
+      if (!item.postId) continue;
+      const existing = this.posts.get(item.postId);
+      if (!existing || existing.userId !== uid || existing.status !== "draft" || JSON.stringify(existing.threadParts) !== JSON.stringify(item.threadParts || [item.text])) throw new Error("Draft unavailable or changed.");
+    }
     const scheduled: McpDraftRecord[] = [];
     const now = new Date().toISOString();
     for (const item of items) {
       const existing = item.postId ? this.posts.get(item.postId) : null;
-      if (existing && existing.userId !== uid) throw new Error("Cross-account scheduling denied.");
+      if (item.postId && (!existing || existing.userId !== uid || existing.status !== "draft" || JSON.stringify(existing.threadParts) !== JSON.stringify(item.threadParts || [item.text]))) throw new Error("Draft unavailable or changed.");
       const id = existing?.id || `post_mcp_${crypto.randomBytes(6).toString("hex")}`;
       const record: McpDraftRecord = {
         id,
         userId: uid,
         title: existing?.title || item.text.slice(0, 60),
         text: item.text,
-        threadParts: [item.text],
+        threadParts: item.threadParts || [item.text],
         status: "scheduled",
         scheduledFor: item.scheduledFor,
         createdAt: existing?.createdAt || now,
@@ -976,14 +1035,14 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
       this.posts.set(id, record);
       scheduled.push(record);
     }
-    if (options?.idempotencyKey) this.idempotency.set(`${uid}:sched:${options.idempotencyKey}`, scheduled);
+    this.idempotency.set(key, scheduled);
     return { scheduled, conflicts: [], deduplicated: false };
   }
 
-  async cancelApprovedSchedule(uid: string, postId: string): Promise<McpDraftRecord | null> {
+  async cancelApprovedSchedule(uid: string, postId: string, expectedScheduledFor?: string, expectedThreadParts?: string[]): Promise<McpDraftRecord | null> {
     const existing = this.posts.get(postId);
     if (!existing || existing.userId !== uid) return null;
-    if (existing.status === "published") throw new Error("Published posts cannot be canceled.");
+    if (existing.status !== "scheduled" || (expectedScheduledFor && existing.scheduledFor !== expectedScheduledFor) || (expectedThreadParts && JSON.stringify(existing.threadParts) !== JSON.stringify(expectedThreadParts))) throw new Error("Scheduled post is unavailable or changed.");
     const updated: McpDraftRecord = {
       ...existing,
       status: "draft",

@@ -291,6 +291,7 @@ export function createThreadsWorksMcpRouter(
       activityLogger: activityLogger!,
       baseUrl: resolveBaseUrl(),
       disableSchedulingMutations: previewMode,
+      enableNativeScheduling: !previewMode, // Same capability for every authorized account; rollout gate is separate.
     });
 
     const transport = new StreamableHTTPServerTransport({

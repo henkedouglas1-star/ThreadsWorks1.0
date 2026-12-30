@@ -482,6 +482,14 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     const tools = (await mcpRpc(base, proTok, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
     assert.equal(tools.length, 12);
 
+    // Creator accounts receive identical native capabilities when authorized; entitlements remain separate.
+    const nativeScopes = [...ALL_MCP_SCOPES, "schedule:native"];
+    const nativeFree = await getToken("fb_free", nativeScopes);
+    const nativePro = await getToken("fb_pro", nativeScopes);
+    const nativeToolNames = async (token: string) => (await mcpRpc(base, token, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
+    assert.deepEqual(await nativeToolNames(nativeFree), await nativeToolNames(nativePro));
+    assert.ok((await nativeToolNames(nativeFree)).includes("schedule_posts_native"));
+
     // Free user blocked at 14/15 when asking for 3 posts
     const genFail = await mcpRpc(base, freeTok, "tools/call", {
       name: "generate_posts",
@@ -507,7 +515,7 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     const token = JSON.parse(prev.body.result.content[0].text).approvalToken;
     const details = await approvals.getForUser("u_pro", token);
-    assert.deepEqual(details?.approvalPayload, [{ postId: "", text: "Approved post", scheduledFor: slot }]);
+    assert.deepEqual(details?.approvalPayload, { posts: [{ postId: "", text: "Approved post", threadParts: ["Approved post"], scheduledFor: slot }], timeZone: "UTC" });
     assert.equal(await approvals.getForUser("u_free", token), null);
 
     await fetch(`${base}/api/mcp/approvals/${token}/confirm`, {
@@ -648,6 +656,8 @@ test("Shared Cloud Run Preview fails closed, uses its tagged issuer, and isolate
     assert.ok(tools.includes("preview_schedule"));
     assert.ok(!tools.includes("schedule_posts"));
     assert.ok(!tools.includes("cancel_schedule"));
+    assert.ok(!tools.includes("schedule_posts_native"));
+    assert.ok(!tools.includes("cancel_schedule_native"));
     assert.ok(collections.get("mcp_preview_oauth_tokens")?.size);
     await withServer(makeApp(undefined, "https://threadsworks.com"), async (production) => {
       assert.equal((await mcpRpc(production, token.access_token, "tools/list")).status, 401);
@@ -731,5 +741,94 @@ test("Founder MCP pilot checks entitlement on OAuth approval, token exchange and
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refresh_token, client_id: reg.client_id }),
     });
     assert.equal(refresh.status, 400);
+  });
+});
+
+
+test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to founder and retains legacy approval", async () => {
+  const adapter = new InMemoryMcpDataAdapter();
+  adapter.seedUser("founder_uid", { isBundle: true, profile: { threadsConnected: true, threadsUsername: "founder" } });
+  const approvals = new InMemoryMcpApprovalStore();
+  const oauthService = new McpOAuthService(new InMemoryMcpOAuthPersistence(), uid => uid === "founder_uid");
+  const app = express();
+  app.use(express.json());
+  app.use(createThreadsWorksMcpRouter(null, null, {
+    forceEnabled: true, baseUrl: "https://threadsworks.com", founderOnly: true,
+    verifyFounderEntitlement: async uid => uid === "founder_uid",
+    verifyFirebaseToken: async token => ({ uid: token }),
+    oauthService, adapter, approvals,
+    rateLimiter: new InMemoryMcpRateLimiter(60, 60_000),
+    activityLogger: new InMemoryMcpActivityLogger(),
+  }));
+  await withServer(app, async base => {
+    const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const reg = await (await fetch(base + "/oauth/register", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [callback] }),
+    })).json();
+    const requested = [...ALL_MCP_SCOPES, "schedule:native"];
+    async function connect(approvedScopes: string[]) {
+      const verifier = crypto.randomBytes(32).toString("base64url");
+      const codeChallenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+      const auth = await fetch(base + "/oauth/authorize?" + new URLSearchParams({
+        client_id: reg.client_id, redirect_uri: callback, scope: requested.join(" "),
+        code_challenge: codeChallenge, code_challenge_method: "S256",
+      }), { redirect: "manual" });
+      assert.equal(auth.status, 302);
+      const requestId = new URL(auth.headers.get("location")!, base).searchParams.get("oauth_request");
+      const approval = await fetch(base + "/api/mcp/oauth/approve", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer founder_uid" },
+        body: JSON.stringify({ requestId, approvedScopes }),
+      });
+      if (!approval.ok) return null;
+      const { code } = await approval.json();
+      const token = await fetch(base + "/oauth/token", {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: reg.client_id, redirect_uri: callback, code_verifier: verifier }),
+      });
+      assert.equal(token.status, 200);
+      return (await token.json()).access_token as string;
+    }
+    assert.equal(await connect(["schedule:native"]), null);
+    const legacy = (await connect([...ALL_MCP_SCOPES]))!;
+    const plainTools = (await mcpRpc(base, legacy, "tools/list")).body.result.tools;
+    assert.ok(!plainTools.some((t: any) => t.name === "schedule_posts_native"));
+    const token = (await connect(requested))!;
+    const tools = (await mcpRpc(base, token, "tools/list")).body.result.tools;
+    const scheduleTool = tools.find((t: any) => t.name === "schedule_posts_native");
+    assert.equal(scheduleTool.annotations.readOnlyHint, false);
+    assert.equal(scheduleTool.annotations.destructiveHint, true);
+    assert.equal(tools.find((t: any) => t.name === "cancel_schedule_native").annotations.readOnlyHint, false);
+    assert.equal(tools.find((t: any) => t.name === "preview_native_schedule").annotations.readOnlyHint, true);
+
+    const future = new Date(Date.now() + 24 * 3600_000);
+    future.setUTCSeconds(0, 0);
+    const posts = [
+      { text: "First exact post", scheduledFor: future.toISOString() },
+      { text: "Second exact post", scheduledFor: new Date(future.getTime() + 83 * 60_000).toISOString() },
+    ];
+    const call = (name: string, arguments_: Record<string, unknown>) => mcpRpc(base, token, "tools/call", { name, arguments: arguments_ });
+    const preview = await call("preview_native_schedule", { posts, timeZone: "UTC" });
+    assert.equal(preview.body.result.isError, false);
+    assert.ok(!preview.body.result.structuredContent.confirmationUrl);
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 0);
+    const args = { posts, timeZone: "UTC", threadsUsername: "founder" };
+    const mismatch = await call("schedule_posts_native", { ...args, threadsUsername: "other" });
+    assert.equal(mismatch.body.result.isError, true);
+    const scheduled = await call("schedule_posts_native", args);
+    assert.equal(scheduled.body.result.isError, false);
+    const rows = scheduled.body.result.structuredContent.scheduled;
+    assert.deepEqual(rows.map((p: any) => p.scheduledFor), posts.map(p => p.scheduledFor));
+    const replay = await call("schedule_posts_native", args);
+    assert.equal(replay.body.result.structuredContent.deduplicated, true);
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 2);
+    const conflict = await call("schedule_posts_native", { ...args, posts: [{ ...posts[0], text: "Collision" }] });
+    assert.equal(conflict.body.result.isError, true);
+    const target = { postId: rows[0].id, scheduledFor: rows[0].scheduledFor, threadParts: rows[0].threadParts };
+    assert.equal((await call("cancel_schedule_native", { ...target, threadParts: ["Changed"] })).body.result.isError, true);
+    assert.equal((await call("cancel_schedule_native", target)).body.result.isError, false);
+    assert.equal((await call("get_post_status", { postId: target.postId })).body.result.structuredContent.post.status, "draft");
+    assert.equal((await call("get_post_status", { postId: rows[1].id })).body.result.structuredContent.publicationReceiptAvailable, false);
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 1);
   });
 });
