@@ -24,6 +24,7 @@ import {
   InMemoryMcpRateLimiter,
 } from "../server/mcp/mcpRateLimitAndAudit";
 import { ALL_MCP_SCOPES } from "../shared/mcpTypes";
+import { hasPreviewMcpTestPro, readMembershipAccess } from "../server/membershipAccessService";
 
 /**
  * Shared transactional fake Firestore to test real FirestoreMcp* classes
@@ -659,5 +660,76 @@ test("Shared Cloud Run Preview fails closed, uses its tagged issuer, and isolate
       });
       assert.equal(refresh.status, 400);
     });
+  });
+});
+
+
+test("Dedicated Preview test Pro is isolated from production and does not confer founder access", async () => {
+  const env = { THREADSWORKS_DISABLE_BACKGROUND_WORKERS: "1", MCP_SERVER_ENABLED: "true",
+    MCP_PUBLIC_BASE_URL: "https://preview---threadsworks-w6rbim5tsa-uw.a.run.app",
+    MCP_PREVIEW_TEST_UIDS: "test_uid", CONTENTPAYS_FOUNDER_UID: "founder_uid" };
+  assert.equal(hasPreviewMcpTestPro("test_uid", env), true);
+  assert.equal(hasPreviewMcpTestPro("other_uid", env), false);
+  assert.equal(hasPreviewMcpTestPro("founder_uid", { ...env, MCP_PREVIEW_TEST_UIDS: "founder_uid" }), false);
+  assert.equal(hasPreviewMcpTestPro("test_uid", { ...env, THREADSWORKS_DISABLE_BACKGROUND_WORKERS: "0" }), false);
+  assert.equal(hasPreviewMcpTestPro("test_uid", { ...env, MCP_PUBLIC_BASE_URL: "https://threadsworks.com" }), false);
+  const { db } = createFakeFirestore();
+  const membership = await readMembershipAccess(db, "test_uid", undefined, env);
+  assert.deepEqual(membership.planIds, ["threadsworks-pro"]);
+  assert.equal(membership.isOwner, false);
+  assert.ok(membership.appIds.includes("threadsworks"));
+});
+
+test("Founder MCP pilot checks entitlement on OAuth approval, token exchange and every MCP call", async () => {
+  const { db } = createFakeFirestore();
+  let verifiedFounder = true;
+  const app = express();
+  app.use(express.json());
+  app.use(createThreadsWorksMcpRouter(db, null, {
+    forceEnabled: true, baseUrl: "https://threadsworks.com", founderOnly: true,
+    verifyFirebaseToken: async token => ({ uid: token }),
+    verifyFounderEntitlement: async uid => verifiedFounder && uid === "founder_uid",
+  }));
+  await withServer(app, async base => {
+    const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const regResponse = await fetch(base + "/oauth/register", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [redirectUri] }),
+    });
+    assert.equal(regResponse.status, 201);
+    const reg = await regResponse.json();
+    const verifier = crypto.randomBytes(32).toString("base64url");
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const authorize = await fetch(base + "/oauth/authorize?" + new URLSearchParams({
+      client_id: reg.client_id, redirect_uri: redirectUri,
+      scope: ALL_MCP_SCOPES.join(" "), state: "founder-test",
+      code_challenge: challenge, code_challenge_method: "S256",
+    }), { redirect: "manual" });
+    assert.equal(authorize.status, 302);
+    const requestId = new URL(authorize.headers.get("location")!, base).searchParams.get("oauth_request");
+    const approve = (uid: string) => fetch(base + "/api/mcp/oauth/approve", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + uid },
+      body: JSON.stringify({ requestId, approvedScopes: ALL_MCP_SCOPES }),
+    });
+    assert.equal((await approve("customer_uid")).status, 401);
+    const approvedRes = await approve("founder_uid");
+    assert.equal(approvedRes.status, 200);
+    const approved = await approvedRes.json();
+    const exchange = await fetch(base + "/oauth/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code: approved.code, client_id: reg.client_id, redirect_uri: redirectUri, code_verifier: verifier }),
+    });
+    assert.equal(exchange.status, 200);
+    const token = await exchange.json();
+    const tools = (await mcpRpc(base, token.access_token, "tools/list")).body.result.tools.map((t: any) => t.name);
+    assert.ok(tools.includes("schedule_posts"));
+    assert.ok(tools.includes("cancel_schedule"));
+    verifiedFounder = false;
+    assert.equal((await mcpRpc(base, token.access_token, "tools/list")).status, 401);
+    const refresh = await fetch(base + "/oauth/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refresh_token, client_id: reg.client_id }),
+    });
+    assert.equal(refresh.status, 400);
   });
 });
