@@ -832,3 +832,75 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     assert.equal((await adapter.getCalendar("founder_uid")).length, 1);
   });
 });
+
+
+test("Public MCP activation offers creator parity and denies disabled accounts", async () => {
+  const { db } = createFakeFirestore();
+  const active = new Set(["founder_uid", "creator_uid"]);
+  const makeApp = (founderOnly = false) => {
+    const app = express();
+    app.use(express.json());
+    app.use(createThreadsWorksMcpRouter(db, null, {
+      forceEnabled: true, baseUrl: "https://threadsworks.com",
+      founderOnly, publicRollout: true,
+      verifyPublicAccount: async uid => active.has(uid),
+      verifyFounderEntitlement: async uid => uid === "founder_uid",
+      verifyFirebaseToken: async token => ({ uid: token }),
+    }));
+    return app;
+  };
+  await withServer(makeApp(true), async base => {
+    assert.equal((await fetch(base + "/.well-known/oauth-protected-resource")).status, 503);
+  });
+  await withServer(makeApp(), async base => {
+    const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const discovery = await fetch(base + "/.well-known/oauth-protected-resource/mcp");
+    assert.equal(discovery.status, 200);
+    assert.equal((await discovery.json()).resource, "https://threadsworks.com/mcp");
+    const reg = await (await fetch(base + "/oauth/register", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [callback] }),
+    })).json();
+    const scopes = [...ALL_MCP_SCOPES, "schedule:native"];
+    async function connect(uid: string) {
+      const verifier = crypto.randomBytes(32).toString("base64url");
+      const auth = await fetch(base + "/oauth/authorize?" + new URLSearchParams({
+        client_id: reg.client_id, redirect_uri: callback, scope: scopes.join(" "),
+        code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"),
+        code_challenge_method: "S256",
+      }), { redirect: "manual" });
+      assert.equal(auth.status, 302);
+      const requestId = new URL(auth.headers.get("location")!, base).searchParams.get("oauth_request");
+      const approved = await fetch(base + "/api/mcp/oauth/approve", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + uid },
+        body: JSON.stringify({ requestId, approvedScopes: scopes }),
+      });
+      if (!approved.ok) return { status: approved.status };
+      const { code } = await approved.json();
+      const response = await fetch(base + "/oauth/token", {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: reg.client_id, redirect_uri: callback, code_verifier: verifier }),
+      });
+      assert.equal(response.status, 200);
+      return { status: response.status, ...(await response.json()) };
+    }
+    assert.equal((await connect("disabled_uid")).status, 401);
+    const owner = await connect("founder_uid");
+    const creator = await connect("creator_uid");
+    assert.equal(owner.status, 200);
+    assert.equal(creator.status, 200);
+    const toolNames = async (token: string) => (await mcpRpc(base, token, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
+    const ownerTools = await toolNames(owner.access_token);
+    assert.deepEqual(await toolNames(creator.access_token), ownerTools);
+    assert.ok(ownerTools.includes("schedule_posts_native"));
+    assert.ok(ownerTools.includes("cancel_schedule_native"));
+    active.delete("creator_uid");
+    assert.equal((await mcpRpc(base, creator.access_token, "tools/list")).status, 401);
+    const refresh = await fetch(base + "/oauth/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: creator.refresh_token, client_id: reg.client_id }),
+    });
+    assert.equal(refresh.status, 400);
+    assert.deepEqual(await toolNames(owner.access_token), ownerTools);
+  });
+});

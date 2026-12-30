@@ -83,3 +83,19 @@ Acceptance: Preview generation is unlimited for configured test UID only; produc
 **Status:** implementation candidate; automated CI, independent review, deployment, ChatGPT confirmation behavior and authorized live publication pending. No direct unreviewed production changes.
 
 **Founder/creator capability parity:** Native tools are available to every authorized account that chooses the additional consent scope, not as a special owner entitlement. The current founder-only production access gate remains a launch-stage security control; a broader rollout is a separately reviewed production activation. Free/Pro limits, Meta rolling limits, ownership and rate limits remain server-authoritative.
+
+
+## Protected creator rollout — implementation candidate
+
+Canonical production remains fail-closed unless exactly one activation mode is present: `MCP_PRODUCTION_FOUNDER_ONLY=true` or `MCP_PUBLIC_ROLLOUT_ENABLED=true`, together with `MCP_SERVER_ENABLED=true`. Preview remains isolated. Public authorization, token exchange, refresh and tool calls additionally check that the Firebase account still exists and is not disabled; a failed lookup denies access. Every authorized creator receives identical scoped tools as the founder, while existing membership allowances, owner isolation, Meta rolling limits and revocation remain mandatory.
+
+After independent security review (including the explicit native host-confirmation delegation), passing CI, deployment of the reviewed immutable main image, and successful founder pilot acceptance on that same image, dispatch **Cloud Run production promote and rollback** with:
+- action: `activate-public-mcp`
+- target_revision: exact currently serving, 100%-traffic founder-pilot revision
+- source_commit: the reviewed current main SHA on that revision
+- image_digest: leave empty
+- confirm_action: `ACTIVATE_PUBLIC_MCP`
+
+The protected production environment approval remains required. The workflow creates a zero-traffic candidate using the same immutable image, validates canonical discovery and unauthorized rejection, and restores prior traffic if post-promotion verification fails. Normal promotions stay fail-closed; neither activation flag is carried forward silently. This action is not a substitute for documented founder acceptance.
+
+After activation, separately verify real ordinary Free and Pro accounts can authorize the same tools as the founder, see only their own content, and observe their actual subscription allowance. Verify declined native confirmation, exact scheduling and cancellation, and a separately approved live publication. Confirm the public plugin submission and business approval in OpenAI. No public availability claim until these real checks and distribution approval pass.

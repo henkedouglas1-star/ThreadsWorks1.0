@@ -49,6 +49,8 @@ export interface McpRouterOptions {
   // Test-only dependency injection. Production always uses live Firebase owner verification.
   founderOnly?: boolean;
   verifyFounderEntitlement?: (uid: string) => Promise<boolean>;
+  publicRollout?: boolean;
+  verifyPublicAccount?: (uid: string) => Promise<boolean>;
 }
 
 export function createThreadsWorksMcpRouter(
@@ -71,17 +73,31 @@ export function createThreadsWorksMcpRouter(
   const namespace = previewMode ? "mcp_preview" : "mcp";
   const resolveBaseUrl = () => options.baseUrl || getMcpBaseUrl();
   const founderOnly = !previewMode && (options.founderOnly ?? (process.env.MCP_PRODUCTION_FOUNDER_ONLY === "true"));
+  const publicRollout = !previewMode && (options.publicRollout ?? (process.env.MCP_PUBLIC_ROLLOUT_ENABLED === "true"));
   const ownerUid = process.env.CONTENTPAYS_FOUNDER_UID?.trim();
   const verifyFounder = options.verifyFounderEntitlement ?? hasOwnerEntitlement;
   const allowedUid = async (uid: string) => {
     if (previewMode) return uid !== ownerUid && previewUidSet.has(uid);
-    if (!founderOnly) return true;
-    try { return await verifyFounder(uid); } catch { return false; }
+    if (founderOnly && publicRollout) return false;
+    if (founderOnly) {
+      try { return await verifyFounder(uid); } catch { return false; }
+    }
+    if (publicRollout) {
+      // OAuth refresh and access remain tied to a currently active Firebase account.
+      try {
+        if (options.verifyPublicAccount) return await options.verifyPublicAccount(uid);
+        const account = await serverAuth?.getUser(uid);
+        return Boolean(account && !account.disabled);
+      } catch { return false; }
+    }
+    return true;
   };
-  // Canonical production is fail-closed until the explicitly approved founder pilot.
-  const productionReady = founderOnly
+  // Canonical production requires one explicit activation mode. Incompatible flags fail closed.
+  const productionReady = previewMode || (!(founderOnly && publicRollout) && (founderOnly
     ? resolveBaseUrl() === "https://threadsworks.com" && Boolean(options.verifyFounderEntitlement || (ownerUid && process.env.CONTENTPAYS_FOUNDER_EMAIL?.trim()))
-    : previewMode || options.forceEnabled === true || resolveBaseUrl() !== "https://threadsworks.com";
+    : publicRollout
+      ? resolveBaseUrl() === "https://threadsworks.com" && Boolean(serverAuth || options.verifyPublicAccount)
+      : options.forceEnabled === true || resolveBaseUrl() !== "https://threadsworks.com"));
   const previewReady = !previewMode || (
     previewUids.length > 0 &&
     previewUids.every(uid => /^[A-Za-z0-9_-]{1,128}$/.test(uid)) &&
@@ -104,7 +120,7 @@ export function createThreadsWorksMcpRouter(
     try {
       const decoded = options.verifyFirebaseToken
         ? await options.verifyFirebaseToken(token)
-        : await serverAuth?.verifyIdToken(token);
+        : await serverAuth?.verifyIdToken(token, publicRollout);
       return decoded && await allowedUid(decoded.uid) ? { uid: decoded.uid, email: decoded.email } : null;
     } catch {
       return null;
@@ -291,7 +307,7 @@ export function createThreadsWorksMcpRouter(
       activityLogger: activityLogger!,
       baseUrl: resolveBaseUrl(),
       disableSchedulingMutations: previewMode,
-      enableNativeScheduling: !previewMode, // Same capability for every authorized account; rollout gate is separate.
+      enableNativeScheduling: !previewMode, // The explicitly activated account population receives identical scoped tools.
     });
 
     const transport = new StreamableHTTPServerTransport({
