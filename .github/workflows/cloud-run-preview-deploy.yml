@@ -703,6 +703,19 @@ jobs:
           - **ProductWorks Worker Env Vars:** \`${{ steps.verify_config.outputs.productworks_vars_present }}\` core vars present; \`PRODUCTWORKS_REQUIRE_DURABLE_DISPATCH=${{ steps.verify_config.outputs.durable_dispatch_required }}\` (intentionally not forced true until Tasks/Scheduler/IAM are verified)
           - **Preview Safety Notice:** Preview shares West1 Firestore & live Stripe credentials; do NOT execute real Stripe payments or destructive production mutations on the preview URL.
           EOF
+          jq -n \
+            --arg commit "$SOURCE_COMMIT" \
+            --arg imageDigest "$IMAGE_DIGEST" \
+            --arg previewRevision "${{ steps.verify_config.outputs.preview_revision }}" \
+            --arg rollbackRevision "${{ steps.baseline.outputs.prod_revision }}" \
+            '{commit: $commit, imageDigest: $imageDigest, previewRevision: $previewRevision, rollbackRevision: $rollbackRevision}' > preview.json
+      - name: Archive verified preview provenance
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-preview-${{ github.run_attempt }}
+          path: preview.json
+          if-no-files-found: error
+          retention-days: 30
 
   promote:
     if: github.event_name == 'workflow_run' && vars.CLOUD_RUN_AUTOMATION_ENABLED == 'true' && needs.deploy-preview.outputs.mcp_enabled == 'false'

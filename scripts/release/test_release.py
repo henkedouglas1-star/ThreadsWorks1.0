@@ -213,6 +213,26 @@ else:
             self.assertEqual(data["recipient"], "henkedouglas1@gmail.com")
             self.assertEqual(data["notificationDelivery"], "not_configured")
 
+    def test_verified_provenance_is_attempt_scoped_and_single_line(self):
+        import runpy
+        collect = runpy.run_path(str(ROOT / "scripts/release/read-provenance.py"))["collect"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            common = dict(commit="a"*40, imageDigest="us-west1-docker.pkg.dev/p/r/i@sha256:"+"b"*64,
+                          rollbackRevision="threadsworks-old")
+            for stage in ("preview", "production"):
+                folder = root / f"verified-{stage}-2"
+                folder.mkdir()
+                path = folder / f"{stage}.json"
+                record = {**common, stage+"Revision": "threadsworks-"+stage}
+                path.write_text(json.dumps(record))
+                self.assertEqual(collect(root, 2)[stage+"Revision"], "threadsworks-"+stage)
+            self.assertRaises(ValueError, collect, root, 1)
+            for invalid in ({"commit": "c"*40}, {"imageDigest": "latest"},
+                            {"productionRevision": "threadsworks-live\nother=value"}):
+                path.write_text(json.dumps({**record, **invalid}))
+                self.assertRaises(ValueError, collect, root, 2)
+
     def test_autonomous_workflows_enforce_concurrency_and_emergency_stop(self):
         auto_merge = (ROOT / ".github/workflows/autonomous-auto-merge.yml").read_text(encoding="utf-8")
         self.assertIn("AUTO_RELEASE_EMERGENCY_STOP", auto_merge)
