@@ -22,6 +22,53 @@ interface ConnectIntegrationsPageProps {
   onNavigate: (path: string) => void;
 }
 
+interface ApprovalPost {
+  scheduledFor: string;
+  threadParts: string[];
+}
+
+interface SchedulePreview extends Partial<ApprovalPost> {
+  posts?: ApprovalPost[];
+  timeZone?: string;
+  destination?: { threadsUsername: string };
+  conflicts?: string[];
+}
+
+function ScheduleReview({ payload }: { payload: SchedulePreview }) {
+  const posts = payload.posts ?? [payload as ApprovalPost];
+  const zone = payload.timeZone || "UTC";
+  const formatter = new Intl.DateTimeFormat(undefined, {
+    timeZone: zone, weekday: "short", year: "numeric", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "shortOffset",
+  });
+  return (
+    <div className="min-w-0 space-y-3 text-sm text-text-primary">
+      <p className="font-bold break-words">
+        {posts.length} {posts.length === 1 ? "post" : "posts"} · {zone}
+        {payload.destination && ` · @${payload.destination.threadsUsername}`}
+      </p>
+      {payload.conflicts?.length ? (
+        <div role="alert" className="rounded-xl border border-amber-500/40 p-3 text-amber-200">
+          <p className="font-bold">Resolve these conflicts in ChatGPT and request a new preview.</p>
+          <ul>{payload.conflicts.map(message => <li key={message}>{message}</li>)}</ul>
+        </div>
+      ) : payload.posts && <p>No conflicts found at preview. Times are checked again when scheduling.</p>}
+      <ol aria-label="Posts for review" tabIndex={0} className="max-h-[50dvh] overflow-y-auto divide-y divide-border-primary rounded-xl border border-border-primary px-3">
+        {posts.map((post, index) => (
+          <li key={post.scheduledFor} className="space-y-2 py-3">
+            <time dateTime={post.scheduledFor} className="block text-xs font-bold">
+              {index + 1}. {formatter.format(new Date(post.scheduledFor))}
+            </time>
+            {post.threadParts.map((part, i) => (
+              <p key={i} dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{part}</p>
+            ))}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 const EXAMPLE_PROMPTS = [
   "Check my ThreadsWorks profile and remaining monthly post allowance.",
   "Generate 3 Meta Threads posts about staying consistent without burnout and save the best one as a draft.",
@@ -216,12 +263,10 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
                 Confirm Proposed {status.pendingApproval.action === "cancel_schedule" ? "Cancellation" : "Schedule"}
               </h2>
             </div>
-            <p className="text-xs text-text-secondary">
-              {status.pendingApproval.previewSummary || "Review this action requested via ChatGPT before confirming."}
-            </p>
-            {status.pendingApproval.approvalPayload !== undefined ? (
-              <pre className="whitespace-pre-wrap break-all text-xs text-text-primary rounded-xl border border-border-primary p-3">{JSON.stringify(status.pendingApproval.approvalPayload, null, 2)}</pre>
-            ) : <p role="alert" className="text-xs text-text-secondary">Full action details unavailable. Request a fresh preview before confirming.</p>}
+            {status.pendingApproval.approvalPayload ? (
+              <ScheduleReview payload={status.pendingApproval.approvalPayload} />
+            ) : <p role="alert">Full details unavailable. Request a fresh preview.</p>}
+            {Date.now() >= status.pendingApproval.expiresAtMs && <p role="alert">Approval expired. Request a new preview in ChatGPT.</p>}
             {status.pendingApproval.userConfirmed ? (
               <div className="text-xs font-bold text-emerald-400">
                 Confirmed at {status.pendingApproval.confirmedAt}. You may return to ChatGPT to complete execution.
@@ -230,11 +275,14 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={confirmingAction}
+                  disabled={confirmingAction || !status.pendingApproval.approvalPayload ||
+                    Boolean(status.pendingApproval.approvalPayload?.conflicts?.length) || Date.now() >= status.pendingApproval.expiresAtMs}
                   onClick={handleConfirmApproval}
                   className="px-4 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold disabled:opacity-50"
                 >
-                  {confirmingAction ? "Confirming..." : "Confirm Exact Action"}
+                  {confirmingAction ? "Confirming..." : status.pendingApproval.action === "cancel_schedule"
+                    ? "Confirm cancellation"
+                    : `Approve schedule (${status.pendingApproval.approvalPayload?.posts?.length ?? 0})`}
                 </button>
                 <button
                   type="button"
