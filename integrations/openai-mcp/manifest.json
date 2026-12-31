@@ -55,7 +55,15 @@
       "idempotent": true
     },
     {
+      "name": "import_drafts",
+      "scope": "drafts:write",
+      "maxPosts": 50,
+      "readOnly": false,
+      "idempotent": true
+    },
+    {
       "name": "update_draft",
+      "requiresApprovalToken": true,
       "scope": "drafts:write",
       "readOnly": false
     },
@@ -71,6 +79,7 @@
     },
     {
       "name": "generate_posts",
+      "maxPosts": 50,
       "scope": "content:generate",
       "readOnly": false
     },

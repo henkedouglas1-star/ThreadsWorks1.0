@@ -8,6 +8,8 @@
  *   (a preview token alone is rejected unless confirmed by the authenticated user!)
  */
 
+import { scoreReplyMagnet } from "../viralContentEngine";
+import { GENERATION_LIMIT, WritingError } from "./generationSession";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getMcpBaseUrl, type McpScope } from "../../shared/mcpTypes";
@@ -58,7 +60,8 @@ function exactSchedule(posts: McpScheduleItem[], timeZone?: string) {
 function privateDraft(row: McpDraftRecord, uid: string) {
   if (row.userId !== uid || row.status !== "draft") throw new PublicMcpError("Draft unavailable.");
   const { id, title, text, threadParts, topic, status, createdAt, updatedAt } = row;
-  return { id, title, text, threadParts, topic, status, createdAt, updatedAt };
+  return { id, title, text, threadParts, topic, status, createdAt, updatedAt,
+    origin: row.origin, revision: row.revision, sourceDraftId: row.sourceDraftId };
 }
 
 function jsonResult(data: unknown, isError = false) {
@@ -76,7 +79,7 @@ export function createThreadsWorksMcpServer(
 ): McpServer {
   const server = new McpServer({
     name: "ThreadsWorks",
-    version: "1.2.0",
+    version: "1.3.0",
   });
   const baseUrl = (deps.baseUrl || getMcpBaseUrl()).replace(/\/+$/, "");
   const native = deps.enableNativeScheduling && !deps.disableSchedulingMutations && caller.scopes.includes("schedule:write") && caller.scopes.includes("schedule:native");
@@ -174,7 +177,7 @@ export function createThreadsWorksMcpServer(
       }).catch(() => {});
       return jsonResult(result, false);
     } catch (err: any) {
-      const message = err instanceof PublicMcpError ? err.message : "Operation failed. Please retry or contact ThreadsWorks support.";
+      const message = err instanceof PublicMcpError || err instanceof WritingError ? err.message : "Operation failed. Please retry or contact ThreadsWorks support.";
       await deps.activityLogger.record({
         uid: caller.uid,
         clientId: caller.clientId,
@@ -227,49 +230,77 @@ export function createThreadsWorksMcpServer(
       }))
   );
 
-  // 4. save_draft
-  if (caller.scopes.includes("drafts:write")) server.tool(
-    "save_draft",
-    "Save a new Threads post or multi-part thread draft (each part <= 500 characters) privately. Reuse idempotencyKey on retries. Never schedules or publishes.",
-    {
-      title: z.string().min(1).max(140),
-      text: z.string().min(1).max(500),
-      threadParts: z.array(z.string().min(1).max(500)).max(10).optional(),
-      topic: z.string().max(60).optional(),
-      idempotencyKey: z.string().max(120).optional(),
-    },
-    { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    async (args) =>
-      guardedTool("save_draft", "drafts:write", async () => {
-        const { draft, deduplicated } = await deps.adapter.saveDraft(caller.uid, {
-          title: args.title,
-          text: args.text,
-          threadParts: args.threadParts,
-          topic: args.topic,
-          idempotencyKey: args.idempotencyKey,
-        });
-        return { draft: privateDraft(draft, caller.uid), deduplicated };
+  const draftFields = {
+    title: z.string().min(1).max(140),
+    text: z.string().min(1).max(500),
+    threadParts: z.array(z.string().min(1).max(500)).min(1).max(10).optional(),
+    topic: z.string().max(60).optional(),
+    origin: z.enum(["chatgpt", "threadsworks", "hybrid"]).optional(),
+    sourceDraftId: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/).optional(),
+  };
+  const retryKey = z.string().trim().min(1).max(120);
+  if (caller.scopes.includes("drafts:write")) {
+    server.tool(
+      "save_draft",
+      "Store exact approved text privately. Set origin and, for variations, sourceDraftId. Reuse idempotencyKey on retries. No AI or scheduling.",
+      { ...draftFields, idempotencyKey: retryKey.optional() },
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async args => guardedTool("save_draft", "drafts:write", async () => {
+        if (args.sourceDraftId && !caller.scopes.includes("drafts:read")) throw new PublicMcpError("Linking a source requires drafts:read.");
+        const { draft, deduplicated } = await deps.adapter.saveDraft(caller.uid, args);
+        return { draft: privateDraft(draft, caller.uid), deduplicated, chargedThisCall: 0 };
       })
-  );
+    );
+    server.tool(
+      "import_drafts",
+      "Save 1–50 approved drafts exactly in order. Reuse the batch key for retries. No AI charges, scheduling or publishing.",
+      { drafts: z.array(z.object(draftFields)).min(1).max(50), idempotencyKey: retryKey },
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async args => guardedTool("import_drafts", "drafts:write", async () => {
+        if (args.drafts.some(d => d.sourceDraftId) && !caller.scopes.includes("drafts:read")) throw new PublicMcpError("Linking a source requires drafts:read.");
+        const result = await deps.adapter.importDrafts(caller.uid, args.drafts, args.idempotencyKey);
+        return { drafts: result.drafts.map(d => privateDraft(d, caller.uid)), deduplicated: result.deduplicated, chargedThisCall: 0 };
+      })
+    );
+  }
 
   // 5. update_draft
   if (caller.scopes.includes("drafts:write")) server.tool(
     "update_draft",
-    "Update an existing Threads draft owned by the authenticated creator.",
+    "Preview a draft replacement. Open confirmationUrl for independent creator approval, then repeat the exact inputs with approvalToken. Archives the original.",
     {
-      postId: z.string().min(1).max(100),
+      postId: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/),
+      approvalToken: z.string().min(1).max(256).optional(),
       title: z.string().min(1).max(140).optional(),
       text: z.string().min(1).max(500).optional(),
-      threadParts: z.array(z.string().min(1).max(500)).max(10).optional(),
+      threadParts: z.array(z.string().min(1).max(500)).min(1).max(10).optional(),
       topic: z.string().max(60).optional(),
     },
+    { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     async (args) =>
       guardedTool("update_draft", "drafts:write", async () => {
+        if (!caller.scopes.includes("drafts:read")) throw new PublicMcpError("Review requires drafts:read.");
+        const row = await deps.adapter.getPostById(caller.uid, args.postId);
+        if (!row || row.userId !== caller.uid || row.status !== "draft") throw new PublicMcpError("Draft unavailable.");
+        const before = { title: row.title, threadParts: row.threadParts, topic: row.topic || "" };
+        const after = {
+          title: args.title?.trim() ?? before.title,
+          threadParts: args.threadParts ?? [args.text ?? row.text, ...row.threadParts.slice(1)],
+          topic: args.topic?.trim() ?? before.topic,
+        };
+        if (!after.title || after.threadParts.some(p => !p.trim()) || (args.text !== undefined && args.text !== after.threadParts[0])) {
+          throw new PublicMcpError("Provide valid draft text matching its first part.");
+        }
+        const payload = { postId: row.id, updatedAt: row.updatedAt, before, after };
+        if (!args.approvalToken) {
+          const issued = await deps.approvals.issue(caller.uid, "update_draft", payload, "Replace draft and archive original");
+          return { ...issued, confirmationUrl: baseUrl + "/connect?approve_action=" + encodeURIComponent(issued.approvalToken) };
+        }
+        const check = await deps.approvals.verifyAndConsume(caller.uid, "update_draft", args.approvalToken, payload);
+        if (!check.ok) throw new PublicMcpError("Draft approval missing, expired or changed. Review again.");
         const updated = await deps.adapter.updateDraft(caller.uid, args.postId, {
-          title: args.title,
-          text: args.text,
-          threadParts: args.threadParts,
-          topic: args.topic,
+          expectedUpdatedAt: row.updatedAt, expectedParts: before.threadParts,
+          title: after.title, threadParts: after.threadParts, topic: args.topic,
         });
         if (!updated) throw new PublicMcpError("Draft not found or not owned by this account.");
         return { draft: privateDraft(updated, caller.uid) };
@@ -307,24 +338,35 @@ export function createThreadsWorksMcpServer(
       )
   );
 
-  // 8. generate_posts
   if (caller.scopes.includes("content:generate")) server.tool(
     "generate_posts",
-    "Generate 1 to 7 Threads posts using the real ThreadsWorks AI content engine, Creator Context, and synchronized monthly subscription allowance.",
+    "Write 1–50 posts in pages of up to 7. Keep inputs and idempotencyKey unchanged and pass nextOffset as offset until complete. Retry the same offset on failure. Use a new key for fresh writing. For optional draft optimization supply sourceDraftId and goal. Never edits the source.",
     {
-      topic: z.string().min(2).max(240),
-      count: z.number().int().min(1).max(7).optional(),
-      tone: z.string().max(80).optional(),
+      topic: z.string().trim().min(2).max(6000),
+      count: z.number().int().min(1).max(GENERATION_LIMIT).optional(),
+      tone: z.string().max(1000).optional(),
+      offset: z.number().int().min(0).max(49).optional(),
+      idempotencyKey: retryKey.optional(),
+      sourceDraftId: draftFields.sourceDraftId,
+      goal: z.enum(["hook", "voice", "readability", "variations", "analysis"]).optional(),
     },
-    async ({ topic, count, tone }) =>
-      guardedTool("generate_posts", "content:generate", () =>
-        deps.adapter.generatePosts(caller.uid, {
-          topic,
-          count: count ?? 3,
-          tone,
-          email: caller.email,
-        })
-      )
+    { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    async ({ topic, count, tone, offset, idempotencyKey, sourceDraftId, goal }) =>
+      guardedTool("generate_posts", "content:generate", async () => {
+        if (Boolean(goal) !== Boolean(sourceDraftId)) throw new PublicMcpError("Supply both goal and sourceDraftId for optimization.");
+        let source;
+        if (sourceDraftId) {
+          if (!caller.scopes.includes("drafts:read")) throw new PublicMcpError("Optimization requires drafts:read.");
+          const draft = await deps.adapter.getPostById(caller.uid, sourceDraftId);
+          if (!draft || draft.userId !== caller.uid || draft.status !== "draft") throw new PublicMcpError("Source draft unavailable.");
+          const analysis = scoreReplyMagnet({ singlePost: draft.text, threadParts: draft.threadParts, hook: draft.text.split("\n")[0] });
+          if (goal === "analysis") return { analysis, sourceDraftId, chargedThisCall: 0 };
+          source = { id: draft.id, parts: draft.threadParts, goal };
+        }
+        return deps.adapter.generatePosts(caller.uid, {
+          topic, count: count ?? (source ? 1 : 3), tone, offset, idempotencyKey, source, email: caller.email,
+        });
+      })
   );
 
   // 9. preview_schedule
@@ -510,8 +552,9 @@ export function createThreadsWorksMcpServer(
     { readOnlyHint: true, openWorldHint: false },
     async ({ postId }) => guardedTool("get_post_status", "calendar:read", async () => {
       const post = await deps.adapter.getPostById(caller.uid, postId);
-      if (!post) throw new PublicMcpError("Post not found.");
-      return { post, publicationReceiptAvailable: post.status === "published" && Boolean(post.threadsPostId && post.publishedAt && post.permalink) };
+      if (!post || post.userId !== caller.uid || (post.status === "draft" && !caller.scopes.includes("drafts:read"))) throw new PublicMcpError("Post not found.");
+      const { userId, idempotencyKey, ...receipt } = post;
+      return { post: receipt, publicationReceiptAvailable: post.status === "published" && Boolean(post.threadsPostId && post.publishedAt && post.permalink) };
     })
   );
 

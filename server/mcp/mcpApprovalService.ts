@@ -16,7 +16,7 @@
 import crypto from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 
-export type ApprovalAction = "schedule_posts" | "cancel_schedule";
+export type ApprovalAction = "update_draft" | "schedule_posts" | "cancel_schedule";
 
 export interface StoredApproval {
   tokenHash: string;

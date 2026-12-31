@@ -394,7 +394,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
   assert.equal(fsAdapter instanceof InMemoryMcpDataAdapter, false);
 });
 
-test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
+test("Isolated unit tests: all 13 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
   const adapter = new InMemoryMcpDataAdapter();
   adapter.seedUser("u_free", { isPro: false, generatedThisMonth: 14 });
   adapter.seedUser("u_pro", { isPro: true, profile: { threadsConnected: true, threadsUsername: "creator" }, generatedThisMonth: 0 });
@@ -478,9 +478,9 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     assert.ok(denied.body.error || denied.body.result?.isError);
 
-    // All 12 tools discovered
+    // All 13 tools discovered
     const tools = (await mcpRpc(base, proTok, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
-    assert.equal(tools.length, 12);
+    assert.equal(tools.length, 13);
 
     // Creator accounts receive identical native capabilities when authorized; entitlements remain separate.
     const nativeScopes = [...ALL_MCP_SCOPES, "schedule:native"];
@@ -506,6 +506,27 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     assert.equal(unexpected.body.result.isError, true);
     assert.ok(!JSON.stringify(unexpected.body).includes("PRIVATE_PROVIDER_SECRET_TEST"));
     adapter.generatePosts = originalGenerate;
+
+    const invoke = async (name: string, args: object, token = proTok) =>
+      (await mcpRpc(base, token, "tools/call", { name, arguments: args })).body.result;
+    const imported = await invoke("import_drafts", {
+      drafts: [{ title: "After work", text: "Coffee ☕\n\nThen code." }], idempotencyKey: "coffee-import"
+    });
+    const sourceDraftId = imported.structuredContent.drafts[0].id;
+    const request = { sourceDraftId, topic: "Focus on creators. ".repeat(30), tone: "Friendly and clear. ".repeat(8), goal: "hook" };
+    assert.equal((await invoke("generate_posts", request, freeTok)).isError, true);
+    assert.equal((await invoke("generate_posts", { ...request, goal: "analysis" })).structuredContent.chargedThisCall, 0);
+    assert.equal((await invoke("generate_posts", request)).structuredContent.posts.length, 1);
+    assert.equal((await adapter.getPostById("u_pro", sourceDraftId))?.text, "Coffee ☕\n\nThen code.");
+    const change = { postId: sourceDraftId, text: "One shift ends. A second cup begins." };
+    const { approvalToken: editToken } = (await invoke("update_draft", change)).structuredContent;
+    const approvedEdit = { ...change, approvalToken: editToken };
+    assert.equal((await invoke("update_draft", approvedEdit)).isError, true);
+    assert.equal((await approvals.confirmByUser("u_free", editToken)).ok, false);
+    assert.equal((await approvals.confirmByUser("u_pro", editToken)).ok, true);
+    assert.equal((await invoke("update_draft", { ...approvedEdit, text: "Tampered" })).isError, true);
+    assert.equal((await invoke("update_draft", approvedEdit)).structuredContent.draft.text, change.text);
+    assert.equal((await invoke("update_draft", approvedEdit)).isError, true);
 
     // Pro user previews -> confirms -> schedules -> cannot replay consumed token
     const slot = "2027-03-10T16:00:00.000Z";
@@ -692,7 +713,7 @@ test("Shared Cloud Run Preview fails closed, uses its tagged issuer, and isolate
     assert.equal(tokenResponse.status, 200);
     const token = await tokenResponse.json();
     const tools = (await mcpRpc(base, token.access_token, "tools/list")).body.result.tools.map((t: any) => t.name);
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 11);
     assert.ok(tools.includes("preview_schedule"));
     assert.ok(!tools.includes("schedule_posts"));
     assert.ok(!tools.includes("cancel_schedule"));
@@ -954,4 +975,99 @@ test("Public MCP activation offers creator parity and denies disabled accounts",
     assert.equal(refresh.status, 400);
     assert.deepEqual(await toolNames(owner.access_token), ownerTools);
   });
+});
+
+test("Production writer pages 1, 7, 25 and 50, honors context and replays without another provider call", async () => {
+  const { db } = createFakeFirestore();
+  let calls = 0;
+  class Writer extends FirestoreMcpDataAdapter {
+    protected getWritingClient(): any {
+      return { models: { generateContent: async (params: any) => {
+        calls++;
+        assert.equal(params.config.httpOptions.retryOptions.attempts, 1);
+        assert.ok(!params.config.systemInstruction.includes("Populate hookVariants"));
+        assert.ok(params.config.httpOptions.timeout <= 14000);
+        assert.ok(params.config.httpOptions.timeout >= 10000);
+        const request = JSON.parse(params.contents);
+        assert.equal(request.contentRequest.length, 1200);
+        assert.equal(request.settings.toneOverride.length, 300);
+        assert.equal(request.avoidPreviousOpenings.length, request.startingIndex - 1);
+        assert.ok(request.postCount <= 7);
+        const posts = Array.from({ length: request.postCount }, (_, i) => {
+          const singlePost = "Practical lesson " + (i + request.startingIndex);
+          return { singlePost, threadParts: [singlePost], title: "Lesson", hook: singlePost };
+        });
+        return { text: JSON.stringify({ posts }) };
+      } } };
+    }
+  }
+  for (const count of [1, 7, 25, 50]) {
+    const uid = "creator" + count;
+    await db.collection("users").doc(uid).set({ audience: "Writers", rawVoice: "Plainspoken", subscriptionActive: count > 15 });
+    const args = { topic: "a".repeat(1200), tone: "b".repeat(300), count, idempotencyKey: "same" };
+    let offset = 0;
+    const texts = new Set<string>();
+    do {
+      const receipt: any = await new Writer(db).generatePosts(uid, { ...args, offset });
+      assert.equal(receipt.creatorContextApplied, true);
+      receipt.posts.forEach((p: any) => texts.add(p.text));
+      assert.equal(receipt.completed, texts.size);
+      offset = receipt.nextOffset;
+    } while (offset !== null);
+    assert.equal(texts.size, count);
+    const prior = calls;
+    const replay: any = await new Writer(db).generatePosts(uid, args);
+    assert.equal(replay.chargedThisCall, 0);
+    assert.equal(replay.deduplicated, true);
+    assert.equal(calls, prior);
+    assert.equal((await db.collection("generation_usage").doc(uid).get()).data()?.count, count <= 15 ? count : undefined);
+    await assert.rejects(new Writer(db).generatePosts(uid, { ...args, topic: "Changed" }), /source changed/);
+  }
+  assert.equal(calls, 14);
+});
+
+test("Generation failures release the page, keep earlier receipts and reject duplicate text, races and over-limit requests", async () => {
+  const { generatePage } = await import("../server/mcp/generationSession");
+  const { db } = createFakeFirestore();
+  const run = (count: number, fn: any, offset = 0) => generatePage(db, "mcp", "free", { topic: "Tips", count, offset }, fn);
+  const usage = async () => (await db.collection("generation_usage").doc("free").get()).data();
+  const output = (n: number, start = 0) => ({ creatorContextApplied: true, posts: Array.from({ length: n }, (_, i) => ({ text: "Tip " + (start + i) })) });
+  await assert.rejects(run(25, assert.fail), /insufficient/);
+  await assert.rejects(run(51, assert.fail), /1–50/);
+  await assert.rejects(run(8, () => output(1)), /Incomplete/);
+  await assert.rejects(run(8, () => { throw Object.assign(new Error("private"), { code: "ETIMEDOUT" }); }), /timed out/);
+  assert.equal((await usage()).inFlight, 0);
+  await run(8, async () => {
+    await assert.rejects(run(8, assert.fail), /progress/);
+    return output(7);
+  });
+  await assert.rejects(run(8, () => output(1), 7), /repeated/);
+  assert.equal((await usage()).count, 7);
+  await run(8, () => output(1, 7), 7);
+  await run(8, assert.fail, 7);
+  assert.equal((await usage()).count, 8);
+  assert.equal((await usage()).inFlight, 0);
+  assert.equal((await db.collection("users").doc("free").get()).data().generationUsage.remaining, 7);
+});
+
+test("Exact imports and hybrid revisions use the Content Library, preserve the original and consume no generation units", async () => {
+  const { db, collections } = createFakeFirestore();
+  const a = new FirestoreMcpDataAdapter(db);
+  const rows = Array.from({ length: 50 }, (_, i) => ({ title: "Title", text: "  Coffee ☕\n" + i + "  " }));
+  const first = await a.importDrafts("u", rows, "batch");
+  assert.deepEqual(first.drafts.map(d => d.text), rows.map(d => d.text));
+  assert.equal((await a.importDrafts("u", rows, "batch")).deduplicated, true);
+  assert.equal((await a.listDrafts("u", 50)).length, 50);
+  await assert.rejects(a.importDrafts("u", rows.slice(1), "batch"), /conflict/);
+  await assert.rejects(a.importDrafts("u", [rows[0], rows[0]], "dup"), /duplicate/);
+  const id = first.drafts[0].id;
+  const variant = { title: "Hook", text: "What did coffee teach you?", origin: "hybrid" as const, sourceDraftId: id };
+  await assert.rejects(a.saveDraft("other", variant), /unavailable/);
+  await a.saveDraft("u", variant);
+  assert.equal((await a.getPostById("u", id))?.text, rows[0].text);
+  assert.equal(await a.getPostById("other", id), null);
+  await assert.rejects(a.updateDraft("u", id, { text: "overwrite", expectedUpdatedAt: "stale" }), /changed/);
+  await a.updateDraft("u", id, { text: variant.text });
+  assert.equal([...collections.get("mcp_draft_revisions")!.values()][0].threadParts[0], rows[0].text);
+  assert.equal(collections.get("generation_usage")?.size || 0, 0);
 });

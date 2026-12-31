@@ -34,6 +34,22 @@ interface SchedulePreview extends Partial<ApprovalPost> {
   conflicts?: string[];
 }
 
+type DraftVersion = { title: string; topic: string; threadParts: string[] };
+function DraftReview({ payload }: { payload: { before: DraftVersion; after: DraftVersion } }) {
+  return (
+    <div className="max-h-[50dvh] space-y-3 overflow-y-auto text-sm [overflow-wrap:anywhere]" tabIndex={0}>
+      <p>Approving lets ChatGPT replace this private draft. The original will be archived.</p>
+      {([payload.before, payload.after]).map((draft, index) => (
+        <section key={index} className="rounded-xl border border-border-primary p-3">
+          <h3 className="font-bold">{index ? "Proposed draft" : "Current draft"}</h3>
+          <p>{draft.title} {draft.topic && " · " + draft.topic}</p>
+          {draft.threadParts.map((part, i) => <p className="mt-2 whitespace-pre-wrap" key={i}>{part}</p>)}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function ScheduleReview({ payload }: { payload: SchedulePreview }) {
   const posts = payload.posts ?? [payload as ApprovalPost];
   const zone = payload.timeZone || "UTC";
@@ -260,10 +276,12 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-brand-primary" />
               <h2 className="text-base font-bold text-text-primary">
-                Confirm Proposed {status.pendingApproval.action === "cancel_schedule" ? "Cancellation" : "Schedule"}
+                Confirm Proposed {status.pendingApproval.action === "update_draft" ? "Draft Edit" : status.pendingApproval.action === "cancel_schedule" ? "Cancellation" : "Schedule"}
               </h2>
             </div>
             {status.pendingApproval.approvalPayload ? (
+              status.pendingApproval.action === "update_draft" ?
+                <DraftReview payload={status.pendingApproval.approvalPayload} /> :
               <ScheduleReview payload={status.pendingApproval.approvalPayload} />
             ) : <p role="alert">Full details unavailable. Request a fresh preview.</p>}
             {Date.now() >= status.pendingApproval.expiresAtMs && <p role="alert">Approval expired. Request a new preview in ChatGPT.</p>}
@@ -280,7 +298,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
                   onClick={handleConfirmApproval}
                   className="px-4 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold disabled:opacity-50"
                 >
-                  {confirmingAction ? "Confirming..." : status.pendingApproval.action === "cancel_schedule"
+                  {confirmingAction ? "Confirming..." : status.pendingApproval.action === "update_draft" ? "Approve draft edit" : status.pendingApproval.action === "cancel_schedule"
                     ? "Confirm cancellation"
                     : `Approve schedule (${status.pendingApproval.approvalPayload?.posts?.length ?? 0})`}
                 </button>

@@ -1,4 +1,7 @@
 # Next Session Entry Point
+## Hybrid MCP writing · 2026-12-31
+
+Candidate `feat/hybrid-mcp-engine` depends on #219 at 76db4ad. Changed the MCP registry, data adapter, generationSession, approval service, Gemini client, prompt composer, generation limit service, ConnectIntegrationsPage, manifest, integration guide and chatgptMcpServer tests. Levels 1–2 cover local build, offline writer and Firestore fixtures, exact import, edits, usage and scheduling. The provider is simulated in tests. Levels 3–6 pending. No deployment. Verify production trace timing, independent PR review, protected preview, connector rediscovery, real data isolation and publication receipts before rollout. Do not bypass environment approvals or use shared Preview for live scheduling.
 
 ## MCP bulk scheduling · 2026-12-31
 
