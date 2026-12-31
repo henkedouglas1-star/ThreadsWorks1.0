@@ -397,7 +397,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
 test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
   const adapter = new InMemoryMcpDataAdapter();
   adapter.seedUser("u_free", { isPro: false, generatedThisMonth: 14 });
-  adapter.seedUser("u_pro", { isPro: true, generatedThisMonth: 0 });
+  adapter.seedUser("u_pro", { isPro: true, profile: { threadsConnected: true, threadsUsername: "creator" }, generatedThisMonth: 0 });
 
   const oauthService = new McpOAuthService(new InMemoryMcpOAuthPersistence());
   const approvals = new InMemoryMcpApprovalStore();
@@ -515,7 +515,7 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     const token = JSON.parse(prev.body.result.content[0].text).approvalToken;
     const details = await approvals.getForUser("u_pro", token);
-    assert.deepEqual(details?.approvalPayload, { posts: [{ postId: "", text: "Approved post", threadParts: ["Approved post"], scheduledFor: slot }], timeZone: "UTC" });
+    assert.deepEqual(details?.approvalPayload, { posts: [{ postId: "", text: "Approved post", threadParts: ["Approved post"], scheduledFor: slot }], timeZone: "UTC", conflicts: [], destination: { threadsUsername: "creator", threadsUserId: "" } });
     assert.equal(await approvals.getForUser("u_free", token), null);
 
     await fetch(`${base}/api/mcp/approvals/${token}/confirm`, {
@@ -535,6 +535,46 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     assert.equal(replay.body.result.isError, true);
     assert.ok(replay.body.result.content[0].text.includes("APPROVAL_ALREADY_USED"));
+    const call = (name: string, args: object) => mcpRpc(base, proTok, "tools/call", { name, arguments: args });
+    const timeZone = "America/Los_Angeles";
+    const batch = Array.from({ length: 51 }, (_, i) => ({
+      text: "Calendar post " + i, scheduledFor: new Date(Date.now() + (1000 + i) * 3600000).toISOString(),
+    }));
+    let approvalToken = "";
+    for (const size of [1, 10, 41, 50]) {
+      const response = await call("preview_schedule", { posts: batch.slice(0, size), timeZone });
+      const data = response.body.result.structuredContent;
+      assert.equal(data.proposedPosts.length, size);
+      assert.deepEqual(data.conflicts, []);
+      approvalToken = data.approvalToken;
+      assert.equal(new URL(data.confirmationUrl).searchParams.get("approve_action"), approvalToken);
+    }
+    const posts = batch.slice(0, 50);
+    for (const invalid of [batch, [posts[0], { ...posts[1], text: posts[0].text }]]) {
+      const rejected = await call("preview_schedule", { posts: invalid, timeZone });
+      assert.ok(rejected.body.error || rejected.body.result.isError);
+    }
+    const run = (changes = {}) => call("schedule_posts", { posts, timeZone, approvalToken, ...changes });
+    assert.equal((await run()).body.result.isError, true);
+    assert.equal((await approvals.confirmByUser("u_free", approvalToken)).ok, false);
+    assert.equal((await approvals.confirmByUser("u_pro", approvalToken)).ok, true);
+    for (const changes of [{ timeZone: "UTC" }, { posts: posts.slice(1) },
+      { posts: [...posts.slice(0, 49), { ...posts[49], text: "Changed" }] },
+      { posts: [...posts.slice(0, 49), { ...posts[49], scheduledFor: batch[50].scheduledFor }] }]) {
+      assert.equal((await run(changes)).body.result.isError, true);
+    }
+    const results = await Promise.all([run(), run()]);
+    assert.equal(results.filter(r => !r.body.result.isError).length, 1);
+    const calendar = await adapter.getCalendar("u_pro");
+    assert.equal(calendar.length, 51);
+    assert.equal(new Set(calendar.map(p => p.id)).size, 51);
+    assert.ok(posts.every(p => calendar.some(row => row.text === p.text && row.scheduledFor === p.scheduledFor)));
+    const collision = (await call("preview_schedule", { posts, timeZone })).body.result.structuredContent;
+    assert.ok(collision.conflicts.length >= 50);
+    assert.equal((await approvals.confirmByUser("u_pro", collision.approvalToken)).ok, false);
+    const expired = await approvals.issue("u_pro", "schedule_posts", { posts }, "Expired", -1);
+    assert.equal((await approvals.confirmByUser("u_pro", expired.approvalToken)).errorCode, "APPROVAL_EXPIRED");
+
   });
 });
 
@@ -796,6 +836,9 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     const token = (await connect(requested))!;
     const tools = (await mcpRpc(base, token, "tools/list")).body.result.tools;
     const scheduleTool = tools.find((t: any) => t.name === "schedule_posts_native");
+    for (const name of ["preview_schedule", "schedule_posts", "preview_native_schedule", "schedule_posts_native"]) {
+      assert.equal(tools.find((t: any) => t.name === name).inputSchema.properties.posts.maxItems, 50);
+    }
     assert.equal(scheduleTool.annotations.readOnlyHint, false);
     assert.equal(scheduleTool.annotations.destructiveHint, true);
     assert.equal(tools.find((t: any) => t.name === "cancel_schedule_native").annotations.readOnlyHint, false);
@@ -830,6 +873,14 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     assert.equal((await call("get_post_status", { postId: target.postId })).body.result.structuredContent.post.status, "draft");
     assert.equal((await call("get_post_status", { postId: rows[1].id })).body.result.structuredContent.publicationReceiptAvailable, false);
     assert.equal((await adapter.getCalendar("founder_uid")).length, 1);
+    const bulk = Array.from({ length: 50 }, (_, i) => ({
+      text: "Native " + i, scheduledFor: new Date(future.getTime() + (100 + i) * 60000).toISOString(),
+    }));
+    const plan = await call("preview_native_schedule", { posts: bulk, timeZone: "UTC" });
+    assert.deepEqual(plan.body.result.structuredContent.conflicts, []);
+    const receipt = await call("schedule_posts_native", { ...args, posts: bulk });
+    assert.equal(receipt.body.result.structuredContent.scheduled.length, 50);
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 51);
   });
 });
 

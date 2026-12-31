@@ -1,5 +1,9 @@
 # Next Session Entry Point
 
+## MCP bulk scheduling · 2026-12-31
+
+Candidate `feat/mcp-bulk-50` updates the MCP registry, adapter, approval service, unified scheduling transaction, ConnectIntegrationsPage, integration guide and manifest, with chatgptMcpServer and intelligentScheduling regressions. One exact schedule supports up to 50 posts. Levels 1–2 passed locally (typecheck, build, 752 offline tests, focused native and transaction checks). Independent review and protected release pending. Levels 3–6 remain unverified. Preserve MCP activation gates, refresh tool discovery after deployment and verify calendar readback and cancellation with isolated credentials.
+
 ## OpenAI business profile verification · 2026-12-30
 
 Added the founder-provided public verification file at `public/openai-business-profile-4439a8e27b394f506fb1cb23467fccda6c141ba6f814d843ea2d313fd36466ea.html`. Original upload was 267 bytes; removed its one terminal LF to meet the specified 266-byte requirement while keeping the verification token and HTML identical. SHA-256 of the served candidate: `339ecbe62c5fcbc1936d55bb14dd9d720cbc972f08c37a3bfafc86d7d4b5cf9a`. Vite copies public files to dist and the existing production static middleware serves them before the SPA; the Docker build preserves both directories. A focused byte-integrity test protects the exact candidate. CI and protected deployment pending; verify the canonical URL returns HTTP 200, Content-Type text/html, Content-Length 266 (request identity encoding), and the matching digest before selecting Verify website. Deadline supplied by founder: Dec 31, 2026, 3:34 AM. Do not treat an app-shell fallback as verification. The older Growth stage workflow was cancelled with founder authorization (run 52630545857); preserve preview/production approvals.

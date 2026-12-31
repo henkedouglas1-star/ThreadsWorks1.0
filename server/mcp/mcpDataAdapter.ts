@@ -71,6 +71,7 @@ export interface McpProfileSummary {
   voiceNotes?: string;
   threadsConnected: boolean;
   threadsUsername: string | null;
+  threadsUserId?: string;
 }
 
 export interface McpSubscriptionSummary {
@@ -124,6 +125,8 @@ export interface McpAnalyticsSummary {
   note: string;
 }
 
+export const MCP_SCHEDULE_BATCH_LIMIT = 50;
+
 export interface McpScheduleItem { postId?: string; text: string; threadParts?: string[]; scheduledFor: string }
 
 /** Normalize only equivalent representations; never shift time or rewrite content. */
@@ -131,7 +134,8 @@ export function normalizeMcpSchedule(items: McpScheduleItem[], timeZone = "UTC")
   const zone = new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
   const ids = new Set<string>();
   const minutes = new Set<number>();
-  if (items.length < 1 || items.length > 10) throw new Error("Select 1 to 10 posts.");
+  const content = new Set<string>();
+  if (items.length < 1 || items.length > MCP_SCHEDULE_BATCH_LIMIT) throw new Error(`Select 1 to ${MCP_SCHEDULE_BATCH_LIMIT} posts.`);
   const posts = items.map(item => {
     const ms = /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(item.scheduledFor) ? Date.parse(item.scheduledFor) : NaN;
     if (!Number.isFinite(ms) || ms <= Date.now()) throw new Error("Select a future ISO timestamp with an explicit timezone.");
@@ -141,12 +145,22 @@ export function normalizeMcpSchedule(items: McpScheduleItem[], timeZone = "UTC")
     }
     if (item.postId && (!/^[A-Za-z0-9_.-]{1,100}$/.test(item.postId) || ids.has(item.postId))) throw new Error("Invalid or duplicate draft ID.");
     if (item.postId) ids.add(item.postId);
+    const key = JSON.stringify(parts);
+    if (content.has(key)) throw new Error("Duplicate post content.");
+    content.add(key);
     const minute = Math.floor(ms / 60_000);
     if (minutes.has(minute)) throw new Error("Two posts cannot occupy the same calendar minute.");
     minutes.add(minute);
     return { postId: item.postId || "", text: item.text, threadParts: parts, scheduledFor: new Date(ms).toISOString() };
   });
   return { posts, timeZone: zone };
+}
+
+interface ScheduleOptions {
+  timeZone?: string;
+  idempotencyKey?: string;
+  email?: string;
+  destination?: { threadsUsername: string; threadsUserId: string };
 }
 
 export interface McpDataAdapter {
@@ -177,7 +191,7 @@ export interface McpDataAdapter {
   scheduleApprovedPosts(
     uid: string,
     items: McpScheduleItem[],
-    options?: { timeZone?: string; idempotencyKey?: string; email?: string }
+    options?: ScheduleOptions
   ): Promise<{ scheduled: McpDraftRecord[]; conflicts: string[]; deduplicated: boolean }>;
   cancelApprovedSchedule(uid: string, postId: string, expectedScheduledFor?: string, expectedThreadParts?: string[]): Promise<McpDraftRecord | null>;
   getAnalytics(uid: string): Promise<McpAnalyticsSummary>;
@@ -267,6 +281,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
       desiredResult: String(u.desiredResult || identity.whatYouHelpThemDo || "").slice(0, 200) || undefined,
       writingStyle: String(u.writingStyle || identity.writingStyle || "Conversational").slice(0, 140),
       voiceNotes: String(u.rawVoice || identity.rawVoice || "").slice(0, 300) || undefined,
+      threadsUserId: String(c.threadsUserId || ""),
       threadsConnected: c.connectionStatus === "connected",
       threadsUsername: typeof c.threadsUsername === "string" && c.threadsUsername.trim() ? c.threadsUsername.trim() : null,
     };
@@ -623,13 +638,13 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
   async scheduleApprovedPosts(
     uid: string,
     items: McpScheduleItem[],
-    options?: { timeZone?: string; idempotencyKey?: string; email?: string }
+    options?: ScheduleOptions
   ): Promise<{ scheduled: McpDraftRecord[]; conflicts: string[]; deduplicated: boolean }> {
     const normalized = normalizeMcpSchedule(items, options?.timeZone);
     const cleanTz = normalized.timeZone;
     const firstDateKey = formatDateKeyInTimeZone(new Date(normalized.posts[0].scheduledFor), cleanTz);
     // Derive retry identity from actual approved content, not model-supplied keys.
-    const requestHash = crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+    const requestHash = crypto.createHash("sha256").update(JSON.stringify([normalized, options?.destination])).digest("hex");
     let unifiedResult;
     try {
       unifiedResult = await executeUnifiedSchedule({
@@ -640,6 +655,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
         timeZone: cleanTz,
         dateKey: firstDateKey,
         exactSchedule: true,
+        expectedConnection: options?.destination,
         allowPartial: false,
         idempotencyKey: "mcp_exact_" + requestHash,
         items: normalized.posts.map(it => ({
@@ -658,11 +674,9 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     }
 
     const conflicts = (unifiedResult.overflowDrafts || []).map((f) => f.reason || "Scheduling conflict.");
-    const scheduledRecords: McpDraftRecord[] = [];
-    for (const s of unifiedResult.scheduled || []) {
-      const persisted = await this.getPostById(uid, s.id);
-      if (persisted) scheduledRecords.push(persisted);
-    }
+    const scheduledRecords = (await Promise.all(unifiedResult.scheduled.map(
+      row => this.getPostById(uid, row.id)
+    ))).filter((row): row is McpDraftRecord => row !== null);
 
     return {
       scheduled: scheduledRecords,
@@ -976,14 +990,16 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
   async scheduleApprovedPosts(
     uid: string,
     items: McpScheduleItem[],
-    options?: { timeZone?: string; idempotencyKey?: string }
+    options?: ScheduleOptions
   ) {
     const normalized = normalizeMcpSchedule(items, options?.timeZone);
     items = normalized.posts;
-    const key = `${uid}:sched:${crypto.createHash("sha256").update(JSON.stringify(normalized)).digest("hex")}`;
+    const key = `${uid}:sched:${crypto.createHash("sha256").update(JSON.stringify([normalized, options?.destination])).digest("hex")}`;
     const cached = this.idempotency.get(key) as McpDraftRecord[] | undefined;
     if (cached) return { scheduled: cached.map(post => this.posts.get(post.id) || post), conflicts: [], deduplicated: true };
     const sub = await this.getSubscription(uid);
+    const concurrent = this.idempotency.get(key) as McpDraftRecord[] | undefined;
+    if (concurrent) return { scheduled: concurrent, conflicts: [], deduplicated: true };
     const conflicts: string[] = [];
     const existingScheduled = Array.from(this.posts.values()).filter(
       (p) => p.userId === uid && p.status === "scheduled" && p.scheduledFor
@@ -994,6 +1010,9 @@ export class InMemoryMcpDataAdapter implements McpDataAdapter {
       counts.set(day, (counts.get(day) || 0) + 1);
     }
     for (const item of items) {
+      if (existingScheduled.some(p => JSON.stringify(p.threadParts) === JSON.stringify(item.threadParts))) {
+        conflicts.push("Duplicate scheduled content.");
+      }
       const slotKey = item.scheduledFor.slice(0, 16);
       if (existingScheduled.some((p) => (p.scheduledFor || "").slice(0, 16) === slotKey)) {
         conflicts.push(`Scheduling conflict: another post is already scheduled at ${item.scheduledFor}.`);

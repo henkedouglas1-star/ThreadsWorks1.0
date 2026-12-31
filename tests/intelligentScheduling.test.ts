@@ -1032,7 +1032,7 @@ test("MCP exact scheduling commits distinct approved instants without shifting a
   assert.equal(retry.deduplicated, true);
   assert.deepEqual(retry.scheduled.map(x => x.id), receipt.scheduled.map(x => x.id));
   const conflicting = makeGeneratedItems(2, "Conflict").map((item, i) => ({
-    ...item, exactScheduledFor: i === 0 ? "2026-06-15T19:00:00.000Z" : items[1].exactScheduledFor,
+    ...item, threadParts: ["Distinct collision " + i], exactScheduledFor: i === 0 ? "2026-06-15T19:00:00.000Z" : items[1].exactScheduledFor,
   }));
   await assert.rejects(executeUnifiedSchedule({ ...input, items: conflicting, idempotencyKey: "mcp_conflict_test" }), /occupied/i);
   assert.ok(!env.store.has("posts/" + conflicting[0].deterministicDocId));
@@ -1041,4 +1041,35 @@ test("MCP exact scheduling commits distinct approved instants without shifting a
   await assert.rejects(executeUnifiedSchedule({ ...input, idempotencyKey: "mcp_stale_test",
     items: [{ id: stale, threadParts: ["Old text"], exactScheduledFor: "2026-06-15T20:00:00.000Z" }] }), /changed/i);
   assert.equal(env.store.get("posts/" + stale)?.status, "Draft");
+});
+
+test("Exact 50-post transaction checks destination, plan, rolling units, duplicates and concurrent retries", async () => {
+  const env = createInMemoryFirestore();
+  const uid = "bulk_creator";
+  const expectedConnection = { threadsUsername: "creator", threadsUserId: "42" };
+  const items = makeGeneratedItems(50, "Batch").map((item, i) => ({
+    ...item, exactScheduledFor: new Date(FIXED_NOW_LA_MORNING + (i + 1) * 1200000).toISOString(),
+  }));
+  const input = { db: env.db, uid, mode: "bulk" as const, exactSchedule: true, items,
+    expectedConnection, idempotencyKey: "batch_fifty", timeZone: "UTC", nowMs: FIXED_NOW_LA_MORNING };
+  env.store.set("connections/" + uid, { ...expectedConnection, connectionStatus: "connected", threadsUserId: "43" });
+  await assert.rejects(executeUnifiedSchedule(input), /account changed/i);
+  env.store.set("connections/" + uid, { ...expectedConnection, connectionStatus: "connected" });
+  await assert.rejects(executeUnifiedSchedule(input), /daily scheduling allowance/i);
+  env.seedProUser(uid);
+  await assert.rejects(executeUnifiedSchedule({ ...input, items: items.map((item, i) => ({
+    ...item, threadParts: Array.from({ length: 6 }, (_, j) => `Thread ${i} part ${j}`),
+  })) }), /rolling/i);
+  assert.equal([...env.store.keys()].filter(k => k.startsWith("posts/")).length, 0);
+  const results = await Promise.all([executeUnifiedSchedule(input), executeUnifiedSchedule(input)]);
+  assert.equal(results.filter(r => r.deduplicated).length, 1);
+  assert.equal([...env.store.keys()].filter(k => k.startsWith("posts/")).length, 50);
+  for (const item of items) {
+    const row = env.store.get("posts/" + item.deterministicDocId);
+    assert.equal(row?.status, "Scheduled");
+    assert.equal(row?.scheduledFor.toDate().toISOString(), item.exactScheduledFor);
+  }
+  await assert.rejects(executeUnifiedSchedule({ ...input, idempotencyKey: "duplicate_batch", items: [{
+    ...items[0], deterministicDocId: "another_post", exactScheduledFor: "2026-06-19T01:00:00Z",
+  }] }), /already scheduled/i);
 });

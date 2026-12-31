@@ -12,7 +12,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getMcpBaseUrl, type McpScope } from "../../shared/mcpTypes";
 import type { McpApprovalStore } from "./mcpApprovalService";
-import { normalizeMcpSchedule, type McpScheduleItem, type McpDataAdapter, type McpDraftRecord } from "./mcpDataAdapter";
+import { canFitRollingPlatformPublishLimit, formatDateKeyInTimeZone, ROLLING_PLATFORM_WINDOW_MS } from "../unifiedSchedulingService";
+import { MCP_SCHEDULE_BATCH_LIMIT, type McpProfileSummary, normalizeMcpSchedule, type McpScheduleItem, type McpDataAdapter, type McpDraftRecord } from "./mcpDataAdapter";
 import type { McpActivityLogger, McpRateLimiter } from "./mcpRateLimitAndAudit";
 
 export interface McpCallerContext {
@@ -42,9 +43,16 @@ const schedulePostSchema = z.object({
   scheduledFor: z.string().min(10).describe("Exact future ISO timestamp including Z or UTC offset."),
 });
 
+const scheduleBatch = z.array(schedulePostSchema).min(1).max(MCP_SCHEDULE_BATCH_LIMIT);
+
+function destinationFor(profile: McpProfileSummary) {
+  if (!profile.threadsConnected || !profile.threadsUsername) throw new PublicMcpError("Connect your Threads account before scheduling.");
+  return { threadsUsername: profile.threadsUsername, threadsUserId: profile.threadsUserId || "" };
+}
+
 function exactSchedule(posts: McpScheduleItem[], timeZone?: string) {
   try { return normalizeMcpSchedule(posts, timeZone); }
-  catch { throw new PublicMcpError("Provide 1–10 nonempty posts, unique draft IDs and future calendar minutes, explicit ISO offsets, and a valid IANA timezone. Thread parts must match the first text and be within 500 characters."); }
+  catch { throw new PublicMcpError(`Provide 1–${MCP_SCHEDULE_BATCH_LIMIT} distinct nonempty posts, unique draft IDs and future calendar minutes, explicit ISO offsets, and a valid IANA timezone. Thread parts must match the first text and be within 500 characters.`); }
 }
 
 function privateDraft(row: McpDraftRecord, uid: string) {
@@ -72,6 +80,50 @@ export function createThreadsWorksMcpServer(
   });
   const baseUrl = (deps.baseUrl || getMcpBaseUrl()).replace(/\/+$/, "");
   const native = deps.enableNativeScheduling && !deps.disableSchedulingMutations && caller.scopes.includes("schedule:write") && caller.scopes.includes("schedule:native");
+
+  async function previewBatch(batch: ReturnType<typeof exactSchedule>) {
+    const [profile, sub, calendar] = await Promise.all([
+      deps.adapter.getProfile(caller.uid), deps.adapter.getSubscription(caller.uid, caller.email),
+      deps.adapter.getCalendar(caller.uid),
+    ]);
+    const conflicts: string[] = [];
+    const minutes = new Set<string>();
+    const content = new Set<string>();
+    const counts = new Map<string, number>();
+    const events = [];
+    const dayOf = (iso: string) => formatDateKeyInTimeZone(new Date(iso), batch.timeZone);
+    for (const row of calendar) {
+      const published = row.status === "published";
+      const iso = (published && row.publishedAt) || row.scheduledFor;
+      if (!iso || Date.parse(iso) < Date.now() - ROLLING_PLATFORM_WINDOW_MS && published) continue;
+      events.push({ ms: Date.parse(iso), publishUnits: row.threadParts.length || 1 });
+      if (published) continue;
+      minutes.add(iso.slice(0, 16));
+      content.add(JSON.stringify(row.threadParts));
+      const day = dayOf(iso);
+      counts.set(day, (counts.get(day) || 0) + 1);
+    }
+    await Promise.all(batch.posts.filter(p => p.postId).map(async item => {
+      const draft = await deps.adapter.getPostById(caller.uid, item.postId);
+      if (!draft || draft.status !== "draft" || JSON.stringify(draft.threadParts) !== JSON.stringify(item.threadParts)) {
+        throw new PublicMcpError("Selected draft is missing, changed, or not eligible. Refresh your drafts.");
+      }
+    }));
+    for (const [index, item] of batch.posts.entries()) {
+      const label = `Post ${index + 1}`;
+      if (minutes.has(item.scheduledFor.slice(0, 16))) conflicts.push(label + " conflicts with an occupied minute.");
+      if (content.has(JSON.stringify(item.threadParts))) conflicts.push(label + " duplicates scheduled content.");
+      const day = dayOf(item.scheduledFor);
+      const count = (counts.get(day) || 0) + 1;
+      counts.set(day, count);
+      if (sub.dailyScheduleLimit !== null && count > sub.dailyScheduleLimit) conflicts.push(label + " exceeds the daily allowance for " + day + ".");
+      const ms = Date.parse(item.scheduledFor);
+      const publishUnits = item.threadParts.length;
+      if (!canFitRollingPlatformPublishLimit(events, ms, publishUnits)) conflicts.push(label + " exceeds the rolling Meta limit.");
+      events.push({ ms, publishUnits });
+    }
+    return { profile, sub, conflicts };
+  }
 
   async function guardedTool<T>(
     toolName: string,
@@ -143,7 +195,10 @@ export function createThreadsWorksMcpServer(
     "get_profile",
     "Retrieve the authenticated creator's ThreadsWorks Creator Context, brand voice, and Threads connection status.",
     {},
-    async () => guardedTool("get_profile", "profile:read", () => deps.adapter.getProfile(caller.uid))
+    async () => guardedTool("get_profile", "profile:read", async () => {
+      const { threadsUserId, ...profile } = await deps.adapter.getProfile(caller.uid);
+      return profile;
+    })
   );
 
   // 2. get_subscription
@@ -275,11 +330,10 @@ export function createThreadsWorksMcpServer(
   // 9. preview_schedule
   if (caller.scopes.includes("schedule:write")) server.tool(
     "preview_schedule",
-    "Preview proposed Threads post scheduling or cancellation, detect conflicts, and issue an unconfirmed approvalToken + confirmationUrl that the user must independently confirm on ThreadsWorks before execution.",
+    `Preview up to ${MCP_SCHEDULE_BATCH_LIMIT} Threads posts in one batch for scheduling or cancellation, detect conflicts, and issue an unconfirmed approvalToken + confirmationUrl that the user must independently confirm on ThreadsWorks before execution.`,
     {
       action: z.enum(["schedule_posts", "cancel_schedule"]).optional(),
-      posts: z.array(schedulePostSchema)
-        .max(10)
+      posts: scheduleBatch
         .optional(),
       cancelPostId: z.string().optional(),
       timeZone: z.string().max(60).optional(),
@@ -311,13 +365,8 @@ export function createThreadsWorksMcpServer(
         }
 
         const normalized = exactSchedule(posts || [], timeZone);
-        const sub = await deps.adapter.getSubscription(caller.uid, caller.email);
-        const existingCalendar = await deps.adapter.getCalendar(caller.uid);
-        const warnings = normalized.posts.filter(p => existingCalendar.some(c =>
-          (c.status === "scheduled" || c.status === "publishing") &&
-          c.scheduledFor?.slice(0, 16) === p.scheduledFor.slice(0, 16)
-        )).map(p => "Time conflict at " + p.scheduledFor);
-        const canonicalPayload = normalized;
+        const { profile, sub, conflicts } = await previewBatch(normalized);
+        const canonicalPayload = { ...normalized, destination: destinationFor(profile), conflicts };
         const issued = await deps.approvals.issue(
           caller.uid,
           "schedule_posts",
@@ -330,12 +379,13 @@ export function createThreadsWorksMcpServer(
           proposedPosts: canonicalPayload.posts,
           timeZone: canonicalPayload.timeZone,
           dailyScheduleLimit: sub.dailyScheduleLimit,
-          conflicts: warnings,
+          conflicts,
+          threadsUsername: profile.threadsUsername,
           approvalToken: issued.approvalToken,
           confirmationUrl: `${baseUrl}/connect?approve_action=${encodeURIComponent(issued.approvalToken)}`,
           expiresAt: issued.expiresAt,
           instructions:
-            "Direct the user to open confirmationUrl and independently confirm the exact posts and timestamps before calling schedule_posts.",
+            conflicts.length ? "Resolve conflicts and request a fresh preview." : "Direct the user to open confirmationUrl and independently confirm the exact posts and timestamps before calling schedule_posts.",
         };
       })
   );
@@ -348,13 +398,12 @@ export function createThreadsWorksMcpServer(
       approvalToken: z.string().min(10),
       timeZone: z.string().max(60).optional(),
       idempotencyKey: z.string().max(120).optional(),
-      posts: z.array(schedulePostSchema)
-        .min(1)
-        .max(10),
+      posts: scheduleBatch,
     },
     async ({ approvalToken, timeZone, idempotencyKey, posts }) =>
       guardedTool("schedule_posts", "schedule:write", async () => {
-        const canonicalPayload = exactSchedule(posts, timeZone);
+        const destination = destinationFor(await deps.adapter.getProfile(caller.uid));
+        const canonicalPayload = { ...exactSchedule(posts, timeZone), destination, conflicts: [] };
         const check = await deps.approvals.verifyAndConsume(
           caller.uid,
           "schedule_posts",
@@ -367,8 +416,10 @@ export function createThreadsWorksMcpServer(
         const result = await deps.adapter.scheduleApprovedPosts(caller.uid, canonicalPayload.posts, {
           timeZone: canonicalPayload.timeZone,
           idempotencyKey,
+          destination,
           email: caller.email,
         });
+        if (!result.conflicts.length && result.scheduled.length !== posts.length) throw new PublicMcpError("Incomplete receipt. Check the calendar before retrying.");
         if (result.conflicts.length > 0) {
           throw new PublicMcpError("Scheduling rejected: " + result.conflicts.join("; ") + ". Review your calendar and request a fresh preview.");
         }
@@ -409,40 +460,25 @@ export function createThreadsWorksMcpServer(
     server.tool(
       "preview_native_schedule",
       "Preview the exact content and timestamps for a native ChatGPT schedule. Read-only; does not reserve a slot or grant approval. Use find_available_slots first when dates are flexible. Present this plan to the user.",
-      { posts: z.array(schedulePostSchema).min(1).max(10), timeZone: z.string().min(1).max(60) },
+      { posts: scheduleBatch, timeZone: z.string().min(1).max(60) },
       { readOnlyHint: true, openWorldHint: false },
       async ({ posts, timeZone }) => guardedTool("preview_native_schedule", "schedule:native", async () => {
         const normalized = exactSchedule(posts, timeZone);
-        const [profile, sub, calendar] = await Promise.all([
-          deps.adapter.getProfile(caller.uid), deps.adapter.getSubscription(caller.uid, caller.email),
-          deps.adapter.getCalendar(caller.uid),
-        ]);
-        const conflicts = normalized.posts.filter(p => calendar.some(c =>
-          (c.status === "scheduled" || c.status === "publishing") &&
-          c.scheduledFor?.slice(0, 16) === p.scheduledFor.slice(0, 16)
-        )).map(p => "Occupied minute: " + p.scheduledFor);
-        for (const item of normalized.posts) {
-          if (item.postId) {
-            const draft = await deps.adapter.getPostById(caller.uid, item.postId);
-            if (!draft || draft.status !== "draft" || JSON.stringify(draft.threadParts) !== JSON.stringify(item.threadParts)) {
-              throw new PublicMcpError("Selected draft is missing, changed, or not eligible. Refresh your drafts.");
-            }
-          }
-        }
+        const { profile, sub, conflicts } = await previewBatch(normalized);
         return { ...normalized, threadsUsername: profile.threadsUsername, threadsConnected: profile.threadsConnected, dailyScheduleLimit: sub.dailyScheduleLimit, conflicts,
           instructions: "Review exact text, account, timestamps and timezone. For execution use schedule_posts_native, which ChatGPT presents for write confirmation. No slots are reserved until execution." };
       })
     );
     server.tool(
       "schedule_posts_native",
-      "After the user reviews the exact post(s), schedule 1–10 posts for publishing to their connected Threads account. ChatGPT must present its write confirmation; do not call without the user's request. Include all exact text and times in the write call. Never shifts an occupied slot. To publish soon, choose a near-future available time. Returns scheduling, not publication, evidence.",
-      { posts: z.array(schedulePostSchema).min(1).max(10), timeZone: z.string().min(1).max(60), threadsUsername: z.string().min(1).max(100).describe("Exact connected Threads username from get_profile or preview.") },
+      `After the user reviews the exact post(s), schedule 1–${MCP_SCHEDULE_BATCH_LIMIT} posts for publishing to their connected Threads account. ChatGPT must present its write confirmation; do not call without the user's request. Include all exact text and times in the write call. Never shifts an occupied slot. To publish soon, choose a near-future available time. Returns scheduling, not publication, evidence.`,
+      { posts: scheduleBatch, timeZone: z.string().min(1).max(60), threadsUsername: z.string().min(1).max(100).describe("Exact connected Threads username from get_profile or preview.") },
       { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       async ({ posts, timeZone, threadsUsername }) => guardedTool("schedule_posts_native", "schedule:native", async () => {
         const normalized = exactSchedule(posts, timeZone);
         const profile = await deps.adapter.getProfile(caller.uid);
         if (!profile.threadsConnected || profile.threadsUsername !== threadsUsername) throw new PublicMcpError("Threads account is disconnected or changed. Refresh profile and confirm the destination.");
-        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, normalized.posts, { timeZone: normalized.timeZone, email: caller.email });
+        const result = await deps.adapter.scheduleApprovedPosts(caller.uid, normalized.posts, { timeZone: normalized.timeZone, email: caller.email, destination: destinationFor(profile) });
         if (result.conflicts.length || result.scheduled.length !== normalized.posts.length) {
           throw new PublicMcpError("Schedule rejected. " + (result.conflicts.join("; ") || "No complete scheduling receipt. Check the calendar before retrying."));
         }

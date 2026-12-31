@@ -76,12 +76,14 @@
     },
     {
       "name": "preview_schedule",
+      "maxPosts": 50,
       "scope": "schedule:write",
       "readOnly": true,
       "issuesApprovalToken": true
     },
     {
       "name": "schedule_posts",
+      "maxPosts": 50,
       "scope": "schedule:write",
       "readOnly": false,
       "requiresApprovalToken": true,
@@ -100,11 +102,13 @@
     },
     {
       "name": "preview_native_schedule",
+      "maxPosts": 50,
       "scope": "schedule:native",
       "readOnly": true
     },
     {
       "name": "schedule_posts_native",
+      "maxPosts": 50,
       "scope": "schedule:native",
       "readOnly": false,
       "idempotent": true
