@@ -19,6 +19,7 @@
       "schedule:write",
       "analytics:read",
       "campaigns:manage",
+      "conversations:read",
       "schedule:native"
     ]
   },

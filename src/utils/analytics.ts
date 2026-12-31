@@ -21,6 +21,7 @@ let isInitialized = false;
 const recentEvents = new Map<string, number>();
 
 export type AnalyticsEventName =
+  | "campaign_link_click"
   | "article_click"
   | "page_view"
   | "tool_opened"

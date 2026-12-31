@@ -385,10 +385,11 @@ export class ThreadsConnectedSignalsProvider implements OpportunityDiscoveryProv
         snap.forEach((doc) => {
           const d = doc.data() || {};
           const text = String(d.text || "").trim();
-          const replies = Number(d.replies || 0);
+          if (d.userId !== context.userId || (conn?.threadsUserId && d.threadsUserId && d.threadsUserId !== conn.threadsUserId)) return;
+          const replies = Number(d.metrics?.replies ?? d.replies ?? 0);
           if (text.length >= 15) {
             syncedPosts.push({
-              id: String(d.threadsMediaId || d.id || doc.id),
+              id: String(d.mediaId || d.threadsMediaId || d.id || doc.id),
               text,
               permalink: d.permalink ? String(d.permalink) : undefined,
               replies,
@@ -410,7 +411,7 @@ export class ThreadsConnectedSignalsProvider implements OpportunityDiscoveryProv
       availableSources.push("Official Threads replies to your posts");
       const topMedia = syncedPosts
         .filter((p) => p.replies > 0 && /^\d+$/.test(p.id))
-        .slice(0, 5);
+        .slice(0, 3);
 
       for (const media of topMedia) {
         try {

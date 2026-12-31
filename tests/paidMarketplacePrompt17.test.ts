@@ -236,10 +236,11 @@ test("Prompt 17: Test-mode purchase delivers once, forged/replayed webhooks fail
   const { order, mode } = await createPaidCheckoutSession(
     db,
     buyerUid,
-    { listingId: "listing_paid_1", expectedListingVersion: 2, expectedPriceCents: 2900 },
+    { utm_campaign:"camp-launch", listingId: "listing_paid_1", expectedListingVersion: 2, expectedPriceCents: 2900 },
     { env: SANDBOX_ENV }
   );
   assert.equal(mode, "sandbox");
+  assert.equal(order.campaignId,"camp-launch");
   assert.equal(order.amountCents, 2900);
   assert.equal(order.listingVersion, 2);
   assert.equal(order.status, "pending_payment");

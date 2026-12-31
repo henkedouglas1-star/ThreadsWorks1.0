@@ -74,6 +74,7 @@ export interface SmartLinksProfile {
     uniqueVisitorHashes: string[];
     referrers: Record<string, number>;
     utmCampaigns: Record<string, number>;
+    campaignClicks?: Record<string, number>;
   };
   updatedAt: string;
 }

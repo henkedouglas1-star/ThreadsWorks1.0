@@ -262,7 +262,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
       const authRes = await fetch(
         `${instanceA}/oauth/authorize?client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(
           "https://chatgpt.com/connector_platform_oauth_redirect"
-        )}&scope=${encodeURIComponent(ALL_MCP_SCOPES.join(" "))}&state=s1&code_challenge=${challenge}&code_challenge_method=S256`,
+        )}&scope=${encodeURIComponent([...ALL_MCP_SCOPES,"campaigns:manage"].join(" "))}&state=s1&code_challenge=${challenge}&code_challenge_method=S256`,
         { redirect: "manual" }
       );
       const reqId = new URL(authRes.headers.get("location") || "", "https://threadsworks.com").searchParams.get("oauth_request") || "";
@@ -271,7 +271,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
         await fetch(`${instanceB}/api/mcp/oauth/approve`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer fb_pro" },
-          body: JSON.stringify({ requestId: reqId, approvedScopes: ALL_MCP_SCOPES }),
+          body: JSON.stringify({ requestId: reqId, approvedScopes: [...ALL_MCP_SCOPES,"campaigns:manage"] }),
         })
       ).json();
 
@@ -304,6 +304,18 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
       assert.equal((await refresh(instanceB, tokRes.refresh_token)).status, 400);
       const accessToken = rotated.access_token as string;
       assert.ok(accessToken.startsWith("tw_mcp_"));
+
+      const tools = (await mcpRpc(instanceA,accessToken,"tools/list")).body.result.tools;
+      assert.ok(tools.some((tool:any)=>tool.name==="creator_workspace"));
+      const plan = {name:"Launch",topic:"Coffee",objective:"reach"};
+      const savedCampaign = await mcpRpc(instanceA,accessToken,"tools/call",{
+        name:"creator_workspace",arguments:{action:"save",plan}
+      });
+      assert.match(savedCampaign.body.result.structuredContent.campaignId,/^camp-/);
+      const deniedReply = await mcpRpc(instanceB,accessToken,"tools/call",{
+        name:"creator_workspace",arguments:{action:"reply",key:"one",opportunityId:"opp"}
+      });
+      assert.equal(deniedReply.body.result.isError,true);
 
       // 3. Save draft on Instance A -> verify canonical website Content Library doc exists in Firestore `posts`
       const saveRes = await mcpRpc(instanceA, accessToken, "tools/call", {

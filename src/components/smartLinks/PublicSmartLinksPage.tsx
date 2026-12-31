@@ -1,3 +1,4 @@
+import {trackEvent} from "../../utils/analytics";
 import React, { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Search, Pin, Sparkles, ArrowRight } from "lucide-react";
 
@@ -50,7 +51,10 @@ export const PublicSmartLinksPage: React.FC<PublicSmartLinksPageProps> = ({
 
   const handleLinkClick = async (link: any) => {
     try {
-      await fetch(`/api/v1/public/links/${encodeURIComponent(username)}/click/${encodeURIComponent(link.id)}`, {
+      const tag = new URLSearchParams(window.location.search).get("utm_campaign") || "";
+      const campaign = /^camp-[A-Za-z0-9_-]{1,55}$/.test(tag) ? tag : "";
+      if(campaign) trackEvent("campaign_link_click",{utm_campaign:campaign});
+      await fetch(`/api/v1/public/links/${encodeURIComponent(username)}/click/${encodeURIComponent(link.id)}?utm_campaign=${encodeURIComponent(campaign)}`, {
         method: "POST",
       });
     } catch {

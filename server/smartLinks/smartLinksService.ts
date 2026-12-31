@@ -385,6 +385,7 @@ export async function recordPublicSmartLinksVisit(
   const updated: SmartLinksProfile = {
     ...profile,
     analytics: {
+      ...profile.analytics,
       pageVisits: (profile.analytics.pageVisits || 0) + 1,
       uniqueVisitorHashes: uniqueHashes,
       referrers,
@@ -412,9 +413,10 @@ export async function recordPublicSmartLinksVisit(
 export async function recordSmartLinkClick(
   store: SmartLinksStore,
   username: string,
-  linkId: string
+  linkId: string,
+  campaign?: string
 ): Promise<{ redirectUrl: string } | null> {
-  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => recordSmartLinkClick(inner, username, linkId));
+  if (store instanceof FirestoreSmartLinksStore) return store.transact(inner => recordSmartLinkClick(inner, username, linkId, campaign));
   const profile = await store.getByUsername(username);
   if (!profile) return null;
   const target = profile.links.find((l) => l.id === linkId && l.status === "active");
@@ -423,6 +425,11 @@ export async function recordSmartLinkClick(
   const nextLinks = profile.links.map((l) =>
     l.id === linkId ? { ...l, clicks: (l.clicks || 0) + 1 } : l
   );
-  await store.save({ ...profile, links: nextLinks });
+  const campaignClicks = {...profile.analytics.campaignClicks};
+  if (campaign && /^camp-[A-Za-z0-9_-]{1,55}$/.test(campaign) &&
+      Object.hasOwn(profile.analytics.utmCampaigns||{},campaign)) {
+    campaignClicks[campaign]=(campaignClicks[campaign]||0)+1;
+  }
+  await store.save({ ...profile, links: nextLinks,analytics:{...profile.analytics,campaignClicks} });
   return { redirectUrl: target.url };
 }

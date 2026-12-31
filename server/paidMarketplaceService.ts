@@ -77,6 +77,7 @@ export type FulfillmentStatus =
   | "refunded";
 
 export interface PaidMarketplaceOrder {
+  campaignId?:string;
   id: string;
   mode: "sandbox" | "live";
   listingId: string;
@@ -591,6 +592,7 @@ export async function createPaidCheckoutSession(
 
   // Never store card details — only server-authoritative order metadata pinned to listingVersion
   const order: PaidMarketplaceOrder = {
+    ...(typeof input.utm_campaign === "string" && /^camp-[A-Za-z0-9_-]{1,55}$/.test(input.utm_campaign) ? {campaignId:input.utm_campaign} : {}),
     id: orderId,
     mode,
     listingId,

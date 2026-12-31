@@ -195,8 +195,40 @@ export function fillSlots(
   windowSchema.parse(w);
   if (!drafts.length || drafts.length > 50 || new Set(drafts.map((d) => d.id)).size !== drafts.length)
     throw new WritingError("Select 1–50 different drafts.");
-  const occupied = new Set<number>(),
-    used = new Set<string>();
+  const used = new Set(calendar.filter((d) => d.status !== "published").map((d) => JSON.stringify(d.threadParts)));
+  for (const draft of drafts) {
+    const key = JSON.stringify(draft.threadParts);
+    if (draft.status !== "draft" || used.has(key))
+      throw new WritingError("Selection contains duplicate or unavailable drafts.");
+    used.add(key);
+  }
+  const slots = openTimes(
+    drafts.map((d) => d.threadParts.length),
+    calendar,
+    w,
+    dailyLimit,
+    frequency,
+    now,
+  );
+  const posts: McpScheduleItem[] = slots.map((scheduledFor, i) => ({
+    postId: drafts[i].id,
+    text: drafts[i].text,
+    threadParts: drafts[i].threadParts,
+    scheduledFor,
+  }));
+  return { posts, unslotted: drafts.slice(posts.length).map((d) => d.id), timeZone: w.timeZone };
+}
+
+export function openTimes(
+  units: number[],
+  calendar: McpDraftRecord[],
+  w: z.output<typeof windowSchema>,
+  dailyLimit: number | null,
+  frequency: number,
+  now = Date.now(),
+) {
+  windowSchema.parse(w);
+  const occupied = new Set<number>();
   const daily = new Map<string, number>();
   const events: { ms: number; publishUnits: number }[] = [];
   for (const post of calendar) {
@@ -208,28 +240,21 @@ export function fillSlots(
     if (post.status !== "published") {
       const key = formatDateKeyInTimeZone(new Date(ms), w.timeZone);
       daily.set(key, (daily.get(key) || 0) + 1);
-      used.add(JSON.stringify(post.threadParts));
     }
   }
-  for (const draft of drafts) {
-    const key = JSON.stringify(draft.threadParts);
-    if (draft.status !== "draft" || used.has(key))
-      throw new WritingError("Selection contains duplicate or unavailable drafts.");
-    used.add(key);
-  }
-  const posts: McpScheduleItem[] = [];
-  for (let day = w.start; day <= w.end && posts.length < drafts.length; day = addDaysToDateKey(day, 1)) {
+  const times: string[] = [];
+  for (let day = w.start; day <= w.end && times.length < units.length; day = addDaysToDateKey(day, 1)) {
     let count = daily.get(day) || 0;
-    for (let m = w.startHour * 60; m < w.endHour * 60 && posts.length < drafts.length; m += w.interval) {
+    for (let m = w.startHour * 60; m < w.endHour * 60 && times.length < units.length; m += w.interval) {
       if (count >= Math.min(frequency, dailyLimit ?? 250)) break;
       const at = zonedWallClockToUtcDate(day, Math.floor(m / 60), m % 60, w.timeZone);
       if (!at || +at <= now || occupied.has(Math.floor(+at / 60000))) continue;
-      const d = drafts[posts.length];
-      if (!canFitRollingPlatformPublishLimit(events, +at, d.threadParts.length)) continue;
-      posts.push({ postId: d.id, text: d.text, threadParts: d.threadParts, scheduledFor: at.toISOString() });
-      events.push({ ms: +at, publishUnits: d.threadParts.length });
+      const size = units[times.length];
+      if (!canFitRollingPlatformPublishLimit(events, +at, size)) continue;
+      times.push(at.toISOString());
+      events.push({ ms: +at, publishUnits: size });
       count++;
     }
   }
-  return { posts, unslotted: drafts.slice(posts.length).map((d) => d.id), timeZone: w.timeZone };
+  return times;
 }

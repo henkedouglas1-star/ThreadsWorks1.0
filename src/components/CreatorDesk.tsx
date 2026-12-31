@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { CreatorReport } from "./CreatorReport";
 import { auth } from "../firebase";
 import { CAMPAIGN_OBJECTIVES } from "../types/campaignGenerator";
 import type { Plan } from "../../server/campaignPlanning";
@@ -77,7 +78,7 @@ export default function CreatorDesk({ compact, open }: { compact?: boolean; open
   const dirty =
     !selected?.plan || Object.keys(p).some((k) => JSON.stringify(p[k]) !== JSON.stringify(selected.plan[k]));
   async function refresh(first = false) {
-    const r = await creatorRequest("today", { filter, origin: origin || undefined });
+    const r = await creatorRequest("today", { timeZone: range.timeZone, filter, origin: origin || undefined });
     setData(r);
     if (first) {
       remember(r.memory);
@@ -141,7 +142,7 @@ export default function CreatorDesk({ compact, open }: { compact?: boolean; open
               ? "Writing request saved. Refresh to see progress."
               : "Saved."),
       );
-      const r = await creatorRequest("today", { filter, origin: origin || undefined });
+      const r = await creatorRequest("today", { timeZone: range.timeZone, filter, origin: origin || undefined });
       setData(r);
       if (result.campaignId) load(r.campaigns.find((c: any) => c.id === result.campaignId));
     } catch (e: any) {
@@ -156,6 +157,9 @@ export default function CreatorDesk({ compact, open }: { compact?: boolean; open
       <section className="mb-4 rounded-2xl bg-bg-secondary p-4 text-text-primary flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <strong>Today on Threads</strong>
+          {localStorage.getItem("creator-weekly-" + auth.currentUser?.uid) === "yes" &&
+            Date.now() - Number(localStorage.getItem("creator-last-report-" + auth.currentUser?.uid) || 0) >=
+              604800000 && <p>Your weekly review is due. Open Growth coach in Plan my day.</p>}
           <p className="text-sm break-words">{data.today[0]?.topic || "Choose a goal for today"}</p>
           <small>
             {data.totalDrafts} drafts · {data.upcoming.length} upcoming in view · {data.failures.length} need
@@ -199,6 +203,29 @@ export default function CreatorDesk({ compact, open }: { compact?: boolean; open
         </p>
       )}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
+        <CreatorReport
+          key={cid}
+          campaignId={cid}
+          request={creatorRequest}
+          start={(topic, material, attribution) => {
+            load(null);
+            set({
+              ...initial,
+              topic,
+              material,
+              attribution,
+              name: topic.slice(0, 60),
+              audience: p.audience,
+              voice: p.voice,
+            });
+            tell("Review your new plan and save the campaign.");
+          }}
+          remember={(patterns) => {
+            remember({ ...memory, patterns });
+            tell("Check the pattern in Brand memory and save it to apply.");
+            document.getElementById("brand-review")?.setAttribute("open", "");
+          }}
+        />
         <details open={!cid}>
           <summary className="cursor-pointer font-bold">Plan today and repurpose material</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -341,7 +368,16 @@ export default function CreatorDesk({ compact, open }: { compact?: boolean; open
               {p.topic} · {p.frequency} per day · {p.mix[3]}% promotional
             </p>
             {selected?.id === data.campaigns.find((c: any) => c.status === "active" && c.plan)?.id &&
-              data.today.slice(0, 5).map((item: any, i: number) => <p key={i}>{item.topic}</p>)}
+              data.today.slice(0, 5).map((item: any, i: number) => (
+                <p key={i}>
+                  {item.suggestedTime &&
+                    new Date(item.suggestedTime).toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}{" "}
+                  {item.topic}
+                </p>
+              ))}
             <div className="flex flex-wrap gap-2">
               <button
                 className={primary}
@@ -372,7 +408,7 @@ export default function CreatorDesk({ compact, open }: { compact?: boolean; open
               ))}
           </div>
         )}
-        <details>
+        <details id="brand-review">
           <summary className="cursor-pointer font-bold">Brand memory</summary>
           <div className="grid sm:grid-cols-2 gap-2 my-3">
             {[

@@ -8,6 +8,7 @@
  */
 
 export type McpScope =
+  | "conversations:read"
   | "campaigns:manage"
   | "profile:read"
   | "drafts:read"
@@ -29,10 +30,11 @@ export const ALL_MCP_SCOPES: readonly McpScope[] = [
 ] as const;
 
 // Native execution is opt-in; existing grants and legacy all-scope tests remain unchanged.
-export const SUPPORTED_MCP_SCOPES: readonly McpScope[] = [...ALL_MCP_SCOPES, "schedule:native", "campaigns:manage"];
+export const SUPPORTED_MCP_SCOPES: readonly McpScope[] = [...ALL_MCP_SCOPES, "schedule:native", "campaigns:manage", "conversations:read"];
 
 export const MCP_SCOPE_DESCRIPTIONS: Record<McpScope, string> = {
-  "campaigns:manage": "Optional: manage campaigns and saved prompts, inspect approved brand preferences with profile access and use authorized drafts. Never publishes.",
+  "conversations:read": "Optional: read synced replies to your own posts and suggest individual responses. Never sends replies.",
+  "campaigns:manage": "Optional: manage campaigns and saved prompts, read campaign conversion totals with analytics access, inspect approved brand preferences with profile access and use authorized drafts. Never publishes.",
   "profile:read": "Read your Creator Context, brand voice, and subscription allowance (no billing mutations).",
   "drafts:read": "Read your saved Threads drafts in Content Library.",
   "drafts:write": "Create and edit Threads drafts in your Content Library.",

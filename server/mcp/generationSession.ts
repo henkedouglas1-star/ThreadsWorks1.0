@@ -9,6 +9,7 @@ const PAGE = 7;
 const LEASE_MS = 120_000; // Match shared generation_usage orphan expiry.
 export interface WritingRequest {
   campaign?: boolean;
+  reply?: boolean;
   topic: string;
   count: number;
   tone?: string;

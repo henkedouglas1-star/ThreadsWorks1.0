@@ -15,6 +15,7 @@
  */
 
 import crypto from "node:crypto";
+import { meteredCost } from "../creatorMetering";
 import type { Firestore } from "firebase-admin/firestore";
 import { Type } from "@google/genai";
 import { THREADSWORKS_PLAN_CONFIG } from "../../src/config/threadsWorksPlans";
@@ -591,7 +592,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
       const ai = this.getWritingClient();
       const response = await callGenerateContentWithRetry(ai, {
         model: THREADSWORKS_MODELS.FLASH_36,
-        optimizationTaskId: "MCP_GENERATE_POSTS",
+        optimizationTaskId: input.reply ? "MCP_REPLY" : input.campaign ? "MCP_CAMPAIGN" : input.source ? "MCP_OPTIMIZE" : "MCP_GENERATE_POSTS",
         optimizationComplexity: "LEVEL_2_STANDARD",
         strictContentGeneration: true,
         timeoutMs: 14_000,
@@ -646,7 +647,8 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
 
       const telemetry = response._telemetry;
       console.info("[MCP_WRITER]", {
-        offset: input.offset || 0, requestedCount, feature: input.campaign ? "campaign" : input.source ? "optimization" : "writing",
+        offset: input.offset || 0, requestedCount, feature: input.reply ? "reply" : input.campaign ? "campaign" : input.source ? "optimization" : "writing",
+        meteredUsd:meteredCost(response.usageMetadata,telemetry?.modelUsed),
         model:telemetry?.modelUsed, inputTokens:telemetry?.inputTokens, outputTokens:telemetry?.outputTokens,
         cachedTokens:telemetry?.cachedTokens, thoughtsTokens:response?.usageMetadata?.thoughtsTokenCount,
         queueMs: telemetry?.queueDurationMs, providerMs: telemetry?.providerDurationMs,

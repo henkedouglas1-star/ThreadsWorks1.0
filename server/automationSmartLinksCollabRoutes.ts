@@ -177,7 +177,7 @@ export function createAutomationSmartLinksCollabRouter(
   }));
 
   router.post("/public/links/:username/click/:linkId", asyncHandler(async (req: Request, res: Response) => {
-    const result = await recordSmartLinkClick(smartLinksStore, req.params.username, req.params.linkId);
+    const result = await recordSmartLinkClick(smartLinksStore, req.params.username, req.params.linkId, String(req.query.utm_campaign || ""));
     if (!result) return res.status(404).json({ error: "Active Smart Link not found." });
     return res.json(result);
   }));

@@ -96,9 +96,10 @@ test("Prompt 19: lead captured once, consent logged, deduplicated into CRM, and 
   );
 
   // First valid submission captured & synced to canonical crm_contacts
-  const first = await captureFunnelLead(db, page.slug, { email: "Buyer@Example.com", name: "Alex", consent: true }, "fp1", {} as any);
+  const first = await captureFunnelLead(db, page.slug, { email: "Buyer@Example.com", name: "Alex", consent: true, utm_campaign:"camp-launch" }, "fp1", {} as any);
   assert.equal(first.deduplicated, false);
   assert.equal(first.leadStatus, "confirmed");
+  assert.equal([...db.store.entries()].find(([k])=>k.startsWith(FUNNEL_LEADS_COLLECTION+"/"))?.[1].campaignId,"camp-launch");
   assert.equal(first.deliveryListingId, "free_listing_1");
   assert.ok(first.manageToken);
 

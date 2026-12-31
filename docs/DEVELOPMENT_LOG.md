@@ -1,5 +1,9 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 ## Hybrid MCP writing · 2026-12-31
+## Creator performance and conversations · 2026-12-31
+
+Candidate feat/creator-feedback follows #221. Changed the creator workspace, feedback, metering, planning, Growth Operator, Smart Links, consented analytics, tagged lead and marketplace order metadata, MCP grants, creator interface and tests. Local Levels 1–2 use fixtures for payment status, replies, observed engagement, consent and UI. No actual rates or revenue asserted. Levels 3–6 pending. Verify approved Cloud Run release, optional conversation consent and real attribution on owned destinations.
+
 ## Creator campaigns · 2026-12-31
 
 Candidate feat/creator-campaigns follows #220. Campaign planning, creator workspace, server sweep, MCP permissions and manifest, dashboard and campaign components, draft adapter and tests changed. Levels 1–2 local checks include an eight-post worker recovery, calendar and account isolation fixtures. Pending levels 3–6, protected deployment, real worker recovery, optional scope consent and production verification. No changes to price or publishing rights.
