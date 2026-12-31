@@ -1,3 +1,4 @@
+import CreatorDesk from "./CreatorDesk";
 import CopyableResult from "./CopyableResult";
 import React, { useState, useEffect, useRef } from "react";
 import { UserProfile } from "../types";
@@ -404,6 +405,7 @@ export default function DashboardView({
 
   return (
     <div className="animate-fade-in pb-8 max-w-7xl mx-auto">
+      {effectiveUser?.uid && <CreatorDesk key={effectiveUser.uid} compact open={()=>onNavigateToTab?.("campaign-generator")} />}
       {/* Unified ContentPaysUs App Hub (replaces duplicate Applications directory & legacy Command Center) */}
       <ContentPaysUsUnifiedWorkspace
         user={effectiveUser}

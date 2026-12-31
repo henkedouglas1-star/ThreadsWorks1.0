@@ -42,6 +42,7 @@ function createFakeFirestore() {
     return {
       id,
       _colName: colName,
+      collection(sub: string) { return db.collection(colName + "/" + id + "/" + sub); },
       async get() {
         const data = getCol(colName).get(id);
         return { id, exists: data !== undefined, data: () => (data ? structuredClone(data) : undefined) };
@@ -78,9 +79,9 @@ function createFakeFirestore() {
         const rows = Array.from(getCol(colName).entries());
         if (sortField) rows.sort((a, b) => String(b[1][sortField]).localeCompare(String(a[1][sortField])));
         for (const [id, data] of rows) {
-          const match = filters.every((f) => (f.op === "==" ? data[f.field] === f.val : true));
+          const match = filters.every((f) => f.op === "==" ? data[f.field] === f.val : f.op === "<=" ? data[f.field] <= f.val : true);
           if (match) {
-            docs.push({ id, exists: true, data: () => structuredClone(data) });
+            docs.push({ id, ref:makeDocRef(colName,id), exists: true, data: () => structuredClone(data) });
             if (docs.length >= max) break;
           }
         }
@@ -95,6 +96,7 @@ function createFakeFirestore() {
         doc(id?: string) {
           return makeDocRef(colName, id || `doc_${crypto.randomBytes(6).toString("hex")}`);
         },
+        orderBy(field:string, direction:string) { return makeQuery(colName).orderBy(field,direction); },
         where(field: string, op: string, val: any) {
           return makeQuery(colName, [{ field, op, val }]);
         },
@@ -1070,4 +1072,48 @@ test("Exact imports and hybrid revisions use the Content Library, preserve the o
   await a.updateDraft("u", id, { text: variant.text });
   assert.equal([...collections.get("mcp_draft_revisions")!.values()][0].threadParts[0], rows[0].text);
   assert.equal(collections.get("generation_usage")?.size || 0, 0);
+});
+
+test("Campaign desk shares saved posts, isolates prompts, requires grants and checkpoints web jobs", async t => {
+  const {workspace,runCreatorSweep} = await import("../server/creatorWorkspace");
+  const {db} = createFakeFirestore();
+  const run = (args:object,uid="writer")=>workspace(db,{uid},args);
+  const plan={name:"Launch",topic:"Coffee shops",objective:"sales",count:8};
+  const {campaignId} = await run({action:"save",plan});
+  const {promptId} = await run({action:"save_prompt",plan:{...plan,count:7}});
+  await run({action:"save_memory",memory:{voice:"matter of fact"}});
+  const desk=await run({action:"today"});
+  assert.equal(desk.prompts[0].id,promptId);
+  assert.equal(desk.memory.voice,"matter of fact");
+  await assert.rejects(run({action:"duplicate",campaignId},"other"),/unavailable/);
+  await assert.rejects(run({action:"save_prompt",promptId,plan},"other"),/unavailable/);
+  await assert.rejects(workspace(db,{uid:"writer",scopes:["drafts:write"]},{action:"save",plan}),/grant/);
+  await assert.rejects(workspace(db,{uid:"writer",scopes:["campaigns:manage"]},{action:"queue",campaignId,key:"q"}),/web app/);
+  await run({action:"pause",campaignId});
+  await assert.rejects(run({action:"generate",campaignId,key:"first"}),/resume/);
+  await run({action:"resume",campaignId});
+  const auth:any={getUser:async()=>({disabled:false})};
+  const seen:number[]=[];
+  t.mock.method(FirestoreMcpDataAdapter.prototype as unknown as { getWritingClient: () => any },"getWritingClient",()=>({models:{generateContent:async(params:any)=>{
+    const r=JSON.parse(params.contents);
+    assert.equal(r.creatorApprovedPreferences.voice,"matter of fact");
+    seen.push(r.startingIndex);
+    return {text:JSON.stringify({posts:Array.from({length:r.postCount},(_,i)=>({
+      title:"Test",hook:"Hook",singlePost:"coffee "+(r.startingIndex+i),threadParts:["coffee "+(r.startingIndex+i)]
+    }))})};
+  }}}));
+  await run({action:"queue",campaignId,key:"q"});
+  await runCreatorSweep(db,auth);
+  assert.equal((await run({action:"today"})).runs[0].remaining,1);
+  await run({action:"queue",campaignId,key:"q"});
+  await runCreatorSweep(db,auth);
+  assert.equal((await run({action:"today"})).totalDrafts,8);
+  assert.deepEqual(seen,[1,8]);
+  const prompt=await run({action:"run_prompt",promptId,key:"prompt"});
+  assert.equal(prompt.completed,7);
+  assert.equal((await run({action:"run_prompt",promptId,key:"prompt"})).chargedThisCall,0);
+  assert.equal((await db.collection("generation_usage").doc("writer").get()).data().count,15);
+  assert.equal((await run({action:"today"},"other")).totalDrafts,0);
+  await run({action:"reset_memory"});
+  assert.deepEqual((await run({action:"today"})).memory,{});
 });

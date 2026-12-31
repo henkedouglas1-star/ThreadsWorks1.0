@@ -142,7 +142,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
       const data = await res.json();
       setStatus(data);
       if (data?.pendingRequest?.scopes) {
-        setSelectedScopes(data.pendingRequest.scopes.filter((scope: McpScope) => scope !== "schedule:native"));
+        setSelectedScopes(data.pendingRequest.scopes.filter((scope: McpScope) => scope !== "schedule:native" && scope !== "campaigns:manage"));
       }
     } catch (err: any) {
       setError(err?.message || "Could not load connection status.");

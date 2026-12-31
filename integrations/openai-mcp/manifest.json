@@ -18,6 +18,7 @@
       "calendar:read",
       "schedule:write",
       "analytics:read",
+      "campaigns:manage",
       "schedule:native"
     ]
   },
@@ -33,6 +34,11 @@
     "native_confirmation": "Optional explicit OAuth delegation to ChatGPT write confirmation for all authorized accounts; production activation remains gated; creator rollout requires the verified founder pilot and protected creator activation. Legacy independent website confirmation remains available. Host confirmation is not a server-verifiable attestation."
   },
   "tools": [
+    {
+      "name": "creator_workspace",
+      "scope": "campaigns:manage",
+      "readOnly": false
+    },
     {
       "name": "get_profile",
       "scope": "profile:read",

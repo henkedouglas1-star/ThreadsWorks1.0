@@ -1,5 +1,9 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 ## Hybrid MCP writing · 2026-12-31
+## Creator campaigns · 2026-12-31
+
+Candidate feat/creator-campaigns follows #220. Campaign planning, creator workspace, server sweep, MCP permissions and manifest, dashboard and campaign components, draft adapter and tests changed. Levels 1–2 local checks include an eight-post worker recovery, calendar and account isolation fixtures. Pending levels 3–6, protected deployment, real worker recovery, optional scope consent and production verification. No changes to price or publishing rights.
+
 
 Candidate `feat/hybrid-mcp-engine` depends on #219 at 76db4ad. Changed the MCP registry, data adapter, generationSession, approval service, Gemini client, prompt composer, generation limit service, ConnectIntegrationsPage, manifest, integration guide and chatgptMcpServer tests. Levels 1–2 cover local build, offline writer and Firestore fixtures, exact import, edits, usage and scheduling. The provider is simulated in tests. Levels 3–6 pending. No deployment. Verify production trace timing, independent PR review, protected preview, connector rediscovery, real data isolation and publication receipts before rollout. Do not bypass environment approvals or use shared Preview for live scheduling.
 

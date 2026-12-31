@@ -103,6 +103,7 @@ import {
 } from "./server/creatorToolkitService";
 import { createSocialVideoRouter } from "./server/socialVideoRoutes";
 import { createCreatorPhotoStudioRouter } from "./server/creatorPhotoStudioRoutes";
+import { runCreatorSweep } from "./server/creatorWorkspace";
 import { createCampaignGeneratorRouter } from "./server/campaignGeneratorRoutes";
 import { createContentRequestRouter } from "./server/contentRequestRoutes";
 import { createThumbnailStudioRouter } from "./server/thumbnailStudioRoutes";
@@ -14824,6 +14825,7 @@ async function main() {
       if (Date.now() < scheduledPostDispatcherCooldownUntil) {
         return;
       }
+      runCreatorSweep(serverDb, serverAuth).catch(() => console.warn("[CREATOR_SWEEP] Retry next interval"));
       runProductWorksWorkerSweep(serverDb).catch((err) => {
         console.error("[PRODUCTWORKS_WORKER_SWEEP] Periodic recovery sweep failed:", err?.message || err);
       });

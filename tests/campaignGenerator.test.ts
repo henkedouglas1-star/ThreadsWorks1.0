@@ -10,8 +10,8 @@ import {
 import { createCampaignGeneratorRouter } from "../server/campaignGeneratorRoutes";
 import { CAMPAIGN_ASSET_TYPES, CAMPAIGN_OBJECTIVES } from "../src/types/campaignGenerator";
 
-test("Campaign Generator supports all 7 objectives and 12 selectable asset types", () => {
-  assert.equal(CAMPAIGN_OBJECTIVES.length, 7);
+test("Campaign Generator supports all 9 objectives and 12 selectable asset types", () => {
+  assert.equal(CAMPAIGN_OBJECTIVES.length, 9);
   assert.equal(CAMPAIGN_ASSET_TYPES.length, 12);
 });
 

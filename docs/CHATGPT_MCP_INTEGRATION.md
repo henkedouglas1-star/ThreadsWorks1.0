@@ -115,3 +115,9 @@ The ten-minute approval binds the owner, destination, ordered posts and instants
 * Continue with the existing schedule preview, approval, calendar and publication checks. Refresh connector tool discovery after deployment and confirm import_drafts plus the new generate_posts schema. Keep native publishing scope and activation checks intact.
 
 The server stores per-owner page receipts and edit archives in namespace-prefixed generation and draft_revisions collections. They contain private content. Keep them server-only and include them in data retention and deletion reviews. Inspect sanitized MCP_WRITER queue/provider timings and MCP_GENERATION failure references alongside the authenticated MCP audit. A timeout does not establish upstream billing or prove a provider fault.
+
+## Campaign planning and the content team
+
+Request the optional campaigns:manage scope explicitly. Existing grants are unchanged. creator_workspace checks additional read, write, analytics and generation permissions per operation. Start with today. Use save to persist a plan, assign to associate owned drafts, generate or run_prompt with a unique key and the returned nextOffset, then fill for an exact proposal. Check unslotted IDs and warnings before passing that proposal unchanged to preview_schedule. Only the existing authorized publishing tools can schedule from ChatGPT.
+
+In the web app choose Plan my day, then save a plan and review its post count. Write drafts queues one bounded run. The existing background sweep advances one page per lease. A pause stops further advances, while a page already in progress can finish. Resume and retry a blocked run using its existing key. Confirming an exact schedule requires a separate user action. Brand memory and manual edits require the authenticated website. Deleting memory leaves original Creator Context and prior drafts intact.
