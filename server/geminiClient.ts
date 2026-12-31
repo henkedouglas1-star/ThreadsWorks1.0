@@ -52,6 +52,8 @@ export interface GeminiCallParams {
   optimizationTaskId?: string;
   optimizationComplexity?: TaskComplexity;
   strictContentGeneration?: boolean;
+  /** Server-only key to separate in-flight requests across accounts. */
+  requestPartition?: string;
   timeoutMs?: number;
   deadlineAtMs?: number;
   contents?: any;
@@ -68,7 +70,7 @@ export async function callGenerateContentWithRetry(
   params: GeminiCallParams, 
   maxRetries = 1
 ): Promise<any> {
-  const { strictContentGeneration = false, timeoutMs, deadlineAtMs, ...providerParams } = params;
+  const { strictContentGeneration = false, timeoutMs, deadlineAtMs, requestPartition, ...providerParams } = params;
   params = providerParams;
   const taskId = params.optimizationTaskId || "DEFAULT";
   const complexity = params.optimizationComplexity || "LEVEL_2_STANDARD";
@@ -103,7 +105,7 @@ export async function callGenerateContentWithRetry(
   }
 
   // 2. In-Memory Caching for Deterministic Intermediate Results (Phase 8)
-  const cacheKey = generateCacheKey(taskId, promptTextForHash);
+  const cacheKey = (requestPartition ? requestPartition + ":" : "") + generateCacheKey(taskId, promptTextForHash);
   if (isTaskCachable(taskId)) {
     const cached = getCachedResult(cacheKey);
     if (cached) {
@@ -121,6 +123,9 @@ export async function callGenerateContentWithRetry(
     // 4. Concurrency Control (Phase 14) with low-overhead queue wakeup + measurement
     const queueStartTime = Date.now();
     while (activeGeminiRequests >= AI_QUOTA_CONFIG.MAX_CONCURRENCY) {
+      if (deadlineAtMs && Date.now() >= deadlineAtMs) {
+        throw Object.assign(new Error("Generation queue deadline exceeded"), { code: "DEADLINE_EXCEEDED" });
+      }
       await new Promise(resolve => setTimeout(resolve, 35 + Math.random() * 25));
     }
     const queueDurationMs = Date.now() - queueStartTime;
@@ -321,6 +326,9 @@ export async function callGenerateContentWithRetry(
           return response;
         } catch (err: any) {
           lastError = err;
+          // A timed-out write may already have been billed upstream.
+          if (requestPartition && err?.code === "ETIMEDOUT") throw err;
+          if (deadlineAtMs && deadlineAtMs - Date.now() < 10_000) throw err;
           const classification = classifyGeminiError(err);
           const isTransientRateLimit =
             classification.type === "RATE_LIMIT" ||
@@ -381,10 +389,13 @@ export async function callGenerateContentWithRetry(
       throw lastError || new Error(`Gemini request failed for ${taskId} after bounded fallback.`);
     } finally {
       activeGeminiRequests--;
-      removeInFlightRequest(cacheKey);
     }
   })();
 
   setInFlightRequest(cacheKey, executionPromise);
-  return await executionPromise;
+  try {
+    return await executionPromise;
+  } finally {
+    removeInFlightRequest(cacheKey);
+  }
 }

@@ -42,6 +42,7 @@ function createFakeFirestore() {
     return {
       id,
       _colName: colName,
+      collection(sub: string) { return db.collection(colName + "/" + id + "/" + sub); },
       async get() {
         const data = getCol(colName).get(id);
         return { id, exists: data !== undefined, data: () => (data ? structuredClone(data) : undefined) };
@@ -78,9 +79,9 @@ function createFakeFirestore() {
         const rows = Array.from(getCol(colName).entries());
         if (sortField) rows.sort((a, b) => String(b[1][sortField]).localeCompare(String(a[1][sortField])));
         for (const [id, data] of rows) {
-          const match = filters.every((f) => (f.op === "==" ? data[f.field] === f.val : true));
+          const match = filters.every((f) => f.op === "==" ? data[f.field] === f.val : f.op === "<=" ? data[f.field] <= f.val : true);
           if (match) {
-            docs.push({ id, exists: true, data: () => structuredClone(data) });
+            docs.push({ id, ref:makeDocRef(colName,id), exists: true, data: () => structuredClone(data) });
             if (docs.length >= max) break;
           }
         }
@@ -95,6 +96,7 @@ function createFakeFirestore() {
         doc(id?: string) {
           return makeDocRef(colName, id || `doc_${crypto.randomBytes(6).toString("hex")}`);
         },
+        orderBy(field:string, direction:string) { return makeQuery(colName).orderBy(field,direction); },
         where(field: string, op: string, val: any) {
           return makeQuery(colName, [{ field, op, val }]);
         },
@@ -260,7 +262,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
       const authRes = await fetch(
         `${instanceA}/oauth/authorize?client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(
           "https://chatgpt.com/connector_platform_oauth_redirect"
-        )}&scope=${encodeURIComponent(ALL_MCP_SCOPES.join(" "))}&state=s1&code_challenge=${challenge}&code_challenge_method=S256`,
+        )}&scope=${encodeURIComponent([...ALL_MCP_SCOPES,"campaigns:manage"].join(" "))}&state=s1&code_challenge=${challenge}&code_challenge_method=S256`,
         { redirect: "manual" }
       );
       const reqId = new URL(authRes.headers.get("location") || "", "https://threadsworks.com").searchParams.get("oauth_request") || "";
@@ -269,7 +271,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
         await fetch(`${instanceB}/api/mcp/oauth/approve`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer fb_pro" },
-          body: JSON.stringify({ requestId: reqId, approvedScopes: ALL_MCP_SCOPES }),
+          body: JSON.stringify({ requestId: reqId, approvedScopes: [...ALL_MCP_SCOPES,"campaigns:manage"] }),
         })
       ).json();
 
@@ -302,6 +304,18 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
       assert.equal((await refresh(instanceB, tokRes.refresh_token)).status, 400);
       const accessToken = rotated.access_token as string;
       assert.ok(accessToken.startsWith("tw_mcp_"));
+
+      const tools = (await mcpRpc(instanceA,accessToken,"tools/list")).body.result.tools;
+      assert.ok(tools.some((tool:any)=>tool.name==="creator_workspace"));
+      const plan = {name:"Launch",topic:"Coffee",objective:"reach"};
+      const savedCampaign = await mcpRpc(instanceA,accessToken,"tools/call",{
+        name:"creator_workspace",arguments:{action:"save",plan}
+      });
+      assert.match(savedCampaign.body.result.structuredContent.campaignId,/^camp-/);
+      const deniedReply = await mcpRpc(instanceB,accessToken,"tools/call",{
+        name:"creator_workspace",arguments:{action:"reply",key:"one",opportunityId:"opp"}
+      });
+      assert.equal(deniedReply.body.result.isError,true);
 
       // 3. Save draft on Instance A -> verify canonical website Content Library doc exists in Firestore `posts`
       const saveRes = await mcpRpc(instanceA, accessToken, "tools/call", {
@@ -394,10 +408,10 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
   assert.equal(fsAdapter instanceof InMemoryMcpDataAdapter, false);
 });
 
-test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
+test("Isolated unit tests: all 13 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
   const adapter = new InMemoryMcpDataAdapter();
   adapter.seedUser("u_free", { isPro: false, generatedThisMonth: 14 });
-  adapter.seedUser("u_pro", { isPro: true, generatedThisMonth: 0 });
+  adapter.seedUser("u_pro", { isPro: true, profile: { threadsConnected: true, threadsUsername: "creator" }, generatedThisMonth: 0 });
 
   const oauthService = new McpOAuthService(new InMemoryMcpOAuthPersistence());
   const approvals = new InMemoryMcpApprovalStore();
@@ -478,9 +492,9 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     assert.ok(denied.body.error || denied.body.result?.isError);
 
-    // All 12 tools discovered
+    // All 13 tools discovered
     const tools = (await mcpRpc(base, proTok, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
-    assert.equal(tools.length, 12);
+    assert.equal(tools.length, 13);
 
     // Creator accounts receive identical native capabilities when authorized; entitlements remain separate.
     const nativeScopes = [...ALL_MCP_SCOPES, "schedule:native"];
@@ -507,6 +521,27 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     assert.ok(!JSON.stringify(unexpected.body).includes("PRIVATE_PROVIDER_SECRET_TEST"));
     adapter.generatePosts = originalGenerate;
 
+    const invoke = async (name: string, args: object, token = proTok) =>
+      (await mcpRpc(base, token, "tools/call", { name, arguments: args })).body.result;
+    const imported = await invoke("import_drafts", {
+      drafts: [{ title: "After work", text: "Coffee ☕\n\nThen code." }], idempotencyKey: "coffee-import"
+    });
+    const sourceDraftId = imported.structuredContent.drafts[0].id;
+    const request = { sourceDraftId, topic: "Focus on creators. ".repeat(30), tone: "Friendly and clear. ".repeat(8), goal: "hook" };
+    assert.equal((await invoke("generate_posts", request, freeTok)).isError, true);
+    assert.equal((await invoke("generate_posts", { ...request, goal: "analysis" })).structuredContent.chargedThisCall, 0);
+    assert.equal((await invoke("generate_posts", request)).structuredContent.posts.length, 1);
+    assert.equal((await adapter.getPostById("u_pro", sourceDraftId))?.text, "Coffee ☕\n\nThen code.");
+    const change = { postId: sourceDraftId, text: "One shift ends. A second cup begins." };
+    const { approvalToken: editToken } = (await invoke("update_draft", change)).structuredContent;
+    const approvedEdit = { ...change, approvalToken: editToken };
+    assert.equal((await invoke("update_draft", approvedEdit)).isError, true);
+    assert.equal((await approvals.confirmByUser("u_free", editToken)).ok, false);
+    assert.equal((await approvals.confirmByUser("u_pro", editToken)).ok, true);
+    assert.equal((await invoke("update_draft", { ...approvedEdit, text: "Tampered" })).isError, true);
+    assert.equal((await invoke("update_draft", approvedEdit)).structuredContent.draft.text, change.text);
+    assert.equal((await invoke("update_draft", approvedEdit)).isError, true);
+
     // Pro user previews -> confirms -> schedules -> cannot replay consumed token
     const slot = "2027-03-10T16:00:00.000Z";
     const prev = await mcpRpc(base, proTok, "tools/call", {
@@ -515,7 +550,7 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     const token = JSON.parse(prev.body.result.content[0].text).approvalToken;
     const details = await approvals.getForUser("u_pro", token);
-    assert.deepEqual(details?.approvalPayload, { posts: [{ postId: "", text: "Approved post", threadParts: ["Approved post"], scheduledFor: slot }], timeZone: "UTC" });
+    assert.deepEqual(details?.approvalPayload, { posts: [{ postId: "", text: "Approved post", threadParts: ["Approved post"], scheduledFor: slot }], timeZone: "UTC", conflicts: [], destination: { threadsUsername: "creator", threadsUserId: "" } });
     assert.equal(await approvals.getForUser("u_free", token), null);
 
     await fetch(`${base}/api/mcp/approvals/${token}/confirm`, {
@@ -535,6 +570,46 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     assert.equal(replay.body.result.isError, true);
     assert.ok(replay.body.result.content[0].text.includes("APPROVAL_ALREADY_USED"));
+    const call = (name: string, args: object) => mcpRpc(base, proTok, "tools/call", { name, arguments: args });
+    const timeZone = "America/Los_Angeles";
+    const batch = Array.from({ length: 51 }, (_, i) => ({
+      text: "Calendar post " + i, scheduledFor: new Date(Date.now() + (1000 + i) * 3600000).toISOString(),
+    }));
+    let approvalToken = "";
+    for (const size of [1, 10, 41, 50]) {
+      const response = await call("preview_schedule", { posts: batch.slice(0, size), timeZone });
+      const data = response.body.result.structuredContent;
+      assert.equal(data.proposedPosts.length, size);
+      assert.deepEqual(data.conflicts, []);
+      approvalToken = data.approvalToken;
+      assert.equal(new URL(data.confirmationUrl).searchParams.get("approve_action"), approvalToken);
+    }
+    const posts = batch.slice(0, 50);
+    for (const invalid of [batch, [posts[0], { ...posts[1], text: posts[0].text }]]) {
+      const rejected = await call("preview_schedule", { posts: invalid, timeZone });
+      assert.ok(rejected.body.error || rejected.body.result.isError);
+    }
+    const run = (changes = {}) => call("schedule_posts", { posts, timeZone, approvalToken, ...changes });
+    assert.equal((await run()).body.result.isError, true);
+    assert.equal((await approvals.confirmByUser("u_free", approvalToken)).ok, false);
+    assert.equal((await approvals.confirmByUser("u_pro", approvalToken)).ok, true);
+    for (const changes of [{ timeZone: "UTC" }, { posts: posts.slice(1) },
+      { posts: [...posts.slice(0, 49), { ...posts[49], text: "Changed" }] },
+      { posts: [...posts.slice(0, 49), { ...posts[49], scheduledFor: batch[50].scheduledFor }] }]) {
+      assert.equal((await run(changes)).body.result.isError, true);
+    }
+    const results = await Promise.all([run(), run()]);
+    assert.equal(results.filter(r => !r.body.result.isError).length, 1);
+    const calendar = await adapter.getCalendar("u_pro");
+    assert.equal(calendar.length, 51);
+    assert.equal(new Set(calendar.map(p => p.id)).size, 51);
+    assert.ok(posts.every(p => calendar.some(row => row.text === p.text && row.scheduledFor === p.scheduledFor)));
+    const collision = (await call("preview_schedule", { posts, timeZone })).body.result.structuredContent;
+    assert.ok(collision.conflicts.length >= 50);
+    assert.equal((await approvals.confirmByUser("u_pro", collision.approvalToken)).ok, false);
+    const expired = await approvals.issue("u_pro", "schedule_posts", { posts }, "Expired", -1);
+    assert.equal((await approvals.confirmByUser("u_pro", expired.approvalToken)).errorCode, "APPROVAL_EXPIRED");
+
   });
 });
 
@@ -652,7 +727,7 @@ test("Shared Cloud Run Preview fails closed, uses its tagged issuer, and isolate
     assert.equal(tokenResponse.status, 200);
     const token = await tokenResponse.json();
     const tools = (await mcpRpc(base, token.access_token, "tools/list")).body.result.tools.map((t: any) => t.name);
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 11);
     assert.ok(tools.includes("preview_schedule"));
     assert.ok(!tools.includes("schedule_posts"));
     assert.ok(!tools.includes("cancel_schedule"));
@@ -796,6 +871,9 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     const token = (await connect(requested))!;
     const tools = (await mcpRpc(base, token, "tools/list")).body.result.tools;
     const scheduleTool = tools.find((t: any) => t.name === "schedule_posts_native");
+    for (const name of ["preview_schedule", "schedule_posts", "preview_native_schedule", "schedule_posts_native"]) {
+      assert.equal(tools.find((t: any) => t.name === name).inputSchema.properties.posts.maxItems, 50);
+    }
     assert.equal(scheduleTool.annotations.readOnlyHint, false);
     assert.equal(scheduleTool.annotations.destructiveHint, true);
     assert.equal(tools.find((t: any) => t.name === "cancel_schedule_native").annotations.readOnlyHint, false);
@@ -830,6 +908,14 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     assert.equal((await call("get_post_status", { postId: target.postId })).body.result.structuredContent.post.status, "draft");
     assert.equal((await call("get_post_status", { postId: rows[1].id })).body.result.structuredContent.publicationReceiptAvailable, false);
     assert.equal((await adapter.getCalendar("founder_uid")).length, 1);
+    const bulk = Array.from({ length: 50 }, (_, i) => ({
+      text: "Native " + i, scheduledFor: new Date(future.getTime() + (100 + i) * 60000).toISOString(),
+    }));
+    const plan = await call("preview_native_schedule", { posts: bulk, timeZone: "UTC" });
+    assert.deepEqual(plan.body.result.structuredContent.conflicts, []);
+    const receipt = await call("schedule_posts_native", { ...args, posts: bulk });
+    assert.equal(receipt.body.result.structuredContent.scheduled.length, 50);
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 51);
   });
 });
 
@@ -903,4 +989,146 @@ test("Public MCP activation offers creator parity and denies disabled accounts",
     assert.equal(refresh.status, 400);
     assert.deepEqual(await toolNames(owner.access_token), ownerTools);
   });
+});
+
+test("Production writer pages 1, 7, 25 and 50, honors context and replays without another provider call", async () => {
+  const { db } = createFakeFirestore();
+  let calls = 0;
+  class Writer extends FirestoreMcpDataAdapter {
+    protected getWritingClient(): any {
+      return { models: { generateContent: async (params: any) => {
+        calls++;
+        assert.equal(params.config.httpOptions.retryOptions.attempts, 1);
+        assert.ok(!params.config.systemInstruction.includes("Populate hookVariants"));
+        const pageCount = JSON.parse(params.contents).postCount;
+        assert.ok(params.config.httpOptions.timeout <= 28000);
+        if(pageCount === 7) assert.ok(params.config.httpOptions.timeout >= 26000);
+        if(pageCount === 1) assert.ok(params.config.httpOptions.timeout <= 14000);
+        assert.ok(params.config.httpOptions.timeout >= 10000);
+        const request = JSON.parse(params.contents);
+        assert.equal(request.contentRequest.length, 1200);
+        assert.equal(request.settings.toneOverride.length, 300);
+        assert.equal(request.avoidPreviousOpenings.length, request.startingIndex - 1);
+        assert.ok(request.postCount <= 7);
+        const posts = Array.from({ length: request.postCount }, (_, i) => {
+          const singlePost = "Practical lesson " + (i + request.startingIndex);
+          return { singlePost, threadParts: [singlePost], title: "Lesson", hook: singlePost };
+        });
+        return { text: JSON.stringify({ posts }) };
+      } } };
+    }
+  }
+  for (const count of [1, 7, 25, 50]) {
+    const uid = "creator" + count;
+    await db.collection("users").doc(uid).set({ audience: "Writers", rawVoice: "Plainspoken", subscriptionActive: count > 15 });
+    const args = { topic: "a".repeat(1200), tone: "b".repeat(300), count, idempotencyKey: "same" };
+    let offset = 0;
+    const texts = new Set<string>();
+    do {
+      const receipt: any = await new Writer(db).generatePosts(uid, { ...args, offset });
+      assert.equal(receipt.creatorContextApplied, true);
+      receipt.posts.forEach((p: any) => texts.add(p.text));
+      assert.equal(receipt.completed, texts.size);
+      offset = receipt.nextOffset;
+    } while (offset !== null);
+    assert.equal(texts.size, count);
+    const prior = calls;
+    const replay: any = await new Writer(db).generatePosts(uid, args);
+    assert.equal(replay.chargedThisCall, 0);
+    assert.equal(replay.deduplicated, true);
+    assert.equal(calls, prior);
+    assert.equal((await db.collection("generation_usage").doc(uid).get()).data()?.count, count <= 15 ? count : undefined);
+    await assert.rejects(new Writer(db).generatePosts(uid, { ...args, topic: "Changed" }), /source changed/);
+  }
+  assert.equal(calls, 14);
+});
+
+test("Generation failures release the page, keep earlier receipts and reject duplicate text, races and over-limit requests", async () => {
+  const { generatePage } = await import("../server/mcp/generationSession");
+  const { db } = createFakeFirestore();
+  const run = (count: number, fn: any, offset = 0) => generatePage(db, "mcp", "free", { topic: "Tips", count, offset }, fn);
+  const usage = async () => (await db.collection("generation_usage").doc("free").get()).data();
+  const output = (n: number, start = 0) => ({ creatorContextApplied: true, posts: Array.from({ length: n }, (_, i) => ({ text: "Tip " + (start + i) })) });
+  await assert.rejects(run(25, assert.fail), /insufficient/);
+  await assert.rejects(run(51, assert.fail), /1–50/);
+  await assert.rejects(run(8, () => output(1)), /Incomplete/);
+  await assert.rejects(run(8, () => { throw Object.assign(new Error("private"), { code: "ETIMEDOUT" }); }), /timed out/);
+  assert.equal((await usage()).inFlight, 0);
+  await run(8, async () => {
+    await assert.rejects(run(8, assert.fail), /progress/);
+    return output(7);
+  });
+  await assert.rejects(run(8, () => output(1), 7), /repeated/);
+  assert.equal((await usage()).count, 7);
+  await run(8, () => output(1, 7), 7);
+  await run(8, assert.fail, 7);
+  assert.equal((await usage()).count, 8);
+  assert.equal((await usage()).inFlight, 0);
+  assert.equal((await db.collection("users").doc("free").get()).data().generationUsage.remaining, 7);
+});
+
+test("Exact imports and hybrid revisions use the Content Library, preserve the original and consume no generation units", async () => {
+  const { db, collections } = createFakeFirestore();
+  const a = new FirestoreMcpDataAdapter(db);
+  const rows = Array.from({ length: 50 }, (_, i) => ({ title: "Title", text: "  Coffee ☕\n" + i + "  " }));
+  const first = await a.importDrafts("u", rows, "batch");
+  assert.deepEqual(first.drafts.map(d => d.text), rows.map(d => d.text));
+  assert.equal((await a.importDrafts("u", rows, "batch")).deduplicated, true);
+  assert.equal((await a.listDrafts("u", 50)).length, 50);
+  await assert.rejects(a.importDrafts("u", rows.slice(1), "batch"), /conflict/);
+  await assert.rejects(a.importDrafts("u", [rows[0], rows[0]], "dup"), /duplicate/);
+  const id = first.drafts[0].id;
+  const variant = { title: "Hook", text: "What did coffee teach you?", origin: "hybrid" as const, sourceDraftId: id };
+  await assert.rejects(a.saveDraft("other", variant), /unavailable/);
+  await a.saveDraft("u", variant);
+  assert.equal((await a.getPostById("u", id))?.text, rows[0].text);
+  assert.equal(await a.getPostById("other", id), null);
+  await assert.rejects(a.updateDraft("u", id, { text: "overwrite", expectedUpdatedAt: "stale" }), /changed/);
+  await a.updateDraft("u", id, { text: variant.text });
+  assert.equal([...collections.get("mcp_draft_revisions")!.values()][0].threadParts[0], rows[0].text);
+  assert.equal(collections.get("generation_usage")?.size || 0, 0);
+});
+
+test("Campaign desk shares saved posts, isolates prompts, requires grants and checkpoints web jobs", async t => {
+  const {workspace,runCreatorSweep} = await import("../server/creatorWorkspace");
+  const {db} = createFakeFirestore();
+  const run = (args:object,uid="writer")=>workspace(db,{uid},args);
+  const plan={name:"Launch",topic:"Coffee shops",objective:"sales",count:8};
+  const {campaignId} = await run({action:"save",plan});
+  const {promptId} = await run({action:"save_prompt",plan:{...plan,count:7}});
+  await run({action:"save_memory",memory:{voice:"matter of fact"}});
+  const desk=await run({action:"today"});
+  assert.equal(desk.prompts[0].id,promptId);
+  assert.equal(desk.memory.voice,"matter of fact");
+  await assert.rejects(run({action:"duplicate",campaignId},"other"),/unavailable/);
+  await assert.rejects(run({action:"save_prompt",promptId,plan},"other"),/unavailable/);
+  await assert.rejects(workspace(db,{uid:"writer",scopes:["drafts:write"]},{action:"save",plan}),/grant/);
+  await assert.rejects(workspace(db,{uid:"writer",scopes:["campaigns:manage"]},{action:"queue",campaignId,key:"q"}),/web app/);
+  await run({action:"pause",campaignId});
+  await assert.rejects(run({action:"generate",campaignId,key:"first"}),/resume/);
+  await run({action:"resume",campaignId});
+  const auth:any={getUser:async()=>({disabled:false})};
+  const seen:number[]=[];
+  t.mock.method(FirestoreMcpDataAdapter.prototype as unknown as { getWritingClient: () => any },"getWritingClient",()=>({models:{generateContent:async(params:any)=>{
+    const r=JSON.parse(params.contents);
+    assert.equal(r.creatorApprovedPreferences.voice,"matter of fact");
+    seen.push(r.startingIndex);
+    return {text:JSON.stringify({posts:Array.from({length:r.postCount},(_,i)=>({
+      title:"Test",hook:"Hook",singlePost:"coffee "+(r.startingIndex+i),threadParts:["coffee "+(r.startingIndex+i)]
+    }))})};
+  }}}));
+  await run({action:"queue",campaignId,key:"q"});
+  await runCreatorSweep(db,auth);
+  assert.equal((await run({action:"today"})).runs[0].remaining,1);
+  await run({action:"queue",campaignId,key:"q"});
+  await runCreatorSweep(db,auth);
+  assert.equal((await run({action:"today"})).totalDrafts,8);
+  assert.deepEqual(seen,[1,8]);
+  const prompt=await run({action:"run_prompt",promptId,key:"prompt"});
+  assert.equal(prompt.completed,7);
+  assert.equal((await run({action:"run_prompt",promptId,key:"prompt"})).chargedThisCall,0);
+  assert.equal((await db.collection("generation_usage").doc("writer").get()).data().count,15);
+  assert.equal((await run({action:"today"},"other")).totalDrafts,0);
+  await run({action:"reset_memory"});
+  assert.deepEqual((await run({action:"today"})).memory,{});
 });

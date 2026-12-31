@@ -18,6 +18,8 @@
       "calendar:read",
       "schedule:write",
       "analytics:read",
+      "campaigns:manage",
+      "conversations:read",
       "schedule:native"
     ]
   },
@@ -33,6 +35,11 @@
     "native_confirmation": "Optional explicit OAuth delegation to ChatGPT write confirmation for all authorized accounts; production activation remains gated; creator rollout requires the verified founder pilot and protected creator activation. Legacy independent website confirmation remains available. Host confirmation is not a server-verifiable attestation."
   },
   "tools": [
+    {
+      "name": "creator_workspace",
+      "scope": "campaigns:manage",
+      "readOnly": false
+    },
     {
       "name": "get_profile",
       "scope": "profile:read",
@@ -55,7 +62,15 @@
       "idempotent": true
     },
     {
+      "name": "import_drafts",
+      "scope": "drafts:write",
+      "maxPosts": 50,
+      "readOnly": false,
+      "idempotent": true
+    },
+    {
       "name": "update_draft",
+      "requiresApprovalToken": true,
       "scope": "drafts:write",
       "readOnly": false
     },
@@ -71,17 +86,20 @@
     },
     {
       "name": "generate_posts",
+      "maxPosts": 50,
       "scope": "content:generate",
       "readOnly": false
     },
     {
       "name": "preview_schedule",
+      "maxPosts": 50,
       "scope": "schedule:write",
       "readOnly": true,
       "issuesApprovalToken": true
     },
     {
       "name": "schedule_posts",
+      "maxPosts": 50,
       "scope": "schedule:write",
       "readOnly": false,
       "requiresApprovalToken": true,
@@ -100,11 +118,13 @@
     },
     {
       "name": "preview_native_schedule",
+      "maxPosts": 50,
       "scope": "schedule:native",
       "readOnly": true
     },
     {
       "name": "schedule_posts_native",
+      "maxPosts": 50,
       "scope": "schedule:native",
       "readOnly": false,
       "idempotent": true

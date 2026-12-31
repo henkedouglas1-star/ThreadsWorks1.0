@@ -51,7 +51,8 @@ export function formatWritingPlanInstruction(gated?: GatedWriteContext): string 
 export function composeBatchWriterSystemInstruction(
   gated: GatedWriteContext,
   viralMode?: ViralMode,
-  smartSeoDirective?: string
+  smartSeoDirective?: string,
+  output: "studio" | "mcp" = "studio"
 ): string {
   const businessPolicy =
     gated.businessRelevance === "omit"
@@ -75,7 +76,7 @@ ${CREATIVE_DIRECTION_BLOCK}${viralModeLine}${seoLine}
 Anti-repetition: Prior batch posts and recent history hooks are strict exclusion context. Never recycle an earlier hook prefix, thesis, or closing sentence with synonyms.
 ${formatWritingPlanInstruction(gated)}
 ${ctaPolicy}
-Return ONLY valid JSON matching the required schema. hook must be the exact beginning of threadParts[0]. Populate hookVariants with 3 distinct scroll-stopping opening hook options (<130 chars each, starting with hook). Populate firstReply with 1 short, lively follow-up reply (<180 chars) the creator can post under their own thread to kickstart replies. cta is the actual ending action text, or '' for no action. ctaDecision is 'include' only for a destination action, otherwise 'omit'.`;
+Return ONLY valid JSON matching the required schema. hook must be the exact beginning of threadParts[0]. ${output === "mcp" ? "Each post contains title, hook, singlePost and threadParts. Use singlePost for the first part and include it as threadParts[0]." : "Populate hookVariants with 3 distinct scroll-stopping opening hook options (<130 chars each, starting with hook). Populate firstReply with 1 short, lively follow-up reply (<180 chars) the creator can post under their own thread to kickstart replies. cta is the actual ending action text, or '' for no action. ctaDecision is 'include' only for a destination action, otherwise 'omit'."}`;
 }
 
 export function composeReviewerSystemInstruction(): string {

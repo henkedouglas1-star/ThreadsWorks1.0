@@ -555,6 +555,7 @@ export async function captureFunnelLead(
   const now = new Date().toISOString();
 
   await leadRef.set({
+    ...(typeof body?.utm_campaign === "string" && /^camp-[A-Za-z0-9_-]{1,55}$/.test(body.utm_campaign) ? {campaignId:body.utm_campaign} : {}),
     id: leadId,
     ownerId: page.userId,
     pageId: page.id,

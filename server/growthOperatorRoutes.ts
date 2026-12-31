@@ -255,6 +255,19 @@ export function createGrowthOperatorRouter(
     }
   });
 
+  // Read-only fallback for the canonical connection. Publication still requires the existing live permission check.
+  async function discoveryConnection(uid:string) {
+    const previous = await getThreadsConn(uid);
+    if (!db || options?.getThreadsConnection) return previous;
+    const record = (await db.collection("connections").doc(uid).get()).data();
+    if (!record) return previous;
+    if(record.userId!==uid || record.connectionStatus!=="connected" || !record.threadsUserId) return {connected:false};
+    const token = (await db.collection("connections_secure").doc(uid).get()).data();
+    if(token?.userId!==uid || token.threadsUserId!==record.threadsUserId || !token.threadsAccessToken || !record.connectionKey || record.connectionKey!==token.connectionKey) return {connected:false};
+    const granted=record.tokenMetadata?.grantedScopes;
+    return {connected:true,threadsUserId:record.threadsUserId,username:record.threadsUsername,accessToken:token.threadsAccessToken,
+      scopes:Array.isArray(granted)?granted:[]};
+  }
   // POST /api/growth-operator/opportunities/sync
   router.post("/opportunities/sync", async (req, res) => {
     const uid = await requireVerifiedUid(req, res);
@@ -264,7 +277,7 @@ export function createGrowthOperatorRouter(
         store.getProfile(uid),
         store.listOpportunities(uid),
         store.listFollowUps(uid),
-        getThreadsConn(uid)
+        discoveryConnection(uid)
       ]);
 
       const priorHandles = new Set<string>([

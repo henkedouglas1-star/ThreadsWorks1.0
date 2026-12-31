@@ -16,7 +16,7 @@
 import crypto from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 
-export type ApprovalAction = "schedule_posts" | "cancel_schedule";
+export type ApprovalAction = "update_draft" | "schedule_posts" | "cancel_schedule";
 
 export interface StoredApproval {
   tokenHash: string;
@@ -51,6 +51,13 @@ export interface McpApprovalStore {
   getForUser(uid: string, approvalToken: string): Promise<Omit<StoredApproval, "tokenHash"> | null>;
   confirmByUser(uid: string, approvalToken: string): Promise<{ ok: boolean; errorCode?: string; error?: string }>;
   verifyAndConsume(uid: string, action: ApprovalAction, approvalToken: string, payload: unknown): Promise<ApprovalVerificationResult>;
+}
+
+function invalidPreview(record: StoredApproval) {
+  if (record.approvalPayload === undefined ||
+      computeApprovalPayloadHash(record.uid, record.action, record.approvalPayload) !== record.payloadHash) return true;
+  const payload = record.approvalPayload as { conflicts?: unknown[] } | null;
+  return Boolean(payload?.conflicts?.length);
 }
 
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -178,7 +185,7 @@ export class FirestoreMcpApprovalStore implements McpApprovalStore {
       if (!snap.exists) return { ok: false, errorCode: "APPROVAL_NOT_FOUND", error: "Approval request not found." };
       const data = snap.data() as StoredApproval;
       if (data.uid !== uid) return { ok: false, errorCode: "APPROVAL_OWNER_MISMATCH", error: "Cannot confirm another user's approval." };
-      if (data.approvalPayload === undefined) return { ok: false, errorCode: "APPROVAL_PREVIEW_REQUIRED", error: "Request a fresh approval with full action details." };
+      if (invalidPreview(data)) return { ok: false, errorCode: "APPROVAL_PREVIEW_REQUIRED", error: "Resolve any conflicts and request a fresh approval." };
       if (data.consumed) return { ok: false, errorCode: "APPROVAL_ALREADY_USED", error: "Approval was already consumed." };
       if (Date.now() > data.expiresAtMs) return { ok: false, errorCode: "APPROVAL_EXPIRED", error: "Approval expired." };
       tx.update(ref, {
@@ -266,7 +273,7 @@ export class InMemoryMcpApprovalStore implements McpApprovalStore {
     const data = this.approvals.get(hash);
     if (!data) return { ok: false, errorCode: "APPROVAL_NOT_FOUND", error: "Approval request not found." };
     if (data.uid !== uid) return { ok: false, errorCode: "APPROVAL_OWNER_MISMATCH", error: "Cannot confirm another user's approval." };
-    if (data.approvalPayload === undefined) return { ok: false, errorCode: "APPROVAL_PREVIEW_REQUIRED", error: "Request a fresh approval with full action details." };
+    if (invalidPreview(data)) return { ok: false, errorCode: "APPROVAL_PREVIEW_REQUIRED", error: "Resolve any conflicts and request a fresh approval." };
       if (data.consumed) return { ok: false, errorCode: "APPROVAL_ALREADY_USED", error: "Approval was already consumed." };
     if (Date.now() > data.expiresAtMs) return { ok: false, errorCode: "APPROVAL_EXPIRED", error: "Approval expired." };
     this.approvals.set(hash, {

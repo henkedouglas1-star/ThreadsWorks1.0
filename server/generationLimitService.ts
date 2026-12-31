@@ -1,4 +1,4 @@
-import type { Firestore } from "firebase-admin/firestore";
+import type { Firestore, Transaction } from "firebase-admin/firestore";
 import { hasOwnerEntitlement } from "./ownerEntitlement";
 import { getUserEntitlements } from "./entitlementService";
 import { THREADSWORKS_PLAN_CONFIG } from "../src/config/threadsWorksPlans";
@@ -132,7 +132,8 @@ export async function isUserPro(
   serverDb: Firestore,
   userId: string,
   email?: string,
-  authenticated = false
+  authenticated = false,
+  strictLookup = false
 ): Promise<boolean> {
   if (userId && userId === process.env.CONTENTPAYS_FOUNDER_UID?.trim() && !authenticated) return false;
 
@@ -187,6 +188,7 @@ export async function isUserPro(
       return true;
     }
   } catch (err: any) {
+    if (strictLookup) throw err;
     if (err?.message?.includes("RESOURCE_EXHAUSTED") || err?.code === 8 || err?.status === 8) {
       console.warn(`[GENERATION_LIMIT] Firestore quota exhausted during isUserPro query for ${userId}, defaulting to Pro access:`, err?.message || err);
       return true;
@@ -340,73 +342,11 @@ export async function checkAndReserveGeneration(
 
   try {
     return await acquireUserLock(effectiveUserId, async () => {
-      const docRef = serverDb.collection("generation_usage").doc(effectiveUserId);
       const baseReservationId = `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const reservationId = units > 1 ? `${baseReservationId}_u${units}` : baseReservationId;
 
       return await serverDb.runTransaction(async (transaction) => {
-        const snap = await transaction.get(docRef);
-        let count = 0;
-        let inFlight = 0;
-
-        if (snap.exists) {
-          const data = snap.data() || {};
-          if (data.period === currentPeriod) {
-            count = typeof data.count === "number" ? Math.max(0, data.count) : 0;
-            const lastReservationTime = data.lastReservationAt ? new Date(data.lastReservationAt).getTime() : 0;
-            // Expire orphan inFlight reservations older than 2 minutes
-            if (Date.now() - lastReservationTime < 120000) {
-              inFlight = typeof data.inFlight === "number" ? Math.max(0, data.inFlight) : 0;
-            }
-          }
-        }
-
-        const totalCommittedAndInFlight = count + inFlight;
-
-        if (totalCommittedAndInFlight + units > FREE_MONTHLY_GENERATION_LIMIT) {
-          return {
-            allowed: false,
-            isPro: false,
-            limit: FREE_MONTHLY_GENERATION_LIMIT,
-            used: Math.min(FREE_MONTHLY_GENERATION_LIMIT, count),
-            remaining: Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - totalCommittedAndInFlight),
-            period: currentPeriod,
-            displayRemaining: CANONICAL_LIMIT_REACHED_MESSAGE,
-            limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE,
-            error: CANONICAL_LIMIT_REACHED_MESSAGE
-          };
-        }
-
-        // Reserve requested units atomically
-        transaction.set(
-          docRef,
-          {
-            userId: effectiveUserId,
-            count,
-            period: currentPeriod,
-            inFlight: inFlight + units,
-            lastReservationAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          },
-          { merge: true }
-        );
-
-        const remainingAfterReservation = Math.max(
-          0,
-          FREE_MONTHLY_GENERATION_LIMIT - (count + inFlight + units)
-        );
-
-        return {
-          allowed: true,
-          isPro: false,
-          limit: FREE_MONTHLY_GENERATION_LIMIT,
-          used: count,
-          remaining: remainingAfterReservation,
-          period: currentPeriod,
-          reservationId,
-          displayRemaining: formatGenerationsRemaining(remainingAfterReservation),
-          limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE
-        };
+        return reserveGenerationInTransaction(serverDb, transaction, effectiveUserId, currentPeriod, units, reservationId);
       });
     });
   } catch (err: any) {
@@ -493,41 +433,7 @@ export async function commitGeneration(
           }
         }
 
-        const newCount = count + commitUnits;
-        const newInFlight = Math.max(0, inFlight - commitUnits);
-
-        transaction.set(
-          docRef,
-          {
-            userId: effectiveUserId,
-            count: newCount,
-            period: currentPeriod,
-            inFlight: newInFlight,
-            lastGeneratedAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          },
-          { merge: true }
-        );
-
-        // Mirror onto users collection for direct user listener sync
-        try {
-          const userDocRef = serverDb.collection("users").doc(effectiveUserId);
-          transaction.set(
-            userDocRef,
-            {
-              generationUsage: {
-                count: newCount,
-                period: currentPeriod,
-                remaining: Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - newCount),
-                limit: FREE_MONTHLY_GENERATION_LIMIT,
-                lastGeneratedAt: new Date().toISOString()
-              }
-            },
-            { merge: true }
-          );
-        } catch (_) {}
-
-        const remaining = Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - newCount);
+        const { used: newCount, remaining } = writeGenerationUsage(serverDb, transaction, effectiveUserId, currentPeriod, count, inFlight, commitUnits);
         console.log(
           `[GENERATION_LIMIT] Successfully committed generation for ${effectiveUserId}: ${newCount}/${FREE_MONTHLY_GENERATION_LIMIT} used (${remaining} remaining in ${currentPeriod}).`
         );
@@ -656,4 +562,118 @@ export async function setTestGenerationUsage(
       }, { merge: true });
     } catch (_) {}
   }
+}
+
+// Share the web allowance transaction with durable writers. The caller can write
+// its lease in the same transaction, without invoking an AI inside a retry.
+export async function reserveGenerationInTransaction(
+  serverDb: Firestore, transaction: Transaction, effectiveUserId: string,
+  currentPeriod: string, units: number, reservationId: string, minimumAvailable = units
+): Promise<GenerationLimitCheckResult> {
+  const docRef = serverDb.collection("generation_usage").doc(effectiveUserId);
+  const snap = await transaction.get(docRef);
+  let count = 0;
+  let inFlight = 0;
+
+  if (snap.exists) {
+    const data = snap.data() || {};
+    if (data.period === currentPeriod) {
+      count = typeof data.count === "number" ? Math.max(0, data.count) : 0;
+      const lastReservationTime = data.lastReservationAt ? new Date(data.lastReservationAt).getTime() : 0;
+      // Expire orphan inFlight reservations older than 2 minutes
+      if (Date.now() - lastReservationTime < 120000) {
+        inFlight = typeof data.inFlight === "number" ? Math.max(0, data.inFlight) : 0;
+      }
+    }
+  }
+
+  const totalCommittedAndInFlight = count + inFlight;
+
+  if (totalCommittedAndInFlight + minimumAvailable > FREE_MONTHLY_GENERATION_LIMIT) {
+    return {
+      allowed: false,
+      isPro: false,
+      limit: FREE_MONTHLY_GENERATION_LIMIT,
+      used: Math.min(FREE_MONTHLY_GENERATION_LIMIT, count),
+      remaining: Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - totalCommittedAndInFlight),
+      period: currentPeriod,
+      displayRemaining: CANONICAL_LIMIT_REACHED_MESSAGE,
+      limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE,
+      error: CANONICAL_LIMIT_REACHED_MESSAGE
+    };
+  }
+
+  // Reserve requested units atomically
+  transaction.set(
+    docRef,
+    {
+      userId: effectiveUserId,
+      count,
+      period: currentPeriod,
+      inFlight: inFlight + units,
+      lastReservationAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    },
+    { merge: true }
+  );
+
+  const remainingAfterReservation = Math.max(
+    0,
+    FREE_MONTHLY_GENERATION_LIMIT - (count + inFlight + units)
+  );
+
+  return {
+    allowed: true,
+    isPro: false,
+    limit: FREE_MONTHLY_GENERATION_LIMIT,
+    used: count,
+    remaining: remainingAfterReservation,
+    period: currentPeriod,
+    reservationId,
+    displayRemaining: formatGenerationsRemaining(remainingAfterReservation),
+    limitReachedMessage: CANONICAL_LIMIT_REACHED_MESSAGE
+  };
+}
+
+export function writeGenerationUsage(
+  serverDb: Firestore, transaction: Transaction, effectiveUserId: string,
+  currentPeriod: string, count: number, inFlight: number, commitUnits: number
+) {
+  const docRef = serverDb.collection("generation_usage").doc(effectiveUserId);
+  const newCount = count + commitUnits;
+  const newInFlight = Math.max(0, inFlight - commitUnits);
+
+  transaction.set(
+    docRef,
+    {
+      userId: effectiveUserId,
+      count: newCount,
+      period: currentPeriod,
+      inFlight: newInFlight,
+      lastGeneratedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    },
+    { merge: true }
+  );
+
+  // Mirror onto users collection for direct user listener sync
+  try {
+    const userDocRef = serverDb.collection("users").doc(effectiveUserId);
+    transaction.set(
+      userDocRef,
+      {
+        generationUsage: {
+          count: newCount,
+          period: currentPeriod,
+          remaining: Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - newCount),
+          limit: FREE_MONTHLY_GENERATION_LIMIT,
+          lastGeneratedAt: new Date().toISOString()
+        }
+      },
+      { merge: true }
+    );
+  } catch (_) {}
+
+  const remaining = Math.max(0, FREE_MONTHLY_GENERATION_LIMIT - newCount);
+  return { used: newCount, remaining };
 }
