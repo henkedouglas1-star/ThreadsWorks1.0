@@ -555,7 +555,11 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
     input: WritingRequest
   ): Promise<{ posts: McpGeneratedPostItem[]; remainingGenerations: number | null; creatorContextApplied: boolean }> {
     return generatePage(this.db, this.namespace, uid, input, async (requestedCount, avoid, partition) => {
-      const deadlineAtMs = Date.now() + 26_000;
+      // Live MCP samples took ~9s for one post and ~26s for seven.
+      // Leave the router room for a fast transient failure, but never stack
+      // independent full-length attempts behind a slow model call.
+      const timeoutMs = Math.min(28_000, 14_000 + (requestedCount - 1) * 2_500);
+      const deadlineAtMs = Date.now() + Math.max(26_000, timeoutMs + 2_000);
       const [profile, memory] = await Promise.all([
         this.getProfile(uid), this.db.collection("creator_brand_memory").doc(uid).get()
       ]);
@@ -595,7 +599,7 @@ export class FirestoreMcpDataAdapter implements McpDataAdapter {
         optimizationTaskId: input.reply ? "MCP_REPLY" : input.campaign ? "MCP_CAMPAIGN" : input.source ? "MCP_OPTIMIZE" : "MCP_GENERATE_POSTS",
         optimizationComplexity: "LEVEL_2_STANDARD",
         strictContentGeneration: true,
-        timeoutMs: 14_000,
+        timeoutMs,
         deadlineAtMs,
         requestPartition: partition,
         contents: JSON.stringify({

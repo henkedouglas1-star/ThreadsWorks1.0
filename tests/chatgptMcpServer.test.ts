@@ -1000,7 +1000,10 @@ test("Production writer pages 1, 7, 25 and 50, honors context and replays withou
         calls++;
         assert.equal(params.config.httpOptions.retryOptions.attempts, 1);
         assert.ok(!params.config.systemInstruction.includes("Populate hookVariants"));
-        assert.ok(params.config.httpOptions.timeout <= 14000);
+        const pageCount = JSON.parse(params.contents).postCount;
+        assert.ok(params.config.httpOptions.timeout <= 28000);
+        if(pageCount === 7) assert.ok(params.config.httpOptions.timeout >= 26000);
+        if(pageCount === 1) assert.ok(params.config.httpOptions.timeout <= 14000);
         assert.ok(params.config.httpOptions.timeout >= 10000);
         const request = JSON.parse(params.contents);
         assert.equal(request.contentRequest.length, 1200);
