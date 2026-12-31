@@ -8,6 +8,8 @@ export type CampaignSourceType =
   | "saved_asset";
 
 export type CampaignObjective =
+  | "website_traffic"
+  | "brand_authority"
   | "reach"
   | "engagement"
   | "education"
@@ -17,6 +19,8 @@ export type CampaignObjective =
   | "community_building";
 
 export const CAMPAIGN_OBJECTIVES: Array<{ id: CampaignObjective; label: string }> = [
+  { id: "website_traffic", label: "Website traffic" },
+  { id: "brand_authority", label: "Brand authority" },
   { id: "reach", label: "Reach" },
   { id: "engagement", label: "Engagement" },
   { id: "education", label: "Education" },
@@ -60,6 +64,7 @@ export const CAMPAIGN_ASSET_TYPES: Array<{
 ];
 
 export interface CampaignSourceInput {
+  plan?: import("../../server/campaignPlanning").Plan;
   sourceType: CampaignSourceType;
   campaignName: string;
   mainIdea: string;
@@ -116,7 +121,7 @@ export interface CampaignQualityWarning {
 
 export interface CampaignRecord {
   id: string;
-  status: "draft" | "active" | "completed" | "archived";
+  status: "draft" | "paused" | "active" | "completed" | "archived";
   source: CampaignSourceInput;
   brief: CampaignBrief | null;
   assets: CampaignAssetRecord[];

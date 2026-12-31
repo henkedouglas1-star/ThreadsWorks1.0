@@ -1,3 +1,6 @@
+import { workspace } from "./creatorWorkspace";
+import { WritingError } from "./mcp/generationSession";
+import { FirestoreMcpRateLimiter } from "./mcp/mcpRateLimitAndAudit";
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import type { Firestore } from "firebase-admin/firestore";
@@ -43,6 +46,20 @@ export function createCampaignGeneratorRouter(
     if (msg.startsWith("INVALID:")) return res.status(400).json({ error: msg.slice(8).trim() });
     return res.status(500).json({ error: "Campaign operation failed. Please retry." });
   };
+
+  router.post("/workspace", async (req, res) => {
+    try {
+      const caller = await requireUser(req);
+      if (!db) return res.status(503).json({ error:"Storage unavailable." });
+      const limit = await new FirestoreMcpRateLimiter(db, 40, 60000, "campaign").check(caller.uid);
+      if (!limit.allowed) return res.status(429).json({error:"Too many requests. Retry in a minute."});
+      const result = await workspace(db,{ ...caller, preview:process.env.THREADSWORKS_DISABLE_BACKGROUND_WORKERS === "1" },req.body);
+      res.set("Cache-Control","no-store").json(result);
+    } catch (e) {
+      if (e instanceof WritingError) return res.status(400).json({error:e.message});
+      handleErr(res,e);
+    }
+  });
 
   router.get("/", async (req, res) => {
     try {

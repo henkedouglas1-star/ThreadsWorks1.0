@@ -1,3 +1,4 @@
+import CreatorDesk from "./CreatorDesk";
 import React, { useEffect, useMemo, useState } from "react";
 import { auth } from "../firebase";
 import type { UserProfile } from "../types";
@@ -211,6 +212,7 @@ export default function CampaignGeneratorView({ profile, onNavigateToTab }: Camp
 
   return (
     <section className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6" aria-label="Campaign Generator">
+      <CreatorDesk />
       {/* Header & 4-Stage Stepper */}
       <div className="rounded-2xl border border-border-primary bg-bg-secondary p-5 space-y-4">
         <div>

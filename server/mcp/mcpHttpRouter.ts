@@ -10,6 +10,7 @@
  *   (strictly authenticated with Firebase ID token).
  */
 
+import { workspace } from "../creatorWorkspace";
 import express, { type Request, type Response } from "express";
 import type { Firestore } from "firebase-admin/firestore";
 import type { Auth } from "firebase-admin/auth";
@@ -301,6 +302,7 @@ export function createThreadsWorksMcpRouter(
     }
 
     const mcpServer = createThreadsWorksMcpServer(verified.principal, {
+      workspace: serverDb ? raw => workspace(serverDb, { ...verified.principal, preview:previewMode }, raw) : undefined,
       adapter: adapter!,
       approvals: approvals!,
       rateLimiter: rateLimiter!,
