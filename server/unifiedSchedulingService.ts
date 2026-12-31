@@ -905,6 +905,7 @@ export async function executeUnifiedSchedule(params: {
   allowPartial?: boolean;
   /** Server-only: schedule precisely the supplied instants, never shift or partially commit. */
   exactSchedule?: boolean;
+  expectedConnection?: { threadsUsername: string; threadsUserId: string };
   idempotencyKey?: string | null;
   requestId?: string;
   jobId?: string;
@@ -973,6 +974,15 @@ export async function executeUnifiedSchedule(params: {
       const guardSnap = await tx.get(guardRef);
       const guardData = guardSnap.data();
 
+      if (exactSchedule && params.expectedConnection) {
+        const connection = (await tx.get(params.db.collection("connections").doc(params.uid))).data();
+        if (connection?.connectionStatus !== "connected" ||
+            String(connection.threadsUsername || "").trim() !== params.expectedConnection.threadsUsername ||
+            String(connection.threadsUserId || "") !== params.expectedConnection.threadsUserId) {
+          throw new UnifiedScheduleError("Threads account changed. Request a fresh preview.", 409, "ACCOUNT_CHANGED");
+        }
+      }
+
       // 1. Transactional idempotency replay check — zero duplicates on retries or reconnects!
       if (idempotencyKey && guardData?.batchReceipts?.[idempotencyKey]) {
         const prior = guardData.batchReceipts[idempotencyKey] as UnifiedScheduleResult;
@@ -1000,12 +1010,14 @@ export async function executeUnifiedSchedule(params: {
         return `${z.dateKey}:${z.hour}:${Math.floor(z.minute / gapIntervalMinutes)}`;
       };
 
+      const activeContent = new Set<string>();
       const activeScheduledDocs = exactSchedule
         ? [...currentScheduledSnap.docs, ...(await tx.get(params.db.collection("posts").where("userId", "==", params.uid).where("status", "==", "Publishing"))).docs]
         : currentScheduledSnap.docs;
       for (const docSnap of activeScheduledDocs) {
         const data = docSnap.data();
         if (data?.isPublished || data?.isCanceled || data?.isCancelled || data?.cancelRequested) continue;
+        if (exactSchedule) activeContent.add(JSON.stringify(extractValidThreadParts(data).parts));
         const isoStr = toIsoSafe(data?.scheduledFor);
         if (!isoStr) continue;
         const d = new Date(isoStr);
@@ -1368,9 +1380,14 @@ export async function executeUnifiedSchedule(params: {
         const candidatePublishUnits = Math.max(1, contentCheck.parts.length);
         let allocation: { date: Date; dateKey: string } | { reason: string; reasonCode: string };
         if (exactSchedule) {
+          const contentKey = JSON.stringify(contentCheck.parts);
+          if (activeContent.has(contentKey)) {
+            throw new UnifiedScheduleError("This content is already scheduled.", 409, "DUPLICATE_POST");
+          }
+          activeContent.add(contentKey);
           const raw = item.exactScheduledFor;
           const ms = raw && /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(raw) ? Date.parse(raw) : NaN;
-          if (!Number.isFinite(ms) || ms <= nowMs) {
+          if (!Number.isFinite(ms) || ms <= (params.nowMs ?? Date.now())) {
             throw new UnifiedScheduleError("Each scheduled time must be a future ISO timestamp with an explicit timezone.", 400, "INVALID_SCHEDULE_TIME");
           }
           const date = new Date(ms);
@@ -1526,7 +1543,8 @@ export async function executeUnifiedSchedule(params: {
       if (idempotencyKey) {
         guardUpdate.batchReceipts = pruneBatchReceipts(guardData?.batchReceipts, idempotencyKey, receipt);
       }
-      tx.set(guardRef, guardUpdate, { merge: true });
+      // Replace the bounded map as a whole so pruned receipt keys are actually removed.
+      tx.set(guardRef, guardUpdate, { mergeFields: Object.keys(guardUpdate) });
 
       return receipt;
     });

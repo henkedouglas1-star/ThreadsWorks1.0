@@ -55,7 +55,15 @@
       "idempotent": true
     },
     {
+      "name": "import_drafts",
+      "scope": "drafts:write",
+      "maxPosts": 50,
+      "readOnly": false,
+      "idempotent": true
+    },
+    {
       "name": "update_draft",
+      "requiresApprovalToken": true,
       "scope": "drafts:write",
       "readOnly": false
     },
@@ -71,17 +79,20 @@
     },
     {
       "name": "generate_posts",
+      "maxPosts": 50,
       "scope": "content:generate",
       "readOnly": false
     },
     {
       "name": "preview_schedule",
+      "maxPosts": 50,
       "scope": "schedule:write",
       "readOnly": true,
       "issuesApprovalToken": true
     },
     {
       "name": "schedule_posts",
+      "maxPosts": 50,
       "scope": "schedule:write",
       "readOnly": false,
       "requiresApprovalToken": true,
@@ -100,11 +111,13 @@
     },
     {
       "name": "preview_native_schedule",
+      "maxPosts": 50,
       "scope": "schedule:native",
       "readOnly": true
     },
     {
       "name": "schedule_posts_native",
+      "maxPosts": 50,
       "scope": "schedule:native",
       "readOnly": false,
       "idempotent": true

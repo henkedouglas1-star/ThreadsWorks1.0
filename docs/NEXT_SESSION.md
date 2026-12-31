@@ -1,4 +1,11 @@
 # Next Session Entry Point
+## Hybrid MCP writing · 2026-12-31
+
+Candidate `feat/hybrid-mcp-engine` depends on #219 at 76db4ad. Changed the MCP registry, data adapter, generationSession, approval service, Gemini client, prompt composer, generation limit service, ConnectIntegrationsPage, manifest, integration guide and chatgptMcpServer tests. Levels 1–2 cover local build, offline writer and Firestore fixtures, exact import, edits, usage and scheduling. The provider is simulated in tests. Levels 3–6 pending. No deployment. Verify production trace timing, independent PR review, protected preview, connector rediscovery, real data isolation and publication receipts before rollout. Do not bypass environment approvals or use shared Preview for live scheduling.
+
+## MCP bulk scheduling · 2026-12-31
+
+Candidate `feat/mcp-bulk-50` updates the MCP registry, adapter, approval service, unified scheduling transaction, ConnectIntegrationsPage, integration guide and manifest, with chatgptMcpServer and intelligentScheduling regressions. One exact schedule supports up to 50 posts. Levels 1–2 passed locally (typecheck, build, 752 offline tests, focused native and transaction checks). Independent review and protected release pending. Levels 3–6 remain unverified. Preserve MCP activation gates, refresh tool discovery after deployment and verify calendar readback and cancellation with isolated credentials.
 
 ## OpenAI business profile verification · 2026-12-30
 
