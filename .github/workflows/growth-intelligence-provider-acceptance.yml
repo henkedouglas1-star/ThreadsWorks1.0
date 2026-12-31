@@ -7,7 +7,7 @@ permissions:
 # No pull_request / pull_request_target trigger, deployment, or automatic merge.
 # The exact candidate is reviewed on main; a changed PR head fails closed.
 env:
-  GROWTH_CANDIDATE_SHA: '9c62012e3ab27bab40ddc3c0dbdbbc43aa333a8d'
+  GROWTH_CANDIDATE_SHA: '9d2971ae711e7da5c427c5b02eedb370a64c8a6c'
 
 jobs:
   live-provider-acceptance:
