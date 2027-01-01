@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { auth } from "../firebase";
 import type { UserProfile } from "../types";
+import CopyableResult from "./CopyableResult";
 import {
   CONTENT_REQUEST_GOALS,
   REFINEMENT_ACTIONS,
@@ -764,15 +765,12 @@ export default function ContentRequestGeneratorView({
                   </div>
                 )}
 
-                <label className="block">
-                  <span className="font-semibold text-text-primary">Final Ready-to-Run Content Request (Editable)</span>
-                  <textarea
-                    rows={5}
-                    value={activeRequest.finalRequest}
-                    onChange={e => setActiveRequest({ ...activeRequest, finalRequest: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-border-primary bg-bg-primary p-3 text-sm"
-                  />
-                </label>
+                <CopyableResult
+                  title="Final Ready-to-Run Content Request"
+                  text={activeRequest.finalRequest}
+                  onEdit={value => setActiveRequest({ ...activeRequest, finalRequest: value })}
+                  disabled={loading}
+                />
 
                 <div className="flex flex-wrap gap-1.5">
                   {REFINEMENT_ACTIONS.map(ref => (

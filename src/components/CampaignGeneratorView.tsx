@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { auth } from "../firebase";
 import type { UserProfile } from "../types";
+import CopyableResult from "./CopyableResult";
 import {
   CAMPAIGN_ASSET_TYPES,
   CAMPAIGN_OBJECTIVES,
@@ -514,16 +515,16 @@ export default function CampaignGeneratorView({ profile, onNavigateToTab }: Camp
                   {asset.status === "failed" ? (
                     <p className="text-red-600">{asset.errorMessage || "Asset generation failed."}</p>
                   ) : (
-                    <textarea
-                      rows={5}
-                      value={asset.body}
-                      onChange={e => {
+                    <CopyableResult
+                      title={asset.title}
+                      text={asset.body}
+                      disabled={loading}
+                      onEdit={value => {
                         const next = activeCampaign.assets.map(a =>
-                          a.id === asset.id ? { ...a, body: e.target.value } : a
+                          a.id === asset.id ? { ...a, body: value } : a
                         );
                         setActiveCampaign({ ...activeCampaign, assets: next });
                       }}
-                      className="w-full rounded-xl border border-border-primary bg-bg-primary p-2.5 text-xs"
                     />
                   )}
                   <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border-primary">
