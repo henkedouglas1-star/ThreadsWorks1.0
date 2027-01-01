@@ -17,6 +17,8 @@ import {
   type McpScope,
 } from "../../../shared/mcpTypes";
 import { auth } from "../../firebase";
+import AuthScreen from "../AuthScreen";
+import type { User } from "firebase/auth";
 
 interface ConnectIntegrationsPageProps {
   onNavigate: (path: string) => void;
@@ -79,6 +81,29 @@ const EXAMPLE_PROMPTS = [
 export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = ({
   onNavigate,
 }) => {
+  // The founder gate withholds pending requests until Firebase restores the session.
+  // Keep the original tab and URL through sign-in. Never reconstruct an OAuth callback.
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [search, setSearch] = useState(() => window.location.search);
+  useEffect(() => {
+    const sync = () => setSearch(window.location.search);
+    window.addEventListener("popstate", sync);
+    const unsubscribe = auth.onAuthStateChanged(setUser, () => setUser(null));
+    return () => {
+      unsubscribe();
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
+  if (user === undefined) return <p role="status">Checking your ThreadsWorks sign-in…</p>;
+  return <ConnectionReview key={JSON.stringify([user?.uid, search])}
+    user={user} search={search} onNavigate={onNavigate} />;
+};
+
+function ConnectionReview({ user, search, onNavigate }: ConnectIntegrationsPageProps & {
+  user: User | null;
+  search: string;
+}) {
+  const [signingIn, setSigningIn] = useState(false);
   const [status, setStatus] = useState<{
     enabled: boolean;
     endpoint: string;
@@ -96,25 +121,19 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
   const [confirmingAction, setConfirmingAction] = useState(false);
   const [confirmedBanner, setConfirmedBanner] = useState("");
 
-  const searchParams =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-  const oauthRequestId = searchParams?.get("oauth_request") || "";
-  const approveActionToken = searchParams?.get("approve_action") || "";
+  const params = new URLSearchParams(search);
+  const oauthRequestId = params.get("oauth_request") || "";
+  const approveActionToken = params.get("approve_action") || "";
+  const reviewing = Boolean(oauthRequestId || approveActionToken);
 
   const authHeaders = async () => {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (auth.currentUser) {
-      try {
-        const token = await auth.currentUser.getIdToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
-      } catch {
-        // ignore
-      }
-    }
+    if (user) headers.Authorization = "Bearer " + await user.getIdToken();
+    if (auth.currentUser?.uid !== user?.uid) throw new Error("Account changed. Review the request again.");
     return headers;
   };
 
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
     setLoading(true);
     setError("");
     try {
@@ -122,22 +141,26 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
       if (oauthRequestId) q.set("oauth_request", oauthRequestId);
       if (approveActionToken) q.set("approve_action", approveActionToken);
       const qs = q.toString() ? `?${q.toString()}` : "";
-      const res = await fetch(`/api/mcp/status${qs}`, { headers: await authHeaders() });
+      const res = await fetch(`/api/mcp/status${qs}`, { headers: await authHeaders(), signal, cache: "no-store" });
+      if (!res.ok) throw new Error("Could not check this connection. Please retry.");
       const data = await res.json();
+      if (signal?.aborted) return;
       setStatus(data);
       if (data?.pendingRequest?.scopes) {
         setSelectedScopes(data.pendingRequest.scopes.filter((scope: McpScope) => scope !== "schedule:native"));
       }
     } catch (err: any) {
-      setError(err?.message || "Could not load connection status.");
+      if (!signal?.aborted) setError(err?.message || "Could not load connection status.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
-  }, [oauthRequestId, approveActionToken]);
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [user, oauthRequestId, approveActionToken]);
 
   const handleConfirmApproval = async () => {
     if (!approveActionToken || status?.pendingApproval?.approvalPayload === undefined) return;
@@ -160,7 +183,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
   };
 
   const handleApproveOAuth = async () => {
-    if (!status?.pendingRequest?.requestId) return;
+    if (!oauthRequestId || status?.pendingRequest?.requestId !== oauthRequestId) return;
     setApproving(true);
     setError("");
     try {
@@ -174,9 +197,8 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Could not authorize connection.");
-      if (data.redirectUrl) {
-        window.location.href = data.redirectUrl;
-      }
+      if (!data.redirectUrl) throw new Error("No return address received. Start a new connection in ChatGPT.");
+      window.location.href = data.redirectUrl;
     } catch (err: any) {
       setError(err?.message || "Authorization failed.");
     } finally {
@@ -205,6 +227,10 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
     window.setTimeout(() => setCopied(false), 1800);
   };
 
+  if (signingIn) {
+    return <AuthScreen initialMode="signin" onSuccess={() => setSigningIn(false)}
+      onBackToMarketing={() => setSigningIn(false)} />;
+  }
   const activeConnections = (status?.connections || []).filter((c) => c.status === "active");
 
   return (
@@ -222,15 +248,37 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
               </p>
             </div>
           </div>
-          <button
+          {!reviewing && user && <button
             type="button"
             onClick={() => onNavigate("/workspace")}
             className="px-3.5 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold"
           >
             Back to Workspace
-          </button>
+          </button>}
         </div>
 
+        {loading && <p role="status">Checking connection permissions…</p>}
+        {!loading && status?.enabled && !status.authenticated && (
+          <section className="rounded-2xl border border-border-primary bg-bg-card p-5 space-y-3">
+            <h2 className="font-bold">{user ? "This account doesn’t have access" : "Sign in to ThreadsWorks"}</h2>
+            <p>{reviewing ? "Sign in with the account you want to connect. You’ll review the request here before anything is approved."
+              : "After signing in, open ThreadsWorks Beta in ChatGPT and select Connect to request permissions."}</p>
+            <button type="button" onClick={() => setSigningIn(true)}
+              className="bg-brand-primary text-white rounded-xl px-4 py-3 font-bold">
+              {user ? "Sign in with another account" : "Sign in to continue"}
+            </button>
+          </section>
+        )}
+        {!loading && status?.enabled && status.authenticated && !confirmedBanner &&
+          ((oauthRequestId && !status.pendingRequest) ||
+            (approveActionToken && (!status.pendingApproval || status.pendingApproval.consumed))) && (
+          <p role="alert">{oauthRequestId
+            ? "This connection request expired or is unavailable. Return to ChatGPT and select Connect again."
+            : "This approval is unavailable or already used. Request a new preview in ChatGPT."}</p>
+        )}
+        {!reviewing && status?.authenticated && (
+          <p>To review new permissions, open ThreadsWorks Beta in ChatGPT and select Connect.</p>
+        )}
         {/* Feature Flag Disclosure Banner */}
         {!loading && status && !status.enabled && (
           <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 flex items-start gap-3 text-xs text-amber-200">
@@ -245,6 +293,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
         {error && (
           <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
             {error}
+            {!status && <button type="button" className="ml-3 underline" onClick={() => void load()}>Retry</button>}
           </div>
         )}
 
@@ -286,7 +335,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate("/connect")}
+                  onClick={() => window.location.replace("/connect")}
                   className="px-4 py-2 rounded-xl border border-border-primary text-xs font-semibold text-text-secondary"
                 >
                   Reject / Cancel
@@ -297,7 +346,7 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
         )}
 
         {/* OAuth Explicit User Consent Card */}
-        {status?.pendingRequest && (
+        {status?.authenticated && status.pendingRequest && (
           <section className="rounded-2xl border-2 border-brand-primary bg-bg-card p-6 space-y-4 shadow-xl">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-brand-primary" />
@@ -306,8 +355,12 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
               </h2>
             </div>
             <p className="text-xs text-text-secondary">
-              Review the requested permissions below. Scheduling and cancellation require confirmation. Website confirmation remains the default; you may separately opt into ChatGPT-managed confirmation for this connection. Autonomous payments are never allowed.
+              Review the permissions for {user?.email || "your signed-in account"}. To confirm scheduling inside ChatGPT, select schedule:native if offered. Leave it unchecked to confirm on ThreadsWorks. ChatGPT handles confirmation for native scheduling and cancellation. ThreadsWorks cannot verify each click.
             </p>
+            {status.pendingRequest.scopes.includes("schedule:write") &&
+              !status.pendingRequest.scopes.includes("schedule:native") && (
+                <p role="status">This request only supports website confirmation. To approve in ChatGPT, refresh the app permissions in ChatGPT and reconnect.</p>
+              )}
             <div className="space-y-2">
               {(status.pendingRequest.scopes as McpScope[]).map((scope) => (
                 <label
@@ -317,9 +370,10 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
                   <input
                     type="checkbox"
                     checked={selectedScopes.includes(scope)}
+                    disabled={scope === "schedule:native" && !selectedScopes.includes("schedule:write")}
                     onChange={(e) =>
                       setSelectedScopes((prev) =>
-                        e.target.checked ? [...prev, scope] : prev.filter((s) => s !== scope)
+                        e.target.checked ? [...prev, scope] : prev.filter((s) => s !== scope && !(scope === "schedule:write" && s === "schedule:native"))
                       )
                     }
                     className="mt-0.5"
@@ -331,15 +385,6 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
                 </label>
               ))}
             </div>
-            {!status.authenticated ? (
-              <button
-                type="button"
-                onClick={() => onNavigate("/?auth=signin")}
-                className="px-4 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold"
-              >
-                Sign In to ThreadsWorks to Continue
-              </button>
-            ) : (
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -351,16 +396,16 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate("/connect")}
+                  onClick={() => window.location.replace("/connect")}
                   className="px-4 py-2 rounded-xl border border-border-primary text-xs font-semibold text-text-secondary"
                 >
                   Cancel
                 </button>
               </div>
-            )}
           </section>
         )}
 
+        {!reviewing && <>
         {/* ChatGPT & Claude Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <section className="rounded-2xl border border-border-primary bg-bg-card p-5 space-y-4">
@@ -484,9 +529,10 @@ export const ConnectIntegrationsPage: React.FC<ConnectIntegrationsPageProps> = (
             ))}
           </div>
         </section>
+        </>}
       </div>
     </div>
   );
-};
+}
 
 export default ConnectIntegrationsPage;
