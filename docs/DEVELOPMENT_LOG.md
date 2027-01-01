@@ -528,3 +528,7 @@ The approved inspection reported 100% traffic to threadsworks-00359-nqx and a se
 ## Release audit follow-up (fix/verified-release-audit)
 
 Preview and production now archive separate verified records for each run attempt. The audit workflow validates their fields and links to the triggering run. Missing email configuration generates a warning. Eleven release tests and actionlint passed locally. After review, verify the artifacts and authenticated notification on the next founder-approved release. No deployment was dispatched for this change.
+ 
+## 2026-12-30 · #16 clipboard feedback and generated drafts
+
+Branch `fix/verified-generated-copy` from 79c2fee. See [scope and remaining verification](GENERATED_OUTPUT_AUDIT.md). Updated CopyableResult, ArticleGeneratorView, PublicFreeToolWidget, CollaborationSchedulerView and OfferWorksModule. Focused offline resultCopy, Article Studio and automation tests passed (13 tests). Review the PR checks for full validation. No deployment, billing, publication or data change. Keep #16 open through authenticated device and nested-tool review.
