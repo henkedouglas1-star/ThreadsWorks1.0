@@ -36,6 +36,23 @@ import {
 import { createThreadsWorksMcpServer } from "./mcpToolsRegistry";
 import { hasOwnerEntitlement } from "../ownerEntitlement";
 
+// The MCP SDK serializes a fixed list of tool fields. Add the Apps SDK
+// OAuth descriptors only to native definitions already authorized for discovery.
+class ChatGptTransport extends StreamableHTTPServerTransport {
+  override send(...args: Parameters<StreamableHTTPServerTransport["send"]>) {
+    const [message] = args;
+    if ("result" in message && Array.isArray(message.result.tools)) {
+      for (const tool of message.result.tools) {
+        if (!["preview_native_schedule", "schedule_posts_native", "cancel_schedule_native"].includes(tool.name)) continue;
+        const securitySchemes = [{ type: "oauth2", scopes: ["schedule:write", "schedule:native"] }];
+        tool.securitySchemes = securitySchemes;
+        tool._meta = { ...tool._meta, securitySchemes };
+      }
+    }
+    return super.send(...args);
+  }
+}
+
 export interface McpRouterOptions {
   oauthService?: McpOAuthService;
   adapter?: McpDataAdapter;
@@ -310,7 +327,7 @@ export function createThreadsWorksMcpRouter(
       enableNativeScheduling: !previewMode, // The explicitly activated account population receives identical scoped tools.
     });
 
-    const transport = new StreamableHTTPServerTransport({
+    const transport = new ChatGptTransport({
       sessionIdGenerator: undefined, // Stateless Streamable HTTP for multi-instance Cloud Run scaling
       enableJsonResponse: true,
     });

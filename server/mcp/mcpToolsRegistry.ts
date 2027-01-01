@@ -1,7 +1,7 @@
 /**
  * ThreadsWorks Remote MCP Tool Registry (Phase 2 — Production Services & Independent User Consent)
  *
- * Registers all 12 tools on the official McpServer SDK with:
+ * Registers scoped tools on the official McpServer SDK with:
  * - Async Firestore-backed rate limiting & sanitized activity audit logging
  * - Real production AI content generation, scheduling, cancellation & analytics
  * - Independently verified user consent for `schedule_posts` and `cancel_schedule`
@@ -22,6 +22,7 @@ export interface McpCallerContext {
   clientId: string;
   scopes: McpScope[];
   connectionId: string;
+  platform?: string;
 }
 
 export interface McpServerDependencies {
@@ -79,7 +80,8 @@ export function createThreadsWorksMcpServer(
     version: "1.2.0",
   });
   const baseUrl = (deps.baseUrl || getMcpBaseUrl()).replace(/\/+$/, "");
-  const native = deps.enableNativeScheduling && !deps.disableSchedulingMutations && caller.scopes.includes("schedule:write") && caller.scopes.includes("schedule:native");
+  const canSchedule = deps.enableNativeScheduling && !deps.disableSchedulingMutations && caller.scopes.includes("schedule:write");
+  const native = canSchedule && caller.scopes.includes("schedule:native");
 
   async function previewBatch(batch: ReturnType<typeof exactSchedule>) {
     const [profile, sub, calendar] = await Promise.all([
@@ -156,6 +158,18 @@ export function createThreadsWorksMcpServer(
         latencyMs: Date.now() - start,
         summary: `Missing scope ${requiredScope}`,
       }).catch(() => {});
+      // A missing grant can only request consent. No preview, approval or write runs here.
+      if (toolName === "preview_native_schedule" && requiredScope === "schedule:native") {
+        const description = "Select schedule:native with schedule:write to review scheduling in ChatGPT.";
+        return {
+          ...jsonResult({ errorCode: "INSUFFICIENT_SCOPE", error: description }, true),
+          _meta: {
+            "mcp/www_authenticate": [
+              `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", error_description="${description}", scope="schedule:write schedule:native"`,
+            ],
+          },
+        };
+      }
       return jsonResult(
         { errorCode: "INSUFFICIENT_SCOPE", error: `This connection lacks required scope: ${requiredScope}` },
         true
@@ -330,7 +344,7 @@ export function createThreadsWorksMcpServer(
   // 9. preview_schedule
   if (caller.scopes.includes("schedule:write")) server.tool(
     "preview_schedule",
-    `Preview up to ${MCP_SCHEDULE_BATCH_LIMIT} Threads posts in one batch for scheduling or cancellation, detect conflicts, and issue an unconfirmed approvalToken + confirmationUrl that the user must independently confirm on ThreadsWorks before execution.`,
+    `Website confirmation fallback. Prefer preview_native_schedule when available for in-chat confirmation. Preview up to ${MCP_SCHEDULE_BATCH_LIMIT} Threads posts in one batch for scheduling or cancellation, detect conflicts, and issue an unconfirmed approvalToken + confirmationUrl that the user must independently confirm on ThreadsWorks before execution.`,
     {
       action: z.enum(["schedule_posts", "cancel_schedule"]).optional(),
       posts: scheduleBatch
@@ -456,10 +470,12 @@ export function createThreadsWorksMcpServer(
   // Native execution is a separately authorized delegation, not a fabricated
   // independent-approval record. Older grants retain the Firebase-confirmed path.
   // ChatGPT presents the exact write-tool arguments for host confirmation.
-  if (native) {
+  // Platform is only a discovery hint. OAuth still checks the exact callback
+  // and explicit grants. Never register the native writes on a legacy token.
+  if (native || (canSchedule && caller.platform === "chatgpt")) {
     server.tool(
       "preview_native_schedule",
-      "Preview the exact content and timestamps for a native ChatGPT schedule. Read-only; does not reserve a slot or grant approval. Use find_available_slots first when dates are flexible. Present this plan to the user.",
+      "Preferred preview for in-chat scheduling. If authorization is requested, let the user opt in. If declined, offer preview_schedule only on request. Preview the exact content and timestamps for a native ChatGPT schedule. Read-only; does not reserve a slot or grant approval. Use find_available_slots first when dates are flexible. Present this plan to the user.",
       { posts: scheduleBatch, timeZone: z.string().min(1).max(60) },
       { readOnlyHint: true, openWorldHint: false },
       async ({ posts, timeZone }) => guardedTool("preview_native_schedule", "schedule:native", async () => {
@@ -469,6 +485,8 @@ export function createThreadsWorksMcpServer(
           instructions: "Review exact text, account, timestamps and timezone. For execution use schedule_posts_native, which ChatGPT presents for write confirmation. No slots are reserved until execution." };
       })
     );
+  }
+  if (native) {
     server.tool(
       "schedule_posts_native",
       `After the user reviews the exact post(s), schedule 1–${MCP_SCHEDULE_BATCH_LIMIT} posts for publishing to their connected Threads account. ChatGPT must present its write confirmation; do not call without the user's request. Include all exact text and times in the write call. Never shifts an occupied slot. To publish soon, choose a near-future available time. Returns scheduling, not publication, evidence.`,

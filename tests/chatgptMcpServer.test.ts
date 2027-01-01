@@ -394,7 +394,7 @@ test("Phase 2 Firestore Persistence: multi-instance consistency, website Content
   assert.equal(fsAdapter instanceof InMemoryMcpDataAdapter, false);
 });
 
-test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
+test("Isolated unit tests: legacy tools and consent prompt, Free 15/mo limit, independent confirmation, single-use replay & cross-account isolation", async () => {
   const adapter = new InMemoryMcpDataAdapter();
   adapter.seedUser("u_free", { isPro: false, generatedThisMonth: 14 });
   adapter.seedUser("u_pro", { isPro: true, profile: { threadsConnected: true, threadsUsername: "creator" }, generatedThisMonth: 0 });
@@ -478,9 +478,11 @@ test("Isolated unit tests: all 12 tools, Free 15/mo limit, independent confirmat
     });
     assert.ok(denied.body.error || denied.body.result?.isError);
 
-    // All 12 tools discovered
+    // Legacy tools plus a challenge-only native preview
     const tools = (await mcpRpc(base, proTok, "tools/list")).body.result.tools.map((t: any) => t.name).sort();
-    assert.equal(tools.length, 12);
+    assert.equal(tools.length, 13);
+    assert.ok(tools.includes("preview_native_schedule"));
+    assert.ok(!tools.includes("schedule_posts_native"));
 
     // Creator accounts receive identical native capabilities when authorized; entitlements remain separate.
     const nativeScopes = [...ALL_MCP_SCOPES, "schedule:native"];
@@ -693,6 +695,7 @@ test("Shared Cloud Run Preview fails closed, uses its tagged issuer, and isolate
     const token = await tokenResponse.json();
     const tools = (await mcpRpc(base, token.access_token, "tools/list")).body.result.tools.map((t: any) => t.name);
     assert.equal(tools.length, 10);
+    assert.ok(!tools.includes("preview_native_schedule"));
     assert.ok(tools.includes("preview_schedule"));
     assert.ok(!tools.includes("schedule_posts"));
     assert.ok(!tools.includes("cancel_schedule"));
@@ -833,6 +836,26 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     const legacy = (await connect([...ALL_MCP_SCOPES]))!;
     const plainTools = (await mcpRpc(base, legacy, "tools/list")).body.result.tools;
     assert.ok(!plainTools.some((t: any) => t.name === "schedule_posts_native"));
+    assert.ok(!plainTools.some((t: any) => t.name === "cancel_schedule_native"));
+    const entry = plainTools.find((t: any) => t.name === "preview_native_schedule");
+    assert.deepEqual(entry.securitySchemes, [{ type: "oauth2", scopes: ["schedule:write", "schedule:native"] }]);
+    assert.deepEqual(entry._meta.securitySchemes, entry.securitySchemes);
+    const proposal = { timeZone: "UTC", posts: [{ text: "Private preview", scheduledFor: new Date(Date.now() + 3600000).toISOString() }] };
+    const challenge = (await mcpRpc(base, legacy, "tools/call", {
+      name: "preview_native_schedule", arguments: proposal,
+    })).body.result;
+    assert.equal(challenge.isError, true);
+    const header = challenge._meta["mcp/www_authenticate"][0];
+    assert.match(header, /error="insufficient_scope"/);
+    assert.match(header, /error_description="[^"]+"/);
+    assert.match(header, /scope="schedule:write schedule:native"/);
+    assert.ok(header.includes("/.well-known/oauth-protected-resource/mcp"));
+    assert.doesNotMatch(JSON.stringify(challenge), /Private preview|approvalToken|confirmationUrl/);
+    const refused = await mcpRpc(base, legacy, "tools/call", {
+      name: "schedule_posts_native", arguments: { ...proposal, threadsUsername: "founder" },
+    });
+    assert.ok(refused.body.error || refused.body.result.isError);
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 0);
     const token = (await connect(requested))!;
     const tools = (await mcpRpc(base, token, "tools/list")).body.result.tools;
     const scheduleTool = tools.find((t: any) => t.name === "schedule_posts_native");
