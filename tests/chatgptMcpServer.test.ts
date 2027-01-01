@@ -800,7 +800,8 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     verifyFounderEntitlement: async uid => uid === "founder_uid",
     verifyFirebaseToken: async token => ({ uid: token }),
     oauthService, adapter, approvals,
-    rateLimiter: new InMemoryMcpRateLimiter(60, 60_000),
+    // Test fixture only: allow 50 individual cancellation RPCs without waiting a minute.
+    rateLimiter: new InMemoryMcpRateLimiter(120, 60_000),
     activityLogger: new InMemoryMcpActivityLogger(),
   }));
   await withServer(app, async base => {
@@ -875,10 +876,23 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     for (const name of ["preview_schedule", "schedule_posts", "preview_native_schedule", "schedule_posts_native"]) {
       assert.equal(tools.find((t: any) => t.name === name).inputSchema.properties.posts.maxItems, 50);
     }
+    // Tool descriptors inform the host's approval policy; these tests do not
+    // assert that a particular ChatGPT client rendered an approval card.
     assert.equal(scheduleTool.annotations.readOnlyHint, false);
     assert.equal(scheduleTool.annotations.destructiveHint, true);
-    assert.equal(tools.find((t: any) => t.name === "cancel_schedule_native").annotations.readOnlyHint, false);
-    assert.equal(tools.find((t: any) => t.name === "preview_native_schedule").annotations.readOnlyHint, true);
+    assert.equal(scheduleTool.annotations.openWorldHint, true);
+    const cancelTool = tools.find((t: any) => t.name === "cancel_schedule_native");
+    assert.equal(cancelTool.annotations.readOnlyHint, false);
+    assert.equal(cancelTool.annotations.destructiveHint, true);
+    assert.equal(cancelTool.annotations.openWorldHint, false);
+    const previewTool = tools.find((t: any) => t.name === "preview_native_schedule");
+    assert.equal(previewTool.annotations.readOnlyHint, true);
+    assert.equal(previewTool.annotations.destructiveHint, false);
+    assert.equal(previewTool.annotations.openWorldHint, false);
+    for (const tool of [scheduleTool, cancelTool, previewTool]) {
+      assert.deepEqual(tool.securitySchemes, [{ type: "oauth2", scopes: ["schedule:write", "schedule:native"] }]);
+      assert.deepEqual(tool._meta.securitySchemes, tool.securitySchemes);
+    }
 
     const future = new Date(Date.now() + 24 * 3600_000);
     future.setUTCSeconds(0, 0);
@@ -914,9 +928,26 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     }));
     const plan = await call("preview_native_schedule", { posts: bulk, timeZone: "UTC" });
     assert.deepEqual(plan.body.result.structuredContent.conflicts, []);
+    // No write call after the preview (as when the host denies approval).
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 1);
     const receipt = await call("schedule_posts_native", { ...args, posts: bulk });
-    assert.equal(receipt.body.result.structuredContent.scheduled.length, 50);
+    const bulkRows = receipt.body.result.structuredContent.scheduled;
+    assert.equal(bulkRows.length, 50);
     assert.equal((await adapter.getCalendar("founder_uid")).length, 51);
+    assert.equal(new Set(bulkRows.map((p: any) => p.id)).size, 50);
+    assert.deepEqual(bulkRows.map((p: any) => p.scheduledFor), bulk.map(p => p.scheduledFor));
+    // Native cancellation is one post per call, not an atomic batch endpoint.
+    for (const row of bulkRows) {
+      const result = await call("cancel_schedule_native", {
+        postId: row.id, scheduledFor: row.scheduledFor, threadParts: row.threadParts,
+      });
+      assert.equal(result.body.result.isError, false);
+      const canceled = await adapter.getPostById("founder_uid", row.id);
+      assert.equal(canceled?.status, "draft");
+      assert.equal(canceled?.scheduledFor, null);
+      assert.deepEqual(canceled?.threadParts, row.threadParts);
+    }
+    assert.equal((await adapter.getCalendar("founder_uid")).length, 1);
   });
 });
 
