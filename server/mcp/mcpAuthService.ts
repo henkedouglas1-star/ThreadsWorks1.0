@@ -152,6 +152,13 @@ const BUILTIN_CLIENTS: Record<string, RegisteredOAuthClient> = {
   },
 };
 
+// Native consent also requires an exact match on this client's registered
+// redirect. Do not extend the built-in client's redirects or trust a path prefix.
+const NATIVE_CHATGPT_CALLBACKS = new Set([
+  ...BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris,
+  "https://chatgpt.com/connector/oauth/7NiVcNRM99Cv", // ThreadsWorks Beta
+]);
+
 export class FirestoreMcpOAuthPersistence implements McpOAuthPersistence {
   constructor(private db: Firestore, private namespace = "mcp") {}
 
@@ -393,7 +400,7 @@ export class McpOAuthService {
 
     const scopes = parseRequestedScopes(params.scope);
     if (scopes.includes("schedule:native") && (!scopes.includes("schedule:write") ||
-        !BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris.includes(params.redirectUri))) {
+        !NATIVE_CHATGPT_CALLBACKS.has(params.redirectUri))) {
       return { ok: false, error: "Native scheduling requires schedule:write and the registered ChatGPT OAuth callback." };
     }
     if (!scopes.length) return { ok: false, error: "No supported scopes requested." };
@@ -437,7 +444,7 @@ export class McpOAuthService {
     }
 
     if (grantedScopes.includes("schedule:native") && (!grantedScopes.includes("schedule:write") ||
-        !BUILTIN_CLIENTS["threadsworks-chatgpt"].redirectUris.includes(req.redirectUri))) {
+        !NATIVE_CHATGPT_CALLBACKS.has(req.redirectUri))) {
       return { ok: false, error: "Native scheduling requires a separate explicit grant alongside schedule:write." };
     }
 

@@ -1,5 +1,9 @@
 # ThreadsWorks & ContentPaysUs — Development Log
 
+## ThreadsWorks Beta OAuth callback · fix/registered-chatgpt-native-callback
+
+Run 53163656229 activated founder MCP on a8f6d5d. A read-only native preview triggered an eight-scope request, then the server rejected the app-specific ChatGPT redirect. Updated mcpAuthService, chatgptMcpServer tests and the integration guide. All 54 focused tests passed locally. Independent review and protected deployment pending. Repeat founder activation and the read-only preview before considering broader rollout. No scheduling or publishing authorized.
+
 ## Native scheduling consent · fix/native-schedule-consent
 
 Production run 53074452878 and founder activation 53075369068 passed. The corrected sign-in flow returned to ChatGPT, but reconnect requested only seven permissions. Updated MCP auth context, registry, HTTP tool descriptors, integration guide and chatgptMcpServer tests. Local consent, MCP and scheduling tests passed (31). Candidate pending review and deployment. Verify a fresh native preview prompts for optional consent and test decline before any explicitly authorized live write. Preserve separate activation and release gates.
