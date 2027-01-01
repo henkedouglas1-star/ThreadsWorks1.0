@@ -804,12 +804,24 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
     activityLogger: new InMemoryMcpActivityLogger(),
   }));
   await withServer(app, async base => {
-    const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const callback = "https://chatgpt.com/connector/oauth/7NiVcNRM99Cv";
+    const otherCallback = "https://chatgpt.com/connector/oauth/other-app";
     const reg = await (await fetch(base + "/oauth/register", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [callback] }),
+      body: JSON.stringify({ client_name: "ChatGPT", redirect_uris: [callback, otherCallback, callback + "/"] }),
     })).json();
     const requested = [...ALL_MCP_SCOPES, "schedule:native"];
+    // Both registration and the separate exact native allowlist must match.
+    for (const [clientId, redirectUri] of [
+      [reg.client_id, otherCallback], [reg.client_id, callback + "/"],
+      ["threadsworks-chatgpt", callback],
+    ]) {
+      const rejected = await oauthService.createPendingAuthorization({
+        clientId, redirectUri, scope: requested.join(" "),
+        codeChallenge: crypto.randomBytes(32).toString("base64url"), codeChallengeMethod: "S256",
+      });
+      assert.equal(rejected.ok, false);
+    }
     async function connect(approvedScopes: string[]) {
       const verifier = crypto.randomBytes(32).toString("base64url");
       const codeChallenge = crypto.createHash("sha256").update(verifier).digest("base64url");
@@ -824,7 +836,8 @@ test("Explicit ChatGPT OAuth native grant exposes host-confirmed writes only to 
         body: JSON.stringify({ requestId, approvedScopes }),
       });
       if (!approval.ok) return null;
-      const { code } = await approval.json();
+      const { code, redirectUrl } = await approval.json();
+      assert.equal(redirectUrl.split("?")[0], callback);
       const token = await fetch(base + "/oauth/token", {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: reg.client_id, redirect_uri: callback, code_verifier: verifier }),

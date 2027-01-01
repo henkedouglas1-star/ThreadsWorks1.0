@@ -119,3 +119,9 @@ For mobile acceptance, start signed out, sign in, verify the account and permiss
 A normal reconnect may repeat the original seven scopes. After refreshing tools, request an in-chat preview with exact future timestamps. For a ChatGPT connection with schedule:write alone, the native preview returns an insufficient_scope challenge without loading posts, issuing a website approval or writing anything. The tool advertises both required permissions. See [OpenAI tool-level authorization](https://developers.openai.com/plugins/build/auth).
 
 Verify the new request includes schedule:native and that it starts unchecked. Declining must leave native writes unavailable. If accepted, refresh tools after the callback and verify that 50 items can be previewed with no approval URL. Test decline and explicit confirmation separately using an isolated account before rollout. A client that ignores the challenge must continue using the website. Never grant additional permissions through token refresh.
+
+### ThreadsWorks Beta callback
+
+The live ChatGPT native preview requests both scheduling permissions with an app-specific OAuth callback. The exact callback must be registered to the requesting OAuth client and included in NATIVE_CHATGPT_CALLBACKS at authorization and consent. Keep the stable callbacks for older clients. If ChatGPT assigns a new callback ID, verify the exact URI with the app owner before changing the allowlist. Never wildcard the callback path.
+
+After deployment and founder activation, refresh the tools and retry the native preview in ChatGPT. Check the optional permission starts unchecked, then verify the return to ChatGPT and a 50-post preview. No write or publication is needed for this check.
