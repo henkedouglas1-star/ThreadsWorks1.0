@@ -469,7 +469,7 @@ export function createThreadsWorksMcpServer(
 
   // Native execution is a separately authorized delegation, not a fabricated
   // independent-approval record. Older grants retain the Firebase-confirmed path.
-  // ChatGPT presents the exact write-tool arguments for host confirmation.
+  // ChatGPT controls action approval according to the user's app and workspace settings.
   // Platform is only a discovery hint. OAuth still checks the exact callback
   // and explicit grants. Never register the native writes on a legacy token.
   if (native || (canSchedule && caller.platform === "chatgpt")) {
@@ -477,19 +477,19 @@ export function createThreadsWorksMcpServer(
       "preview_native_schedule",
       "Preferred preview for in-chat scheduling. If authorization is requested, let the user opt in. If declined, offer preview_schedule only on request. Preview the exact content and timestamps for a native ChatGPT schedule. Read-only; does not reserve a slot or grant approval. Use find_available_slots first when dates are flexible. Present this plan to the user.",
       { posts: scheduleBatch, timeZone: z.string().min(1).max(60) },
-      { readOnlyHint: true, openWorldHint: false },
+      { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       async ({ posts, timeZone }) => guardedTool("preview_native_schedule", "schedule:native", async () => {
         const normalized = exactSchedule(posts, timeZone);
         const { profile, sub, conflicts } = await previewBatch(normalized);
         return { ...normalized, threadsUsername: profile.threadsUsername, threadsConnected: profile.threadsConnected, dailyScheduleLimit: sub.dailyScheduleLimit, conflicts,
-          instructions: "Review exact text, account, timestamps and timezone. For execution use schedule_posts_native, which ChatGPT presents for write confirmation. No slots are reserved until execution." };
+          instructions: "Review exact text, account, timestamps and timezone. Only after the user explicitly authorizes the exact plan, use schedule_posts_native subject to ChatGPT action approval. A separate approval prompt depends on host settings; if the user requires it, do not treat preview or a generic request as approval. No slots are reserved until execution." };
       })
     );
   }
   if (native) {
     server.tool(
       "schedule_posts_native",
-      `After the user reviews the exact post(s), schedule 1–${MCP_SCHEDULE_BATCH_LIMIT} posts for publishing to their connected Threads account. ChatGPT must present its write confirmation; do not call without the user's request. Include all exact text and times in the write call. Never shifts an occupied slot. To publish soon, choose a near-future available time. Returns scheduling, not publication, evidence.`,
+      `After the user reviews the exact post(s), schedule 1–${MCP_SCHEDULE_BATCH_LIMIT} posts for publishing to their connected Threads account. Call only after explicit authorization of the exact plan, subject to ChatGPT action approval. If the user requires a separate confirmation, respect that condition; never assume a popup appeared. Include all exact text and times in the write call. Never shifts an occupied slot. To publish soon, choose a near-future available time. Returns scheduling, not publication, evidence.`,
       { posts: scheduleBatch, timeZone: z.string().min(1).max(60), threadsUsername: z.string().min(1).max(100).describe("Exact connected Threads username from get_profile or preview.") },
       { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       async ({ posts, timeZone, threadsUsername }) => guardedTool("schedule_posts_native", "schedule:native", async () => {
@@ -506,7 +506,7 @@ export function createThreadsWorksMcpServer(
     );
     server.tool(
       "cancel_schedule_native",
-      "Cancel a specific scheduled Threads post, keeping its draft. First show the user the current post and time; ChatGPT must present write confirmation. Never cancels a changed, published, or already-dispatching schedule.",
+      "Cancel a specific scheduled Threads post, keeping its draft. First show the user the current post and time; Call only after explicit authorization of the exact cancellation, subject to ChatGPT action approval. Respect any requirement for separate confirmation. Never cancels a changed, published, or already-dispatching schedule.",
       { postId: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/), scheduledFor: z.string().min(10), threadParts: z.array(z.string().min(1).max(500)).min(1).max(10) },
       { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       async ({ postId, scheduledFor, threadParts }) => guardedTool("cancel_schedule_native", "schedule:native", async () => {
