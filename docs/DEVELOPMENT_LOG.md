@@ -536,3 +536,7 @@ The approved inspection reported 100% traffic to threadsworks-00359-nqx and a se
 ## Release audit follow-up (fix/verified-release-audit)
 
 Preview and production now archive separate verified records for each run attempt. The audit workflow validates their fields and links to the triggering run. Missing email configuration generates a warning. Eleven release tests and actionlint passed locally. After review, verify the artifacts and authenticated notification on the next founder-approved release. No deployment was dispatched for this change.
+
+
+## Native confirmation contract · 2027-01-01 · fix/native-confirmation-contract
+Founder reported no separate approval card after exact conversational authorization. Live read-only status confirmed the test post remains scheduled, not published. Existing native write risk annotations are correct; host permission policy controls prompts. Candidate clarifies tool wording, explicitly marks native preview non-destructive, extends isolated regression coverage for 50 single-post cancellations and no-write preview, and documents the host-policy acceptance procedure in CHATGPT_MCP_INTEGRATION.md. CI, independent review, protected deployment, and a real deny/approve UI test remain pending. No additional production writes authorized or performed by this audit. Do not claim public rollout acceptance.
