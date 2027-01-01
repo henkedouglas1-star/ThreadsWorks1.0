@@ -48,7 +48,7 @@ npx @modelcontextprotocol/inspector https://<PREVIEW_URL>/mcp
 Verify:
 1. `GET /.well-known/oauth-protected-resource` returns `resource: https://<PREVIEW_URL>/mcp`.
 2. Complete OAuth 2.1 PKCE login via `/connect`.
-3. Confirm `tools/list` returns 10 tools on shared Preview (12 in isolated local environment) with full consent. Reconnect granting only `drafts:read` and verify only `list_drafts` is visible. Restore full consent for the following steps.
+3. Confirm `tools/list` returns 10 tools on shared Preview (13 for an isolated ChatGPT client with the seven original grants) with full consent. Reconnect granting only `drafts:read` and verify only `list_drafts` is visible. Restore full consent for the following steps.
 4. Call `save_draft` and verify the draft appears immediately in the ThreadsWorks website Content Library.
 5. Call `preview_schedule` and review the exact confirmation payload. Only in an isolated non-production environment, confirm `schedule_posts` fails with `APPROVAL_NOT_CONFIRMED_BY_USER` before clicking Confirm on `/connect`, then confirm and verify scheduling and cancellation.
 6. Disconnect on `/connect` and confirm subsequent `/mcp` requests return `401`.
@@ -66,7 +66,7 @@ After this PR passes CI, merge and release normally (MCP disabled). Verify the r
 
 Create a separate custom MCP connector at **https://threadsworks.com/mcp** with OAuth. Sign in to the verified founder account (sign out of the Preview test account first). Confirm profile and subscription, then use `preview_schedule` with an exact approved test post and future time, independently confirm on ThreadsWorks, call `schedule_posts`, check the real calendar, and verify the published status on Meta after the worker completes. Do not use the test account or existing live customer data for production pilot. The public rollout requires separate review and app distribution verification; existing free/pro customers must not receive an owner-only entitlement.
 
-Acceptance: Preview generation is unlimited for configured test UID only; production rejects nonfounder at consent, code exchange, refresh and tool requests; founder receives canonical Bundle entitlement, 12 tools with full consent and can schedule only after independent confirmation. Actual publish remains unverified until the founder completes the live test.
+Acceptance: Preview generation is unlimited for configured test UID only; production rejects nonfounder at consent, code exchange, refresh and tool requests; founder receives canonical Bundle entitlement, 13 tools with the seven original ChatGPT grants and can only schedule through the website until separately opting in. Actual publish remains unverified until the founder completes the live test.
 
 
 ## Native ChatGPT scheduling candidate (account opt-in; not yet live-verified)
@@ -111,4 +111,11 @@ The ten-minute approval binds the owner, destination, ordered posts and instants
 
 Start from Connect in ThreadsWorks Beta. Keep the same tab open while signing in. The connection page waits for Firebase and reloads the original request for the signed-in account. Only explicit approval follows the callback returned by the OAuth server. A plain /connect visit has no grant to approve. For an expired request, start again in ChatGPT. Never share the request URL or a callback containing a code.
 
-For mobile acceptance, start signed out, sign in, verify the account and permissions, and confirm that schedule:native is optional and initially off. Verify deselecting schedule:write clears it. If the client omitted schedule:native, refresh the client permissions and start a fresh request. Check return to ChatGPT after approval and run a read-only native preview before any authorized scheduling test.
+For mobile acceptance, start signed out, sign in, verify the account and permissions, and confirm that schedule:native is optional and initially off. Verify deselecting schedule:write clears it. If the client omitted schedule:native, refresh tools and invoke preview_native_schedule to request additional permission. Check return to ChatGPT after approval and run a read-only native preview before any authorized scheduling test.
+
+
+### Native scheduling permission request
+
+A normal reconnect may repeat the original seven scopes. After refreshing tools, request an in-chat preview with exact future timestamps. For a ChatGPT connection with schedule:write alone, the native preview returns an insufficient_scope challenge without loading posts, issuing a website approval or writing anything. The tool advertises both required permissions. See [OpenAI tool-level authorization](https://developers.openai.com/plugins/build/auth).
+
+Verify the new request includes schedule:native and that it starts unchecked. Declining must leave native writes unavailable. If accepted, refresh tools after the callback and verify that 50 items can be previewed with no approval URL. Test decline and explicit confirmation separately using an isolated account before rollout. A client that ignores the challenge must continue using the website. Never grant additional permissions through token refresh.

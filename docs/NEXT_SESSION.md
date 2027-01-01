@@ -1,5 +1,9 @@
 # Next Session Entry Point
 
+## Native scheduling consent · fix/native-schedule-consent
+
+Production run 53074452878 and founder activation 53075369068 passed. The corrected sign-in flow returned to ChatGPT, but reconnect requested only seven permissions. Updated MCP auth context, registry, HTTP tool descriptors, integration guide and chatgptMcpServer tests. Local consent, MCP and scheduling tests passed (31). Candidate pending review and deployment. Verify a fresh native preview prompts for optional consent and test decline before any explicitly authorized live write. Preserve separate activation and release gates.
+
 ## MCP bulk scheduling · 2026-12-31
 
 Candidate `feat/mcp-bulk-50` updates the MCP registry, adapter, approval service, unified scheduling transaction, ConnectIntegrationsPage, integration guide and manifest, with chatgptMcpServer and intelligentScheduling regressions. One exact schedule supports up to 50 posts. Levels 1–2 passed locally (typecheck, build, 752 offline tests, focused native and transaction checks). Independent review and protected release pending. Levels 3–6 remain unverified. Preserve MCP activation gates, refresh tool discovery after deployment and verify calendar readback and cancellation with isolated credentials.

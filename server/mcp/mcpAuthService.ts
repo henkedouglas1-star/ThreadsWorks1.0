@@ -558,6 +558,7 @@ export class McpOAuthService {
         uid: found.uid,
         email: found.email,
         clientId: found.clientId,
+        platform: found.platform,
         scopes: found.scopes,
         connectionId: found.connectionId,
       },
